@@ -91,6 +91,76 @@
       "additionalProperties": false
     },
     {
+      "description": "Show the person how tables connect through their foreign keys, as a map. Name the tables to start from; the tables next to them are added. Without a name it shows all tables you may see. You get the connections as text.",
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "show_relationships"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "tables": {
+              "description": "Schema and name as `search_schema` gives them.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              },
+              "default": []
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "Suggest names for areas of the map, when the person asks for them. They see the names and decide whether to use them.",
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "suggest_area_names"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "names": {
+              "description": "One for each area, with the `schema` and `table` the area came with, and a name of one to three words.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AreaName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId",
+            "names"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
       "description": "Run one read-only SELECT statement. It opens as a tab the person can see. The answer holds a result id and, where a person allowed it, the first rows.",
       "type": "object",
       "properties": {
@@ -286,6 +356,39 @@
     }
   ],
   "$defs": {
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
+    "AreaName": {
+      "description": "What a person calls an area of the map. `table` is one of the tables in it.",
+      "type": "object",
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "name"
+      ]
+    },
     "QueryParam": {
       "description": "A positional binding. `value: null` means it still has to be filled in; SQL NULL is `{t: \"null\"}`.",
       "type": "object",
@@ -576,15 +679,22 @@
       "type": "object",
       "properties": {
         "chart": {
+          "description": "`line`: a course over time. `area`: the same, filled, or parts that add up over time.\n`bar`: compare categories. `stacked`: bars made of parts. `share`: the parts as shares of\n100 percent. `scatter`: how two numbers go together, one dot for each row. `histogram`:\nhow often values of each size occur, from the single values. `heatmap`: a shade for each\npair of two columns, such as weekday and hour. `number`: the one value of a single row.",
           "$ref": "#/$defs/ChartType"
         },
         "xColumnId": {
-          "type": "string"
+          "description": "The horizontal axis, or what is compared. Not used by `histogram` and `number`, required\nby all others.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "yColumnId": {
+          "description": "The numbers.",
           "type": "string"
         },
         "seriesColumnId": {
+          "description": "One line, part or group of dots for each value of this column. The rows of a `heatmap`.\nRequired by `stacked`, `share` and `heatmap`.",
           "type": [
             "string",
             "null"
@@ -601,7 +711,6 @@
       "additionalProperties": false,
       "required": [
         "chart",
-        "xColumnId",
         "yColumnId",
         "title",
         "measure"
@@ -611,7 +720,14 @@
       "type": "string",
       "enum": [
         "line",
-        "bar"
+        "area",
+        "bar",
+        "stacked",
+        "share",
+        "scatter",
+        "histogram",
+        "heatmap",
+        "number"
       ]
     }
   }

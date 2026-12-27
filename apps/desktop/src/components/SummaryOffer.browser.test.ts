@@ -1,6 +1,6 @@
 import { MirnoClient } from "@mirno/contracts";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import App from "../App.svelte";
 import { defaultLayout } from "../lib/layout";
@@ -28,7 +28,9 @@ it("offers a summary after a switch, and sends the text the person left", async 
   await expect.element(screen.getByLabelText("Message the agent")).toBeVisible();
   await expect.element(review).not.toBeInTheDocument();
 
-  await screen.getByLabelText("Provider").selectOptions("Claude Code");
+  await screen.getByRole("button", { name: /^Agent and model/ }).click();
+  await screen.getByRole("menuitemradio", { name: /^Large/ }).click();
+  await userEvent.keyboard("{Escape}");
   await review.click();
   const summary = screen.getByRole("textbox", { name: "Summary for Claude Code" });
   await expect.element(summary).toHaveFocus();

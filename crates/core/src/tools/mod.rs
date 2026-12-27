@@ -1,8 +1,10 @@
 //! The tool surface offered to agents and MCP clients. No tool approves, commits or grants.
 
+mod area_names;
 mod artifacts;
 mod proposals;
 mod queries;
+mod relationships;
 mod schema;
 mod views;
 
@@ -50,11 +52,29 @@ fn verb(call: &ToolCall) -> &'static str {
         ToolCall::ListTargets {} => "list targets",
         ToolCall::SearchSchema { .. } => "search table definitions",
         ToolCall::DescribeTable { .. } => "read a table definition",
+        ToolCall::ShowRelationships { .. } => "show how tables connect",
+        ToolCall::SuggestAreaNames { .. } => "suggest names",
         ToolCall::RunReadQuery { .. } => "run a query",
         ToolCall::ExplainQuery { .. } => "explain a query",
         ToolCall::ShowResult { .. } => "show a result",
         ToolCall::OpenWorkspace { .. } => "open a workspace tab",
         ToolCall::ProposeChange { .. } => "draft a change proposal",
+    }
+}
+
+/// How a call that runs is shown. The window puts the time beside it.
+fn doing(call: &ToolCall) -> &'static str {
+    match call {
+        ToolCall::ListTargets {} => "Listing targets",
+        ToolCall::SearchSchema { .. } => "Searching table definitions",
+        ToolCall::DescribeTable { .. } => "Reading a table definition",
+        ToolCall::ShowRelationships { .. } => "Looking up how tables connect",
+        ToolCall::SuggestAreaNames { .. } => "Suggesting names",
+        ToolCall::RunReadQuery { .. } => "Running a query",
+        ToolCall::ExplainQuery { .. } => "Explaining a query",
+        ToolCall::ShowResult { .. } => "Preparing a result",
+        ToolCall::OpenWorkspace { .. } => "Opening a workspace tab",
+        ToolCall::ProposeChange { .. } => "Drafting a change proposal",
     }
 }
 
@@ -95,7 +115,7 @@ impl Service {
         }
         // A connection that has ended calls nothing any more.
         self.client_session(actor)?;
-        let (tool, verb) = (call.name(), verb(&call));
+        let (tool, verb, doing) = (call.name(), verb(&call), doing(&call));
         let call_id = format!("call_{}", uuid::Uuid::now_v7().simple());
         let turn = self.turn_for(actor);
         let activity = |summary: String, detail: Option<String>, state: ToolState| ToolActivity {
@@ -112,11 +132,8 @@ impl Service {
                     "The turn was stopped.",
                 ));
             }
-            self.upsert_tool(
-                turn,
-                activity(format!("Working: {verb}"), None, ToolState::Running),
-            )
-            .await;
+            self.upsert_tool(turn, activity(doing.to_owned(), None, ToolState::Running))
+                .await;
         }
         let result = self.dispatch_tool(actor, call, turn.as_deref()).await;
         let (last, outcome) = match result {
@@ -154,6 +171,20 @@ impl Service {
                 table,
             } => {
                 self.describe_table(actor, &connection_id, schema.as_deref(), &table)
+                    .await
+            }
+            ToolCall::ShowRelationships {
+                connection_id,
+                tables,
+            } => {
+                self.show_relationships(actor, turn, &connection_id, &tables)
+                    .await
+            }
+            ToolCall::SuggestAreaNames {
+                connection_id,
+                names,
+            } => {
+                self.suggest_area_names(actor, turn, &connection_id, names)
                     .await
             }
             ToolCall::RunReadQuery {
@@ -232,6 +263,7 @@ impl Service {
             // The same answer as for a connection that does not exist.
             return Err(not_found("connection"));
         }
+        rt.ensure_open_to_agents()?;
         Ok(rt)
     }
 
@@ -242,6 +274,7 @@ impl Service {
             .all()
             .into_iter()
             .filter(|rt| project.as_ref().is_none_or(|p| &rt.seed.project_id == p))
+            .filter(|rt| !rt.is_closed_to_agents())
             .map(|rt| ToolTarget {
                 connection_id: rt.id().clone(),
                 name: rt.name(),

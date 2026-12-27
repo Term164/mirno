@@ -1,6 +1,6 @@
 # Views in T3 Code
 
-An agent in T3 Code can show a result of Mirno below its tool call: a table, a bar chart or a line chart, with the SQL behind it and a button that opens the tab in Mirno. This page is about those views. How a program gets access is in [programs](programs.md).
+An agent in T3 Code can show a result of Mirno below its tool call: a table, a bar chart, a line chart or a single number, with the SQL behind it and a button that opens the tab in Mirno. This page is about those views. How a program gets access is in [programs](programs.md).
 
 **Not checked yet: a view inside T3 Code itself.** Everything here was tested with a stand-in that follows T3 Code's rules, and with the installed Claude Code and Codex. The rules were read from the source of T3 Code (commit ce9b6007). The installed 0.1.17 has them too.
 
@@ -46,7 +46,7 @@ It can call two tools: `read_view`, and `open_workspace` for the button. T3 Code
 
 The view is one HTML file inside `mirno-mcp`. It loads nothing and connects to nothing. Text from a database is shown as text.
 
-Charts follow the same rules as in Mirno's window, from `packages/views/src/plain.ts`. If the rows do not fit the chart the agent asked for, the view shows a table and the reason. A chart is drawn from all its rows. A table shows the first 50 and says how many there are.
+Charts follow the same rules as in Mirno's window, from `packages/views/src/plain.ts`. If the rows do not fit the chart the agent asked for, the view shows a table and the reason. Areas, stacked bars, shares, scatter charts, histograms and heatmaps are drawn only in Mirno, and the view says so above the table. A chart is drawn from all its rows. A table shows the first 50 and says how many there are.
 
 ## Programs without views
 

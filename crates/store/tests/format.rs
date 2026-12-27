@@ -24,23 +24,56 @@ fn shape<T: schemars::JsonSchema>() -> Value {
     plain(serde_json::to_value(schemars::schema_for!(T)).unwrap())
 }
 
+/// Fails when a type that is kept in the file looks different from what `pinned` says.
+fn check_form(pinned: &str, now: &Value, otherwise: &str) {
+    let place = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/format")
+        .join(pinned);
+    let kept = std::fs::read_to_string(&place).unwrap_or_default();
+    if serde_json::from_str(&kept).ok().as_ref() == Some(now) {
+        return;
+    }
+    let made = Path::new(env!("CARGO_TARGET_TMPDIR")).join(pinned);
+    std::fs::write(&made, serde_json::to_string_pretty(now).unwrap() + "\n").unwrap();
+    panic!(
+        "What is kept in the file does not have the form in {}. If every file with the old form \
+         can still be read, because something was only added and may be missing, copy {} over it. \
+         If not, {otherwise}",
+        place.display(),
+        made.display()
+    );
+}
+
 #[test]
 fn the_form_of_changes_and_receipts_is_pinned() {
     let now = json!({ "proposal": shape::<Proposal>(), "receipt": shape::<Receipt>() });
-    let place = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("tests/format/changes-{CHANGE_FORMAT}.json"));
-    let pinned = std::fs::read_to_string(&place).unwrap_or_default();
-    if serde_json::from_str(&pinned).ok().as_ref() == Some(&now) {
-        return;
-    }
-    let made = Path::new(env!("CARGO_TARGET_TMPDIR")).join("changes.json");
-    std::fs::write(&made, serde_json::to_string_pretty(&now).unwrap() + "\n").unwrap();
-    panic!(
-        "The form in which changes are kept is not the one in {}. If every file with the old form \
-         can still be read, because something was only added and may be missing, copy {} over it. \
-         If not, add 1 to CHANGE_FORMAT and teach `db/format.rs` to read the old form.",
-        place.display(),
-        made.display()
+    check_form(
+        &format!("changes-{CHANGE_FORMAT}.json"),
+        &now,
+        "add 1 to CHANGE_FORMAT and teach `db/format.rs` to read the old form.",
+    );
+}
+
+/// Every type besides those above that is written to a column as JSON or as the name of a variant.
+#[test]
+fn the_form_of_everything_else_is_pinned() {
+    let now = json!({
+        "actor": shape::<Actor>(),
+        "chart": shape::<ChartSpec>(),
+        "dialect": shape::<Dialect>(),
+        "endpoint": shape::<DraftEndpoint>(),
+        "environment": shape::<Environment>(),
+        "grant": shape::<Grant>(),
+        "messageParts": shape::<Vec<MessagePart>>(),
+        "messageRole": shape::<MessageRole>(),
+        "params": shape::<Vec<QueryParam>>(),
+        "result": shape::<ResultSummary>(),
+        "target": shape::<Target>(),
+    });
+    check_form(
+        "records.json",
+        &now,
+        "add a migration to `migrations.rs` that brings old files to the new form.",
     );
 }
 
@@ -87,6 +120,33 @@ fn a_change_from_an_earlier_version_can_be_read() {
     );
 }
 
+/// Texts as an earlier version wrote them, one for each type and variant.
+#[test]
+fn a_record_from_an_earlier_version_can_be_read() {
+    fn read<T: serde::de::DeserializeOwned + serde::Serialize>(old: &Value) {
+        let record: T =
+            serde_json::from_value(old.clone()).unwrap_or_else(|e| panic!("{e}: {old}"));
+        let new = serde_json::to_value(&record).unwrap();
+        assert!(keeps(&new, old), "{new} lost a part of {old}");
+    }
+    let texts: Value = serde_json::from_str(include_str!("format/records-old.json")).unwrap();
+    for (kind, texts) in texts.as_object().unwrap() {
+        for text in texts.as_array().unwrap() {
+            match kind.as_str() {
+                "actor" => read::<Actor>(text),
+                "chart" => read::<ChartSpec>(text),
+                "endpoint" => read::<DraftEndpoint>(text),
+                "grant" => read::<Grant>(text),
+                "messageParts" => read::<Vec<MessagePart>>(text),
+                "params" => read::<Vec<QueryParam>>(text),
+                "result" => read::<ResultSummary>(text),
+                "target" => read::<Target>(text),
+                other => panic!("no type for {other}"),
+            }
+        }
+    }
+}
+
 fn proposal(id: &str) -> Proposal {
     let first = include_str!("format/changes-1.jsonl")
         .lines()
@@ -105,6 +165,7 @@ fn receipt(id: &str) -> Receipt {
         proposal_id: proposal.id,
         target: proposal.target,
         title: proposal.title,
+        action: mirno_contracts::ChangeAction::Update,
         rows: 1,
         state: ReceiptState::Pending,
         committed_at: None,
@@ -160,6 +221,87 @@ fn a_record_that_cannot_be_read_does_not_hide_the_others() {
             let moved = db.move_proposal(&"prp_old".into(), |_| Some(ProposalState::Expired))?;
             assert!(moved.is_none());
             assert!(db.change_receipt(&"rcp_old".into(), |_| true)?.is_none());
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// Every file has records of its own kind that a person needs, so one bad record costs only itself.
+#[test]
+fn a_bad_record_does_not_keep_a_person_from_the_rest() {
+    let old: Value = serde_json::from_str(include_str!("format/records-old.json")).unwrap();
+    let grant = |id: &str| Grant {
+        id: id.into(),
+        ..serde_json::from_value(old["grant"][0].clone()).unwrap()
+    };
+    let target: Target = serde_json::from_value(old["target"][0].clone()).unwrap();
+    let message = |id: &str| Message {
+        id: id.into(),
+        thread_id: "thr_a".into(),
+        role: MessageRole::User,
+        provider_id: None,
+        author: None,
+        target: target.clone(),
+        parts: vec![MessagePart::Text { text: id.into() }],
+        created_at: "2026-12-23T09:00:00.000Z".into(),
+    };
+    let query = |id: &str| SavedQuery {
+        id: id.into(),
+        title: id.into(),
+        sql: "select 1".into(),
+        target: target.clone(),
+        updated_at: "2026-12-23T09:00:00.000Z".into(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mirno.db");
+    let store = Store::open(&path, &MemorySecrets::new()).unwrap();
+    store
+        .with(|db| {
+            db.upsert_project(&Project {
+                id: target.project_id.clone(),
+                name: "A".into(),
+                default_connection_id: None,
+                sample_data: false,
+            })?;
+            let thread = ThreadSummary {
+                id: "thr_a".into(),
+                project_id: target.project_id.clone(),
+                title: "t".into(),
+                pinned: false,
+                updated_at: "2026-12-23T09:00:00.000Z".into(),
+            };
+            db.insert_thread(&thread, &thread.updated_at)?;
+            for id in ["bad", "good"] {
+                db.insert_grant(&grant(id))?;
+                db.insert_message(&message(id))?;
+                db.insert_saved_query(&query(id))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "UPDATE grants SET json = '{}' WHERE id = 'bad';
+             UPDATE messages SET target_json = '{}' WHERE id = 'bad';
+             UPDATE saved_queries SET target_json = '{}' WHERE id = 'bad';",
+        )
+        .unwrap();
+    store
+        .with(|db| {
+            assert_eq!(db.list_messages(&"thr_a".into())?, [message("good")]);
+            assert_eq!(db.list_saved_queries(&target.project_id)?, [query("good")]);
+            assert_eq!(
+                db.unrevoked_grants(&grant("good").connection_id)?,
+                [grant("good")]
+            );
+            assert_eq!(
+                db.unrevoked_grants_of(&grant("good").actor)?,
+                [grant("good")]
+            );
+            // The start ends every grant. One that cannot be read does not stop the app.
+            assert_eq!(db.revoke_all_grants("2026-12-24T09:00:00.000Z")?, 1);
+            assert_eq!(db.revoke_all_grants("2026-12-24T09:00:00.000Z")?, 0);
             Ok(())
         })
         .unwrap();

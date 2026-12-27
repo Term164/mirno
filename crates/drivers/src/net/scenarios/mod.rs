@@ -12,16 +12,25 @@ mod tls;
 mod tunnel;
 
 use super::{
+    BoxedStream, Road,
     ssh::{AgentSocket, Settings},
     testkit::{
         keys::{self, Kind},
         ssh_server::{EchoServer, Spec, SshServer},
     },
 };
-use crate::{ServerEndpoint, SshAuth, SshTunnel, TlsPolicy};
+use crate::{Credentials, DriverError, ServerEndpoint, SshAuth, SshTunnel, TlsPolicy};
 use russh::keys::PublicKey;
 use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
+
+/// One stream on a road of its own.
+pub(super) async fn open_stream(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+) -> Result<BoxedStream, DriverError> {
+    Road::new(server, credentials)?.open().await
+}
 
 pub(super) const USER: &str = "tester";
 

@@ -3,15 +3,19 @@
 
 mod closing;
 mod confirm;
+mod help;
 mod host;
 mod logging;
 #[cfg(target_os = "macos")]
 mod menu;
+mod notices;
 mod open_panel;
+mod place;
 mod review;
 mod sanitize;
 mod setup;
 mod startup;
+mod updates;
 mod windows;
 
 use std::sync::Arc;
@@ -44,7 +48,10 @@ pub fn run() {
 
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
+    let builder = builder.menu(menu::build).on_menu_event({
+        let control = control.clone();
+        move |app, event| menu::on_event(app, &control, &event)
+    });
     let built = builder
         // Must be first so a second launch is detected before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -52,6 +59,8 @@ pub fn run() {
         }))
         .manage(host)
         .manage(CloseDesk::default())
+        .manage(confirm::DialogParent::default())
+        .manage(place::WindowPlace::default())
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             host::request,
@@ -64,6 +73,9 @@ pub fn run() {
         .setup({
             let control = control.clone();
             move |app| {
+                if let Ok(folder) = app.path().app_log_dir() {
+                    logging::keep_in(&folder);
+                }
                 create_main_window(app)?;
                 start_service(app.handle().clone(), control.clone());
                 Ok(())
@@ -105,8 +117,12 @@ pub fn run() {
         }
         // The system can quit the app (Quit in the Dock on macOS, or logging out) without an exit request.
         // Stop the service here, still bounded by the same grace period.
-        RunEvent::Exit if !exiting.swap(true, Ordering::SeqCst) => {
-            tauri::async_runtime::block_on(stop_service(handle, &control));
+        RunEvent::Exit => {
+            // Quit in the Dock ends the app without closing its windows.
+            handle.state::<place::WindowPlace>().keep();
+            if !exiting.swap(true, Ordering::SeqCst) {
+                tauri::async_runtime::block_on(stop_service(handle, &control));
+            }
         }
         _ => {}
     });
@@ -121,11 +137,11 @@ fn create_main_window(app: &mut App) -> tauri::Result<()> {
         .find(|window| window.label == MAIN_WINDOW)
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
-    guarded(
+    let builder = guarded(
         WebviewWindowBuilder::from_config(app.handle(), &config)?,
         app.handle(),
-    )
-    .build()?;
+    );
+    place::placed(builder, app.handle(), &config).build()?;
     Ok(())
 }
 

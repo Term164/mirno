@@ -4,15 +4,18 @@
 
 mod access_script;
 mod accounts_document;
+mod agents;
 mod change_account;
 mod changes;
 mod check;
 #[path = "../common/mod.rs"]
 mod common;
 mod contract_document;
+mod created_accounts;
 mod identity;
 mod refusals;
 mod removal;
+mod sample;
 mod secrets;
 mod support;
 mod windows;

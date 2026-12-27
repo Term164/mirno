@@ -1,14 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { TOKEN, passedReport } from "../testing/setup-memory";
 import { existing, fill, focusAsked, open, sent } from "../testing/setup-harness";
-import { newRestrictedRow } from "./form";
+
+describe("the environment", () => {
+  it("makes an earlier check old, because the rights an account needs depend on it", async () => {
+    const { state } = await open();
+    fill(state);
+    await state.check();
+    expect(state.reportFresh).toBe(true);
+    state.values.environment = "production";
+    expect(state.reportFresh).toBe(false);
+    expect(state.checkNote.text).toMatch(/changed the settings/);
+    state.values.environment = "local";
+    expect(state.reportFresh).toBe(true);
+    state.values.name = "Another name";
+    expect(state.reportFresh).toBe(true);
+  });
+});
 
 describe("what a save covers", () => {
   it("sends the values as they were when Save was pressed and leaves later edits unsaved", async () => {
     const { state, transport } = await open({ delayMs: 20 });
     fill(state);
     const saving = state.save();
-    state.values.restricted.push(newRestrictedRow("accounts", "email"));
+    state.values.restricted.push({ table: "accounts", column: "email" });
     state.values.name = "Billing 2";
     await saving;
     const request = sent(transport.requests, "saveDraft")[0];
@@ -17,14 +32,14 @@ describe("what a save covers", () => {
     expect(state.saved).not.toBeNull();
     expect(state.values.connectionId).toBe("con_new");
     expect(state.values.restricted).toHaveLength(1);
-    expect(state.dirty).toBe(true);
+    expect(state.unsaved).toBe(true);
   });
 
   it("is clean after a save when nothing changed in between", async () => {
     const { state } = await open();
     fill(state);
     await state.save();
-    expect(state.dirty).toBe(false);
+    expect(state.unsaved).toBe(false);
   });
 
   it("gives a report to the values it was made for and shows it out of date once they change", async () => {
@@ -101,7 +116,7 @@ describe("what the footer says about the check", () => {
     const fresh = await open();
     expect(fresh.state.checkNote).toEqual({
       checked: false,
-      text: "These settings have not been checked.",
+      text: "These settings have not been tested.",
     });
     const saved = await open({ draft: existing() });
     expect(saved.state.editing).toBe(true);
@@ -112,10 +127,10 @@ describe("what the footer says about the check", () => {
     const { state } = await open({ draft: existing() });
     await state.check();
     expect(state.checkNote.checked).toBe(true);
-    expect(state.checkNote.text).toMatch(/These settings were checked/);
+    expect(state.checkNote.text).toMatch(/These settings were tested/);
     state.values.host = "elsewhere.example.test";
     expect(state.checkNote.checked).toBe(false);
-    expect(state.checkNote.text).toMatch(/changed the settings after the last check/);
+    expect(state.checkNote.text).toMatch(/changed the settings after the last test/);
     state.values.host = "db.example.test";
     expect(state.checkNote.checked).toBe(true);
   });
@@ -136,7 +151,7 @@ describe("what the footer says about the check", () => {
     await state.check();
     expect(state.checkNote).toEqual({
       checked: true,
-      text: "These settings were checked and the check failed.",
+      text: "These settings were tested and the test failed.",
     });
   });
 
@@ -147,7 +162,7 @@ describe("what the footer says about the check", () => {
     await state.check();
     await state.save();
     expect(state.secrets.inputs.password).toEqual({ change: "keep", text: "" });
-    expect(state.checkNote.text).toBe("These settings were checked. Mirno connected.");
+    expect(state.checkNote.text).toBe("These settings were tested. Mirno connected.");
     state.values.host = "elsewhere.example.test";
     expect(state.checkNote.checked).toBe(false);
   });
@@ -186,8 +201,8 @@ describe("checks and staleness", () => {
     const { state, transport } = await open();
     await state.check();
     expect(sent(transport.requests, "checkDraft")).toHaveLength(0);
-    expect(state.attempted).toBe(true);
-    expect(focusAsked(state.focusProblem)).toBe(true);
+    expect(state.fields.attempted).toBe(true);
+    expect(focusAsked(state.fields.focusFirst)).toBe(true);
   });
 
   it("takes a new default port with the engine and drops the schema", async () => {

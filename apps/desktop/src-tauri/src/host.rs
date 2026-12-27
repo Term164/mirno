@@ -39,6 +39,7 @@ use tauri::{Manager, State, Window};
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::closing::{CloseAsk, CloseDesk, Decision};
+use crate::notices::{notice_of, tell};
 use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW};
 
 #[derive(Clone)]
@@ -86,6 +87,14 @@ impl HostControl {
 
     pub fn failed(&self, error: ServiceError) {
         self.startup.send_replace(Startup::Failed(error));
+    }
+
+    /// The service, if it runs now.
+    pub fn running(&self) -> Option<Arc<Service>> {
+        match &*self.startup.borrow() {
+            Startup::Ready(service) => Some(Arc::clone(service)),
+            _ => None,
+        }
     }
 
     /// Stops accepting commands and returns the service, if one was running, after waiting for a
@@ -317,12 +326,22 @@ async fn forward(
     channel: Channel<ServiceEvent>,
 ) {
     while let Some(event) = events.recv().await {
-        let wanted_in_front = matches!(event, ServiceEvent::ArtifactRequested { .. });
+        let wanted_in_front = matches!(
+            event,
+            ServiceEvent::ArtifactRequested { .. } | ServiceEvent::Menu { .. }
+        );
+        // Each window has its own events. One of them tells the person.
+        let notice = (window.label() == MAIN_WINDOW)
+            .then(|| notice_of(&event))
+            .flatten();
         if channel.send(event).is_err() {
             break;
         }
         if wanted_in_front {
             crate::windows::focus_main(window.app_handle());
+        }
+        if let Some(notice) = notice {
+            tell(window.app_handle(), notice);
         }
     }
 }

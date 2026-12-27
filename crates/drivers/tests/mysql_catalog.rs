@@ -9,8 +9,8 @@
 mod common;
 mod my_support;
 
-use mirno_contracts::{ErrorCode, RelationKind, TableRef};
-use mirno_drivers::ReadScope;
+use mirno_contracts::{DefinedObject, ErrorCode, RelationKind, RoutineKind, TableRef};
+use mirno_drivers::{ReadScope, SessionRole};
 use my_support::*;
 use std::time::{Duration, Instant};
 
@@ -78,6 +78,44 @@ async fn catalog_describes_tables_views_keys_and_generated_columns() {
     // Names keep their case and a binary-collated information schema does not hide them.
     let mixed = tables.iter().find(|t| t.name == "Mixed_Case").unwrap();
     assert_eq!(mixed.columns[0].name, "Id");
+    drop(session);
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_column_says_which_values_it_takes_when_the_definition_lists_them() {
+    let scratch = Scratch::with(
+        "CREATE TABLE picks (id INT PRIMARY KEY, \
+           mood ENUM('fine', 'it''s ok') NOT NULL, \
+           state VARCHAR(16) CHECK (state IN ('on', 'it''s off')), \
+           phase VARCHAR(16) CHECK (phase IN ('open', 'on hold')), \
+           level INT, plain VARCHAR(16), \
+           loose VARCHAR(16), CONSTRAINT loose_list CHECK (loose IN ('a')) NOT ENFORCED, \
+           CONSTRAINT levels CHECK (level IN (-1, 0, 1)), \
+           CONSTRAINT other CHECK (plain <> 'x'))",
+    )
+    .await;
+    let mut session = scratch.agent().await;
+    let tables = session.catalog(Duration::from_secs(10)).await.unwrap();
+    let choices: Vec<_> = tables[0]
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.choices.join("|")))
+        .filter(|(_, choices)| !choices.is_empty())
+        .collect();
+    // MySQL gives the check of `state` with backslashes that could mean two things, because one of
+    // its values has a quote. No list is better than a wrong one.
+    let expected = [
+        ("mood", "fine|it's ok"),
+        ("phase", "open|on hold"),
+        ("level", "-1|0|1"),
+    ];
+    let found: Vec<_> = choices
+        .iter()
+        .map(|(name, all)| (*name, all.as_str()))
+        .collect();
+    assert_eq!(found, expected);
     drop(session);
     scratch.cleanup().await;
 }
@@ -196,6 +234,86 @@ async fn explain_returns_a_plan_without_running_the_statement() {
         .await
         .expect_err("outside the scope");
     assert_eq!(error.code, ErrorCode::PermissionDenied, "{error:?}");
+    drop(session);
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn functions_and_code_are_shown_to_an_account_with_rights_on_them() {
+    let scratch = Scratch::with(
+        "CREATE TABLE jobs (id INT PRIMARY KEY, a INT, b INT, CONSTRAINT ordered CHECK (a < b));;\
+         CREATE VIEW busy AS SELECT id FROM jobs WHERE a > 1;;\
+         CREATE TRIGGER jobs_touch BEFORE INSERT ON jobs FOR EACH ROW SET NEW.a = 1;;\
+         CREATE FUNCTION plus_one(n INT) RETURNS INT DETERMINISTIC RETURN n + 1;;\
+         CREATE PROCEDURE tidy(IN most INT, OUT gone INT) SET gone = most",
+    )
+    .await;
+    let limit = Duration::from_secs(10);
+    let mut session = scratch.agent().await;
+    let tables = session.catalog(limit).await.unwrap();
+    let jobs = tables.iter().find(|t| t.name == "jobs").unwrap();
+    assert_eq!(jobs.checks[0].name.as_deref(), Some("ordered"));
+    assert!(jobs.checks[0].condition.contains("`a` < `b`"));
+    // An account that may only read does not see them, and the list says so.
+    let objects = session.objects(limit).await.unwrap();
+    assert!(objects.routines.is_empty());
+    assert!(objects.incomplete.is_some());
+    let function = DefinedObject::Routine {
+        schema: scratch.database.clone(),
+        name: "plus_one".into(),
+        routine: RoutineKind::Function,
+        arguments: "n int".into(),
+    };
+    assert_eq!(
+        session.definition(function.clone(), limit).await.unwrap(),
+        None
+    );
+    drop(session);
+
+    scratch
+        .grant("GRANT SHOW_ROUTINE ON *.* TO '{user}'@'%'")
+        .await;
+    scratch
+        .grant("GRANT TRIGGER ON `{db}`.* TO '{user}'@'%'")
+        .await;
+    let mut session = scratch.open(SessionRole::Console).await.unwrap();
+    let objects = session.objects(limit).await.unwrap();
+    let routines: Vec<_> = objects
+        .routines
+        .iter()
+        .map(|r| (r.name.as_str(), r.kind, r.arguments.as_str()))
+        .collect();
+    assert_eq!(
+        routines,
+        [
+            ("plus_one", RoutineKind::Function, "n int"),
+            ("tidy", RoutineKind::Procedure, "IN most int, OUT gone int"),
+        ]
+    );
+    assert_eq!(objects.routines[0].returns.as_deref(), Some("int"));
+    let database = || scratch.database.clone();
+    for (object, part) in [
+        (function, "n + 1"),
+        (
+            DefinedObject::View {
+                schema: database(),
+                name: "busy".into(),
+            },
+            "`jobs`",
+        ),
+        (
+            DefinedObject::Trigger {
+                schema: database(),
+                table: "jobs".into(),
+                name: "jobs_touch".into(),
+            },
+            "SET NEW.a = 1",
+        ),
+    ] {
+        let found = session.definition(object.clone(), limit).await.unwrap();
+        assert!(found.is_some_and(|sql| sql.contains(part)), "{object:?}");
+    }
     drop(session);
     scratch.cleanup().await;
 }

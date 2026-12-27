@@ -1,43 +1,52 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
-  import { PanelRightClose, X } from "@lucide/svelte";
+  import { Maximize2, PanelRightClose, X } from "@lucide/svelte";
   import { StateNotice } from "@mirno/views";
   import { tick } from "svelte";
   import { useApp, useUi } from "../context";
-  import { providerObstacle, providerStatusText } from "../lib/rules/provider";
-  import { prefs } from "../lib/prefs.svelte";
+  import { providerObstacle } from "../lib/rules/provider";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { suggestQuestions } from "../lib/suggest";
   import Composer from "./Composer.svelte";
   import IconButton from "./IconButton.svelte";
   import MessageView from "./MessageView.svelte";
+  import PaneLead from "./PaneLead.svelte";
 
   interface Props {
-    docked: boolean;
+    /** It has the window, stands beside the tabs, or lies over them where there is no room. */
+    place: "window" | "docked" | "overlay";
+    railDocked?: boolean;
+    railOpen?: boolean;
     onToggle: () => void;
   }
 
-  let { docked, onToggle }: Props = $props();
+  let { place, railDocked = true, railOpen = false, onToggle }: Props = $props();
   const app = useApp();
   const ui = useUi();
   const commands = useCommands();
 
-  let scroller: HTMLDivElement;
+  let scroller: HTMLDivElement | undefined;
   let pinned = true;
+  /** Help with a first question comes once the person turns to the field, and then it stays. */
+  let asking = $state(false);
 
   const provider = $derived(app.providers.selected);
   const conversation = $derived(app.threads.conversations.active);
   const messages = $derived(conversation?.messages ?? []);
-  const catalog = $derived(
-    app.connections.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null,
+  const connection = $derived(app.promptConnection);
+  const reads = $derived(connection?.agentReads);
+  const catalog = $derived(app.connections.catalogOf(connection?.id));
+  const suggestions = $derived(
+    reads === "never" ? [] : suggestQuestions(provider, catalog, connection),
   );
-  const suggestions = $derived(suggestQuestions(provider, catalog));
-  const online = $derived(provider?.status.kind === "ready");
-
-  const statusText = $derived(providerStatusText(provider?.status));
+  const wide = $derived(place === "window");
+  const title = $derived(app.threads.list.active?.title ?? "New conversation");
+  const openTabs = $derived(app.tabs.tabs.length);
+  const hasNew = $derived(app.tabs.tabs.some((tab) => tab.unseen));
   const obstacle = $derived(provider ? providerObstacle(provider.status) : null);
 
   function onScroll(): void {
+    if (!scroller) return;
     pinned =
       scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <
       defaults.agentPane.stickToBottomPx;
@@ -45,59 +54,64 @@
 
   $effect(() => {
     void conversation?.messages;
-    if (pinned) void tick().then(() => (scroller.scrollTop = scroller.scrollHeight));
+    // The pane can be gone by then, when a tab opened in its place.
+    if (pinned) void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
 
-  function setProvider(id: string): void {
-    prefs.setProvider(id, null);
+  $effect(() => {
+    if (conversation?.unseen) conversation.unseen = false;
+  });
+
+  function suggest(text: string): void {
+    app.threads.composer.text = text;
+    ui.composerFocus.request();
   }
 </script>
 
-<div class="agent">
-  <header class="head">
-    <div class="who">
-      <label class="mirno-sr-only" for="provider-select">Provider</label>
-      <select
-        id="provider-select"
-        title={provider?.name}
-        value={provider?.id ?? ""}
-        onchange={(e) => setProvider(e.currentTarget.value)}
-        disabled={app.providers.list.length === 0}
-      >
-        {#each app.providers.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-      </select>
-      {#if provider && provider.models.length > 0}
-        <label class="mirno-sr-only" for="model-select">Model</label>
-        <select
-          id="model-select"
-          value={app.providers.model ?? ""}
-          onchange={(e) => prefs.setProvider(provider.id, e.currentTarget.value)}
-        >
-          {#each provider.models as model (model)}<option value={model}>{model}</option>{/each}
-        </select>
-      {/if}
-      <span class={["status", online && "online"]}>
-        <span class="dot" aria-hidden="true"></span>{statusText}
-      </span>
-    </div>
-    <IconButton
-      icon={docked ? PanelRightClose : X}
-      label={docked ? "Collapse agent pane" : "Close agent pane"}
-      shortcut={commands.get("toggleAgent").shortcutLabel ?? undefined}
-      onclick={onToggle}
-    />
-  </header>
-
-  {#if provider}
-    <p class={["disclosure", provider.leavesDevice && "leaves"]}>
-      {#if provider.leavesDevice}
-        <strong>Data you allow leaves this device through {provider.name}.</strong>
-      {:else}
-        Runs on this device. Nothing is sent elsewhere.
-      {/if}
-      {#if provider.disclosure}{provider.disclosure}{/if}
-    </p>
+{#snippet questions()}
+  {#if suggestions.length > 0}
+    <ul class="questions" aria-label="Questions to start with">
+      {#each suggestions as suggestion (suggestion)}
+        <li>
+          <button type="button" class="m-btn start" onclick={() => suggest(suggestion)}>
+            {suggestion}
+          </button>
+        </li>
+      {/each}
+    </ul>
   {/if}
+{/snippet}
+
+<div
+  class={["agent", wide && "wide", messages.length === 0 && "blank"]}
+  style:--column="{defaults.layout.conversationMaxPx}px"
+>
+  <div class="head">
+    {#if wide && !railDocked}<PaneLead {railOpen} />{/if}
+    <svelte:element this={wide ? "h1" : "h2"} class="title" {title}>{title}</svelte:element>
+    {#if wide}
+      {#if openTabs > 0}
+        <button type="button" class="m-btn" onclick={() => app.tabs.show()}>
+          Tabs · {openTabs}
+          {#if hasNew}<span class="new">new</span>{/if}
+        </button>
+      {/if}
+    {:else}
+      {#if openTabs > 0}
+        <IconButton
+          icon={Maximize2}
+          label={commands.get("hideTabs").label}
+          onclick={() => void commands.get("hideTabs").run()}
+        />
+      {/if}
+      <IconButton
+        icon={place === "docked" ? PanelRightClose : X}
+        label={place === "docked" ? "Collapse agent pane" : "Close agent pane"}
+        shortcut={commands.get("toggleAgent").shortcutLabel ?? undefined}
+        onclick={onToggle}
+      />
+    {/if}
+  </div>
 
   <div
     class="messages"
@@ -138,34 +152,42 @@
 
     {#if messages.length === 0}
       <div class="starter">
-        <h2>Ask about {app.promptConnection?.name ?? "your data"}</h2>
-        <p>
-          The agent can read what you allow, run read-only queries and draw charts. It cannot change
-          data, and each access is asked for first.
-        </p>
-        {#if suggestions.length > 0}
-          <ul>
-            {#each suggestions as suggestion (suggestion)}
-              <li>
-                <button
-                  type="button"
-                  class="m-btn start"
-                  onclick={() => (
-                    (app.threads.composer.text = suggestion),
-                    ui.composerFocus.request()
-                  )}
-                >
-                  {suggestion}
-                </button>
-              </li>
-            {/each}
-          </ul>
+        <h2>Ask about your data</h2>
+        {#if (asking || wide) && reads !== "never"}
+          <p>
+            The agent can read what you allow, run read-only queries and draw charts.
+            {#if reads === "withoutAsking"}
+              It reads without asking here, as you decided for this connection. It cannot change
+              data.
+            {:else}
+              It asks before it reads, and it cannot change data.
+            {/if}
+          </p>
         {/if}
+        {#if asking && !wide}{@render questions()}{/if}
       </div>
     {/if}
   </div>
 
-  <Composer />
+  <div class="write" onfocusin={() => (asking = true)}><Composer /></div>
+  {#if wide && messages.length === 0}
+    <!-- Below the field, so that the field stays where it is. -->
+    <div class="ideas">
+      {@render questions()}
+      <p>
+        <button
+          type="button"
+          class="m-btn quiet"
+          onclick={() => void commands.get("showExplorer").run()}
+        >
+          Browse tables
+        </button>
+        <button type="button" class="m-btn quiet" onclick={() => void commands.get("newTab").run()}>
+          New SQL tab
+        </button>
+      </p>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -185,59 +207,24 @@
     padding: 0 8px 0 16px;
     border-bottom: 1px solid var(--mirno-rule);
   }
-  .who {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .title {
+    flex: 1;
     min-width: 0;
-  }
-  select {
-    flex: 0 1 auto;
-    min-width: 0;
-    min-height: var(--mirno-row-height);
-    padding: 0 4px;
-    text-overflow: ellipsis;
-    border: 1px solid transparent;
-    border-radius: var(--mirno-radius-control);
-    background: none;
-    color: var(--mirno-ink);
+    font-size: var(--mirno-text-ui);
+    line-height: var(--mirno-leading-ui);
     font-weight: 600;
-  }
-  select:hover:not(:disabled) {
-    border-color: var(--mirno-edge);
-  }
-  .status {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex: none;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    border: 2px solid currentColor;
-    box-sizing: border-box;
+  .wide .title {
+    font-size: var(--mirno-text-heading);
+    line-height: var(--mirno-leading-heading);
+    font-weight: 700;
   }
-  .status.online {
-    color: var(--mirno-success);
-  }
-  .status.online .dot {
-    background: currentColor;
-  }
-  .disclosure {
-    margin: 0;
-    padding: 6px 16px;
-    color: var(--mirno-muted);
+  .new {
+    color: var(--mirno-info);
     font-size: var(--mirno-text-meta);
-    border-bottom: 1px solid var(--mirno-rule);
-  }
-  .disclosure.leaves {
-    color: var(--mirno-ink);
-    background: var(--mirno-review-wash);
   }
   .messages {
     /* Hidden text in a message scrolls with it. */
@@ -247,6 +234,8 @@
     overflow: auto;
     padding: 16px;
     display: grid;
+    /* As wide as the pane, never as wide as the longest line in it. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     align-content: start;
   }
@@ -258,17 +247,47 @@
     margin: 4px 0 8px;
     color: var(--mirno-muted);
   }
-  .starter ul {
+  .questions {
     margin: 0;
     padding: 0;
     list-style: none;
     display: grid;
     gap: 4px;
   }
-  .starter .m-btn {
+  .questions .m-btn {
     padding-block: var(--mirno-space-1);
     font-weight: 400;
     text-align: left;
     white-space: normal;
+  }
+  /* With the window to itself the conversation is one column in the middle of it. */
+  .wide .messages {
+    padding-inline: max(12px, (100% - var(--column)) / 2);
+  }
+  .wide .write,
+  .ideas {
+    box-sizing: border-box;
+    flex: none;
+    width: 100%;
+    max-width: calc(var(--column) + 24px);
+    margin-inline: auto;
+  }
+  .ideas {
+    display: grid;
+    gap: 8px;
+    padding: 8px 12px 16px;
+  }
+  .ideas p {
+    margin: 0;
+  }
+  /* The start: heading, field and ideas hang from one height, so the field never moves. */
+  .wide.blank {
+    overflow: auto;
+  }
+  .wide.blank .messages {
+    flex: none;
+    overflow: visible;
+    padding-top: clamp(16px, 16vh, 160px);
+    padding-bottom: 8px;
   }
 </style>

@@ -10,6 +10,7 @@ const HIDDEN: (&str, &str) = ("customers", "recovery_code");
 
 fn tables(schema: &str) -> Vec<CatalogTable> {
     let table = |name: &str, columns: &[&str]| CatalogTable {
+        has_restricted_columns: false,
         schema: schema.into(),
         name: name.into(),
         kind: RelationKind::Table,
@@ -17,6 +18,7 @@ fn tables(schema: &str) -> Vec<CatalogTable> {
         indexes: vec![],
         foreign_keys: vec![],
         triggers: vec![],
+        checks: Vec::new(),
         approximate_rows: None,
         comment: None,
     };

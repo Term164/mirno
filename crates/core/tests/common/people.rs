@@ -5,12 +5,13 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use mirno_agents::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    AgentProgram, FilePurpose, ProposalId, Provider, ProviderCapabilities, ProviderStatus,
-    ServiceError, TurnOutcome,
+    AgentProgram, FilePurpose, HelpPlace, ProposalId, Provider, ProviderCapabilities,
+    ProviderStatus, ServiceError, TurnOutcome,
 };
 use mirno_core::{
-    AccessPrompt, ChangePrompt, Clock, ForgetPrompt, HostKeyProbe, LoweringPrompt, ObservedHostKey,
-    PairingPrompt, RemovalPrompt, SettlePrompt, SetupHost, SetupTarget, TrustedConfirmation,
+    AccessPrompt, AccountsPrompt, ChangePrompt, Clock, FileDialogs, ForgetPrompt, HelpHost,
+    HostKeyProbe, HostWindows, LoweringPrompt, ObservedHostKey, PairingPrompt, Question,
+    ReadingPrompt, RemovalPrompt, SettlePrompt, SetupTarget, TrustedConfirmation,
 };
 use mirno_drivers::DriverError;
 use std::{
@@ -57,10 +58,14 @@ pub struct TestConfirmation {
     pub allow_changes: AtomicBool,
     pub removals: Mutex<Vec<RemovalPrompt>>,
     pub lowerings: Mutex<Vec<LoweringPrompt>>,
+    pub readings: Mutex<Vec<ReadingPrompt>>,
+    pub accounts: Mutex<Vec<AccountsPrompt>>,
     pub pairings: Mutex<Vec<PairingPrompt>>,
     pub changes: Mutex<Vec<ChangePrompt>>,
     pub settlements: Mutex<Vec<SettlePrompt>>,
     pub forgettings: Mutex<Vec<ForgetPrompt>>,
+    /// Whether the dialog of a change shows it to a person.
+    pub shows_changes: AtomicBool,
     /// Happens while the dialog of a change is open.
     pub meanwhile: Mutex<Option<Meanwhile>>,
 }
@@ -78,10 +83,13 @@ impl TestConfirmation {
             allow_changes: AtomicBool::new(true),
             removals: Mutex::new(Vec::new()),
             lowerings: Mutex::new(Vec::new()),
+            readings: Mutex::new(Vec::new()),
+            accounts: Mutex::new(Vec::new()),
             pairings: Mutex::new(Vec::new()),
             changes: Mutex::new(Vec::new()),
             settlements: Mutex::new(Vec::new()),
             forgettings: Mutex::new(Vec::new()),
+            shows_changes: AtomicBool::new(true),
             meanwhile: Mutex::new(None),
         })
     }
@@ -92,47 +100,36 @@ impl TestConfirmation {
 
 #[async_trait]
 impl TrustedConfirmation for TestConfirmation {
-    async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
-        self.prompts.lock().unwrap().push(prompt);
-        if self.gated.load(Ordering::SeqCst) {
-            self.entered.notify_one();
-            self.release.notified().await;
-        }
-        self.answer.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
-        self.removals.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
-        self.lowerings.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_pairing(&self, prompt: PairingPrompt) -> bool {
-        self.pairings.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_change(&self, prompt: ChangePrompt) -> bool {
-        self.changes.lock().unwrap().push(prompt);
-        let meanwhile = self.meanwhile.lock().unwrap().take();
-        if let Some(meanwhile) = meanwhile {
-            meanwhile().await;
+    async fn confirm(&self, question: Question) -> bool {
+        match question {
+            Question::Access(prompt) => {
+                self.prompts.lock().unwrap().push(prompt);
+                if self.gated.load(Ordering::SeqCst) {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+                return self.answer.load(Ordering::SeqCst);
+            }
+            Question::Removal(prompt) => self.removals.lock().unwrap().push(prompt),
+            Question::Lowering(prompt) => self.lowerings.lock().unwrap().push(prompt),
+            Question::Reading(prompt) => self.readings.lock().unwrap().push(prompt),
+            Question::Accounts(prompt) => self.accounts.lock().unwrap().push(prompt),
+            Question::Pairing(prompt) => self.pairings.lock().unwrap().push(prompt),
+            Question::Change(prompt) => {
+                self.changes.lock().unwrap().push(prompt);
+                let meanwhile = self.meanwhile.lock().unwrap().take();
+                if let Some(meanwhile) = meanwhile {
+                    meanwhile().await;
+                }
+            }
+            Question::Settlement(prompt) => self.settlements.lock().unwrap().push(prompt),
+            Question::Forgetting(prompt) => self.forgettings.lock().unwrap().push(prompt),
         }
         self.allow_changes.load(Ordering::SeqCst)
     }
 
-    async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {
-        self.settlements.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_forgetting(&self, prompt: ForgetPrompt) -> bool {
-        self.forgettings.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
+    fn shows_changes(&self) -> bool {
+        self.shows_changes.load(Ordering::SeqCst)
     }
 }
 
@@ -150,11 +147,19 @@ pub struct TestSetupHost {
 }
 
 #[async_trait]
-impl SetupHost for TestSetupHost {
-    async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError> {
+impl HostWindows for TestSetupHost {
+    async fn open_setup(&self, target: SetupTarget) -> Result<(), ServiceError> {
         self.opened.lock().unwrap().push(target);
         Ok(())
     }
+    async fn open_review(&self, proposal: ProposalId) -> Result<(), ServiceError> {
+        self.reviews.lock().unwrap().push(proposal);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl FileDialogs for TestSetupHost {
     async fn choose_file(&self, _purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
         Ok(self.chosen.lock().unwrap().pop_front().flatten())
     }
@@ -173,15 +178,13 @@ impl SetupHost for TestSetupHost {
         self.suggested.lock().unwrap().push(name.to_owned());
         Ok(self.chosen.lock().unwrap().pop_front().flatten())
     }
-    async fn open_review_window(&self, proposal: ProposalId) -> Result<(), ServiceError> {
-        self.reviews.lock().unwrap().push(proposal);
-        Ok(())
-    }
 }
 
 pub struct TestProbe {
     pub answer: Mutex<Result<ObservedHostKey, DriverError>>,
     pub calls: AtomicUsize,
+    /// The key each call asked for.
+    pub pins: Mutex<Vec<Option<String>>>,
 }
 
 impl TestProbe {
@@ -193,13 +196,20 @@ impl TestProbe {
                 fingerprint: Self::FINGERPRINT.into(),
             })),
             calls: AtomicUsize::new(0),
+            pins: Mutex::default(),
         })
     }
 }
 
 #[async_trait]
 impl HostKeyProbe for TestProbe {
-    async fn probe(&self, _host: &str, _port: u16) -> Result<ObservedHostKey, DriverError> {
+    async fn probe(
+        &self,
+        _host: &str,
+        _port: u16,
+        pinned: Option<&str>,
+    ) -> Result<ObservedHostKey, DriverError> {
+        self.pins.lock().unwrap().push(pinned.map(str::to_owned));
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.answer.lock().unwrap().clone()
     }
@@ -239,6 +249,7 @@ impl ScriptProvider {
                 interrupt: true,
                 isolated: true,
             },
+            setup: None,
             program: self.choice.as_ref().map(|choice| AgentProgram {
                 path: choice.get().map(|path| path.display().to_string()),
                 chosen: choice.get().is_some(),
@@ -272,5 +283,32 @@ impl AgentProvider for ScriptProvider {
     ) -> Result<TurnOutcome, ServiceError> {
         let script = self.script.lock().unwrap().clone();
         script(prompt, tools, events, stop).await
+    }
+}
+
+/// Opens nothing and keeps what it was asked to open.
+#[derive(Default)]
+pub struct TestHelpHost {
+    pub newest: Mutex<Option<&'static str>>,
+    pub opened: Mutex<Vec<HelpPlace>>,
+}
+
+#[async_trait]
+impl HelpHost for TestHelpHost {
+    async fn system(&self) -> String {
+        "Test system 1".into()
+    }
+
+    async fn last_log_lines(&self, most: usize) -> Option<Vec<String>> {
+        Some((0..most).map(|n| format!("line {n}")).collect())
+    }
+
+    async fn open(&self, place: HelpPlace) -> Result<(), ServiceError> {
+        self.opened.lock().unwrap().push(place);
+        Ok(())
+    }
+
+    async fn newest_release(&self) -> Result<Option<semver::Version>, ServiceError> {
+        Ok(self.newest.lock().unwrap().map(|v| v.parse().unwrap()))
     }
 }

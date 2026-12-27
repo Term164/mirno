@@ -58,7 +58,7 @@ pub(super) async fn run(turn: &mut Turn<'_>) -> Result<(), Halt> {
     let mut rows = country_changes(&result).ok_or_else(|| unreadable(QUERY))?;
     let chart = ChartSpec {
         chart: ChartType::Bar,
-        x_column_id: column(&result, "country", QUERY)?.id.clone(),
+        x_column_id: Some(column(&result, "country", QUERY)?.id.clone()),
         y_column_id: column(&result, "absolute_change", QUERY)?.id.clone(),
         series_column_id: None,
         title: text.chart_title.clone(),

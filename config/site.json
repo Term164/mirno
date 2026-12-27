@@ -1,9 +1,5 @@
 {
   "address": "https://mirno.dev",
   "devPort": 5180,
-  "repository": {
-    "url": "https://github.com/Term164/mirno",
-    "branch": "main",
-    "public": false
-  }
+  "released": "0.1.0"
 }

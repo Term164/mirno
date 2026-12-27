@@ -308,6 +308,10 @@
       "ChangePlan": {
         "type": "object",
         "properties": {
+          "action": {
+            "$ref": "#/$defs/ChangeAction",
+            "default": "update"
+          },
           "table": {
             "$ref": "#/$defs/TableRef"
           },
@@ -329,6 +333,13 @@
               "$ref": "#/$defs/RowChange"
             }
           },
+          "filledIn": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
           "sql": {
             "type": "string"
           },
@@ -341,6 +352,22 @@
         },
         "additionalProperties": false,
         "required": ["table", "keyColumns", "changedColumns", "rows", "sql", "warnings"]
+      },
+      "ChangeAction": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": ["update"]
+          },
+          {
+            "type": "string",
+            "const": "insert"
+          },
+          {
+            "type": "string",
+            "const": "delete"
+          }
+        ]
       },
       "TableRef": {
         "type": "object",
@@ -753,6 +780,10 @@
       "title": {
         "type": "string"
       },
+      "action": {
+        "$ref": "#/$defs/ChangeAction",
+        "default": "update"
+      },
       "rows": {
         "type": "integer",
         "format": "uint32",
@@ -813,6 +844,22 @@
         },
         "additionalProperties": false,
         "required": ["projectId", "connectionId", "revision", "database"]
+      },
+      "ChangeAction": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": ["update"]
+          },
+          {
+            "type": "string",
+            "const": "insert"
+          },
+          {
+            "type": "string",
+            "const": "delete"
+          }
+        ]
       },
       "ReceiptState": {
         "type": "string",

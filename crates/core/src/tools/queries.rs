@@ -3,12 +3,12 @@ use crate::{
     Service,
     access::Authorization,
     artifacts::NewRun,
-    query::{Launch, ReadRequest, StopWhenDropped, Terminal},
+    query::{Launch, ReadRequest, StopWhenDropped},
     state::TurnCtx,
     util::{model_value, quote, untrusted},
 };
 use mirno_contracts::{
-    Actor, ArtifactId, ConnectionId, ErrorCode, MessagePart, QueryParam, ResultPage, ResultSummary,
+    Actor, ArtifactId, ConnectionId, MessagePart, QueryParam, ResultPage, ResultSummary,
     ServiceError, ToolOutput, ToolView, TruncationReason, defaults::Limits,
 };
 use std::sync::Arc;
@@ -133,21 +133,10 @@ impl Service {
             params: run.params,
             artifact: Some((artifact.clone(), version)),
             thread: actor.thread_id().cloned(),
+            budget: self.budget_for(actor),
         });
-        let _given_up = StopWhenDropped::new(self, handle.query_id);
-        let done = handle.done.await.map_err(|_| {
-            ServiceError::new(ErrorCode::Internal, "The query stopped unexpectedly.")
-        })?;
-        let summary = match done.terminal {
-            Terminal::Finished(summary) => summary,
-            Terminal::Cancelled { .. } => {
-                return Err(ServiceError::new(
-                    ErrorCode::Cancelled,
-                    "The query was stopped.",
-                ));
-            }
-            Terminal::Failed(error) => return Err(error),
-        };
+        let _given_up = StopWhenDropped::new(self, handle.query_id.clone());
+        let summary = handle.finished().await?;
         // The grants must still hold now that the rows exist, before any of them leave.
         self.authorize_result(actor, &summary.result_id).await?;
         self.query_output(&auth, &artifact, version, summary).await

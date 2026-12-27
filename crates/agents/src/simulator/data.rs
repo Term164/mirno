@@ -10,8 +10,15 @@ pub enum ScenarioKind {
     SignupGain,
     SignupSeries,
     DisableTestAccounts,
+    Relationships,
     SlowCount,
     FailingQuery,
+    /// Has no prompt of its own. It answers any question for a chart of an attached tab.
+    AttachedChart,
+    /// Has no prompt of its own. It answers a wish to change rows of an attached tab.
+    AttachedChange,
+    /// Has no prompt of its own. It answers any question about a thing on screen.
+    About,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +78,14 @@ pub struct DisableText {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelationshipsText {
+    pub table: String,
+    pub answer: String,
+    pub none: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SlowText {
     pub lead: String,
     pub query_title: String,
@@ -91,6 +106,85 @@ pub struct FailingText {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttachedChartText {
+    pub lead: String,
+    pub sum_title: String,
+    pub sum_note: String,
+    pub count_title: String,
+    pub count_measure: String,
+    pub count_note: String,
+    pub spread_title: String,
+    pub spread_note: String,
+    pub by_day: String,
+    pub most: String,
+    pub first: String,
+    pub empty: String,
+    pub nothing: String,
+    pub no_query: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttachedChangeText {
+    pub query_title: String,
+    pub query_note: String,
+    pub title: String,
+    pub intent: String,
+    pub drafted: String,
+    pub none: String,
+    pub unknown: String,
+    pub no_query: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutStatementText {
+    pub lead: String,
+    pub change: String,
+    pub note: String,
+    pub title: String,
+    pub runs: String,
+    pub not_found: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutPlanText {
+    pub steps: String,
+    pub whole: String,
+    pub narrow: String,
+    pub estimate: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutTableText {
+    pub columns: String,
+    pub key: String,
+    pub points: String,
+    pub alone: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutAreasText {
+    pub answer: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutChangeText {
+    pub updates: String,
+    pub deletes: String,
+    pub inserts: String,
+    pub every_row: String,
+    pub rows: String,
+    pub no_preview: String,
+    pub decide: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FallbackText {
     pub cannot: String,
     pub targets: String,
@@ -107,8 +201,13 @@ pub struct ActionText {
     pub describe_activity: String,
     pub run_query: String,
     pub show_result: String,
+    pub show_relationships: String,
+    pub suggest_area_names: String,
     pub propose_change: String,
     pub list_targets: String,
+    pub search_schema: String,
+    pub describe_table: String,
+    pub explain_query: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,8 +217,16 @@ pub struct Text {
     pub signup_gain: SignupGainText,
     pub signup_series: SignupSeriesText,
     pub disable_test_accounts: DisableText,
+    pub relationships: RelationshipsText,
     pub slow_count: SlowText,
     pub failing_query: FailingText,
+    pub attached_chart: AttachedChartText,
+    pub attached_change: AttachedChangeText,
+    pub about_statement: AboutStatementText,
+    pub about_plan: AboutPlanText,
+    pub about_table: AboutTableText,
+    pub about_change: AboutChangeText,
+    pub about_areas: AboutAreasText,
     pub fallback: FallbackText,
     pub denied: String,
     pub failed: String,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fileUrl, repositoryUrl } from "../links";
+  import { download, fileUrl, repositoryUrl } from "../links";
   import Command from "../parts/Command.svelte";
 
   const folder = repositoryUrl.split("/").at(-1);
@@ -12,14 +12,15 @@
 
 <section class="wide section halves" id="build">
   <div class="stack">
-    <h2>Build it from source.</h2>
+    <h2>{download ? "Or build it from source." : "Build it from source."}</h2>
     <p>
       You need <a href="https://rustup.rs">rustup</a>, Node 22 or later and pnpm 11. Mirno opens
       with made-up data, so you can look around before you connect anything.
     </p>
     <p>
-      When you connect a real database, start with an account that can only read. Mirno writes the
-      <a href={fileUrl("docs/accounts.md")}>script for it</a>.
+      When you connect a real database, your own login is enough to start. Outside Production, Mirno
+      uses it once to make an account that can only read. For Production it writes the
+      <a href={fileUrl("docs/accounts.md")}>script for your administrator</a>.
     </p>
   </div>
   <div class="commands">

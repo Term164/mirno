@@ -10,6 +10,8 @@ use tauri::{
 };
 
 use crate::closing::{CloseDesk, Step};
+use crate::confirm::DialogParent;
+use crate::place::WindowPlace;
 use mirno_contracts::defaults::WindowSize;
 
 use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW};
@@ -25,12 +27,21 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     if !is_ours(label) {
         return;
     }
+    if label == MAIN_WINDOW {
+        let place = window.state::<WindowPlace>();
+        match event {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => place.note(window),
+            WindowEvent::Focused(false) | WindowEvent::Destroyed => place.keep(),
+            _ => {}
+        }
+    }
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             request_close(window.app_handle(), label);
         }
         WindowEvent::Destroyed => {
+            window.state::<DialogParent>().window_gone(label);
             // Nothing is typed in the review window, so it goes with the main window.
             if label == MAIN_WINDOW
                 && let Some(review) = window.app_handle().get_webview_window(REVIEW_WINDOW)

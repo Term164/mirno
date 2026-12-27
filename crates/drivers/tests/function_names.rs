@@ -8,12 +8,14 @@
 //! a function written by someone else could be approved under it.
 
 mod common;
+mod my_support;
 mod pg_support;
 
 use mirno_contracts::Dialect;
 use mirno_policy::{
     approved_functions, grammar_functions, row_inert_functions, row_reading_functions,
 };
+use mysql_async::prelude::Queryable;
 use pg_support::admin;
 use std::collections::BTreeSet;
 
@@ -41,6 +43,30 @@ async fn postgres_names_are_functions_of_pg_catalog_or_grammar() {
     // A name is grammar only when the catalog has no function of that name.
     let both: Vec<&&str> = grammar.iter().filter(|g| known.contains(**g)).collect();
     assert!(both.is_empty(), "grammar, but also in pg_catalog: {both:?}");
+}
+
+/// MySQL has no list of its functions. It names a function that is not there in an error of its
+/// own, and any other answer means that it knows the name.
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn mysql_names_are_functions_of_the_server() {
+    const NO_SUCH_FUNCTION: [u16; 2] = [1305, 1630];
+    let scratch = my_support::Scratch::bare().await;
+    let mut admin = scratch.admin().await;
+    let mut unknown = Vec::new();
+    for name in approved_functions(Dialect::Mysql)
+        .into_iter()
+        .chain(["mirno_no_such_function"])
+    {
+        let asked = admin.query_drop(format!("DO {name}()")).await;
+        if let Err(mysql_async::Error::Server(error)) = asked
+            && NO_SUCH_FUNCTION.contains(&error.code)
+        {
+            unknown.push(name);
+        }
+    }
+    assert_eq!(unknown, ["mirno_no_such_function"]);
+    scratch.cleanup().await;
 }
 
 /// `x.name` is the call `name(x)`, and `x` can be a whole row. An approved function that accepts a

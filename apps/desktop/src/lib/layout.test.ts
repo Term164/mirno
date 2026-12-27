@@ -1,6 +1,13 @@
 import { defaults } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { clampSaved, computeLayout, defaultLayout, maxPaneWidth, resizePane } from "./layout";
+import {
+  clampSaved,
+  computeLayout,
+  defaultLayout,
+  maxPaneWidth,
+  resizePane,
+  withConversation,
+} from "./layout";
 
 const saved = defaultLayout();
 
@@ -11,9 +18,18 @@ describe("computeLayout", () => {
       railDocked: true,
       agentDocked: true,
       railPx: 240,
-      agentPx: 360,
+      agentPx: 440,
     });
-    expect(layout.centerPx).toBe(1440 - 240 - 360);
+    expect(layout.centerPx).toBe(1440 - 240 - 440);
+  });
+
+  it("keeps the agent pane closed until there is a conversation, unless the person decided", () => {
+    const docked = (layout: typeof saved, hasConversation: boolean) =>
+      computeLayout(1440, withConversation(layout, hasConversation)).agentDocked;
+    expect(docked(saved, false)).toBe(false);
+    expect(docked(saved, true)).toBe(true);
+    expect(docked({ ...saved, agentOpen: true }, false)).toBe(true);
+    expect(docked({ ...saved, agentOpen: false }, true)).toBe(false);
   });
 
   it("collapses the agent first on narrow windows", () => {
@@ -50,7 +66,7 @@ describe("resizing", () => {
   it("clamps saved sizes", () => {
     expect(clampSaved({ ...saved, railPx: 10, agentPx: 5000, editorSplit: 4 })).toMatchObject({
       railPx: 200,
-      agentPx: 600,
+      agentPx: 720,
       editorSplit: 0.8,
     });
   });

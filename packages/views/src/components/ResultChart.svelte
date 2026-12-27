@@ -2,29 +2,27 @@
   import type { Cell, ChartSpec, ResultColumn } from "@mirno/contracts";
   import type { ECharts } from "echarts/core";
   import { onMount } from "svelte";
-  import { buildChartModel, DEFAULT_MAX_CATEGORIES } from "../chart/model";
+  import { buildChartModel } from "../chart/model";
   import { buildOption, chartHeight, type ChartPalette } from "../chart/option";
+  import ChartKey from "./ChartKey.svelte";
   import StateNotice from "./StateNotice.svelte";
 
   interface Props {
     chart: ChartSpec;
     columns: readonly ResultColumn[];
     rows: readonly (readonly Cell[])[];
-    maxCategories?: number;
     /** Rows the result has. More than `rows` holds means some are not drawn. */
     totalRows?: number;
     /** The result itself was cut off at a limit. */
     truncated?: boolean;
+    /**
+     * The title of the card the chart is in. A card says things once: the same title is not drawn
+     * again, and the summary is for a screen reader only.
+     */
+    cardTitle?: string;
   }
 
-  let {
-    chart,
-    columns,
-    rows,
-    maxCategories = DEFAULT_MAX_CATEGORIES,
-    totalRows,
-    truncated = false,
-  }: Props = $props();
+  let { chart, columns, rows, totalRows, truncated = false, cardTitle }: Props = $props();
 
   let host = $state<HTMLDivElement>();
   let instance: ECharts | undefined;
@@ -32,10 +30,10 @@
   let openChart = $state.raw<(typeof import("../chart/draw"))["openChart"]>();
   let failed = $state(false);
 
-  const built = $derived(
-    buildChartModel(chart, columns, rows, { maxCategories, totalRows, truncated }),
-  );
-  const height = $derived(built.kind === "ok" ? chartHeight(built.model) : 0);
+  const built = $derived(buildChartModel(chart, columns, rows, { totalRows, truncated }));
+  /** What the library draws. A single number is only text. */
+  const drawn = $derived(built.kind === "ok" && built.model.type !== "number" ? built.model : null);
+  const height = $derived(drawn ? chartHeight(drawn) : 0);
 
   function palette(element: HTMLElement): ChartPalette {
     const style = getComputedStyle(element);
@@ -70,7 +68,7 @@
 
   // The plot keeps its height while the library loads, so nothing moves when the chart appears.
   $effect(() => {
-    if (built.kind !== "ok" || openChart || failed) return;
+    if (!drawn || openChart || failed) return;
     import("../chart/draw").then(
       (module) => (openChart = module.openChart),
       () => (failed = true),
@@ -79,7 +77,7 @@
 
   $effect(() => {
     void themeTick;
-    if (built.kind !== "ok" || !host || !openChart) {
+    if (!drawn || !host || !openChart) {
       instance?.dispose();
       instance = undefined;
       return;
@@ -89,7 +87,7 @@
       instance = openChart(element);
     }
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    instance.setOption(buildOption(built.model, palette(element), !reduce), true);
+    instance.setOption(buildOption(drawn, palette(element), !reduce), true);
     instance.resize({ height });
     const watcher = new ResizeObserver(() => instance?.resize());
     watcher.observe(element);
@@ -113,10 +111,12 @@
   {const model = $derived(built.model)}
   <figure class="figure">
     <figcaption>
-      <span class="title">{model.title}</span>
+      {#if model.title !== cardTitle}<span class="title">{model.title}</span>{/if}
       <span class="measure">{model.measure}</span>
     </figcaption>
-    {#if failed}
+    {#if model.type === "number"}
+      <p class="number">{model.value}</p>
+    {:else if failed}
       <StateNotice
         tone="neutral"
         title="The chart could not be drawn"
@@ -124,6 +124,7 @@
         live="status"
       />
     {:else}
+      <ChartKey {model} />
       <div
         class="plot"
         bind:this={host}
@@ -132,33 +133,33 @@
         aria-label={model.summary}
       ></div>
     {/if}
-    <p class="summary">{model.summary}</p>
+    {#if cardTitle === undefined && drawn}<p class="summary">{model.summary}</p>{/if}
     {#each model.notes as note (note)}<p class="note">{note}</p>{/each}
-    <details class="alt">
-      <summary>Show as table</summary>
-      <table>
-        <caption class="mirno-sr-only">{model.title}. {model.measure}</caption>
-        <thead>
-          <tr>
-            {#each model.table.headers as header, i (i)}<th
-                scope="col"
-                class={i > 0 ? "num" : undefined}
-              >
-                {header}
-              </th>{/each}
-          </tr>
-        </thead>
-        <tbody>
-          {#each model.table.rows as row, r (r)}
+    {#if drawn}<details class="alt">
+        <summary>Show as table</summary>
+        <table>
+          <caption class="mirno-sr-only">{model.title}. {model.measure}</caption>
+          <thead>
             <tr>
-              {#each row as value, i (i)}
-                {#if i === 0}<th scope="row">{value}</th>{:else}<td class="num">{value}</td>{/if}
-              {/each}
+              {#each model.table.headers as header, i (i)}<th
+                  scope="col"
+                  class={i > 0 ? "num" : undefined}
+                >
+                  {header}
+                </th>{/each}
             </tr>
-          {/each}
-        </tbody>
-      </table>
-    </details>
+          </thead>
+          <tbody>
+            {#each model.table.rows as row, r (r)}
+              <tr>
+                {#each row as value, i (i)}
+                  {#if i === 0}<th scope="row">{value}</th>{:else}<td class="num">{value}</td>{/if}
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </details>{/if}
   </figure>
 {/if}
 
@@ -188,6 +189,13 @@
   }
   .measure {
     color: var(--mirno-muted);
+  }
+  .number {
+    margin: 0;
+    font-size: 48px;
+    font-weight: 600;
+    line-height: 56px;
+    overflow-wrap: anywhere;
   }
   .plot {
     width: 100%;

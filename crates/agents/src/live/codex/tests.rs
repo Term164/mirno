@@ -1,9 +1,10 @@
 //! A shell script stands in for `codex app-server`. It answers with lines like the ones recorded
 //! from version 0.180.0, and writes down how it was started and what it was told.
 
-use super::super::testing::{Notes, is_running, prompt};
+use super::super::testing::{Notes, ends, is_running, prompt};
 use super::*;
-use mirno_contracts::{ToolCall, ToolOutput};
+use crate::AgentProvider;
+use mirno_contracts::{ProviderModel, ToolCall, ToolOutput};
 use mirno_link::Gateway;
 use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
 use tempfile::TempDir;
@@ -61,8 +62,7 @@ impl Script<'_> {
         let bin = dir.path().join("Some Programs");
         fs::create_dir(&bin).unwrap();
         let program = bin.join("codex");
-        let models =
-            r#"{"data":[{"model":"small","isDefault":false},{"model":"large","isDefault":true}]}"#;
+        let models = r#"{"data":[{"model":"small","displayName":"Small","description":"","isDefault":false,"supportedReasoningEfforts":[]},{"model":"large","displayName":"Large 2","description":"For hard work","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Quick"},{"reasoningEffort":"ultra","description":"Slow"}]}]}"#;
         let script = format!(
             "#!/bin/sh\nhere='{here}'\nif [ \"$1\" = --version ]; then echo '{version}'; exit; fi\n\
              printf '%s\\n' \"$*\" > \"$here/arguments\"\nenv > \"$here/environment\"\npwd > \"$here/folder\"\necho $$ > \"$here/pid\"\n\
@@ -152,7 +152,17 @@ async fn status_says_what_is_missing_and_which_models_there_are() {
             version: "0.180.0".to_owned()
         }
     );
-    assert_eq!(found.models, ["large", "small"], "its own choice is first");
+    let model = |id: &str, name: &str, description: Option<&str>, efforts: &[&str]| ProviderModel {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        description: description.map(str::to_owned),
+        efforts: efforts.iter().map(|&effort| effort.to_owned()).collect(),
+    };
+    let expected = [
+        model("large", "Large 2", Some("For hard work"), &["low", "ultra"]),
+        model("small", "Small", None, &[]),
+    ];
+    assert_eq!(found.models, expected, "its own choice is first");
     let pid = ready.wrote("pid");
     assert!(!is_running(&pid), "looking leaves nothing running");
 
@@ -293,11 +303,13 @@ async fn a_listed_model_and_the_question_are_passed_on() {
     fake.agent.discover().await;
     fs::remove_file(fake.dir.path().join("told")).unwrap();
     let mut asked = prompt();
-    asked.model = Some("small".to_owned());
+    asked.model = Some("large".to_owned());
+    asked.effort = Some("ultra".to_owned());
     let message = briefing::message(&asked);
     run(&fake, asked).await.outcome.unwrap();
-    assert_eq!(fake.told("thread/start")["model"], "small");
+    assert_eq!(fake.told("thread/start")["model"], "large");
     let question = fake.told("turn/start");
+    assert_eq!(question["effort"], "ultra");
     assert_eq!(question["threadId"], "t1");
     assert_eq!(
         question["input"],
@@ -442,9 +454,8 @@ async fn stopping_ends_the_calls_the_program_and_all_it_started() {
     stop.send(true).unwrap();
     assert_eq!(asked.await.unwrap(), Ok(TurnOutcome::Stopped));
     assert_eq!(notes.all(), ["given up"]);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!is_running(&program), "the program");
-    assert!(!is_running(&child), "what it started");
+    assert!(ends(&program).await, "the program");
+    assert!(ends(&child).await, "what it started");
 }
 
 /// Every call is answered under its own id, also when many come at once.
@@ -523,4 +534,47 @@ async fn only_so_many_calls_run_and_wait_at_once() {
     assert!(begun.try_recv().is_err(), "the others wait");
     calls.end().await;
     assert_eq!(notes.all().len(), limits.calls_per_connection_max);
+}
+
+struct Breaking;
+
+#[async_trait]
+impl ToolHost for Breaking {
+    async fn call(&self, _call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        panic!("SENTINEL-ROW-VALUE")
+    }
+}
+
+#[derive(Clone, Default)]
+struct Written(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_tool_call_that_panics_leaves_its_text_out_of_the_log() {
+    let written = Written::default();
+    let log = written.clone();
+    let _kept = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(move || log.clone())
+            .finish(),
+    );
+    let mut calls = Calls::new(Arc::new(Breaking));
+    let call = wire::Call {
+        id: json!(1),
+        tool: "list_targets".into(),
+        arguments: json!({}),
+    };
+    assert_eq!(calls.start(call), None);
+    assert_eq!(calls.answered().await, None);
+    let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    assert!(text.contains("a tool call broke down"), "{text}");
+    assert!(!text.contains("SENTINEL"), "{text}");
 }

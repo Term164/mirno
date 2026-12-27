@@ -1,25 +1,24 @@
 <script lang="ts">
   import { ChevronRight, CircleAlert, CircleCheck, CircleX, LoaderCircle } from "@lucide/svelte";
   import type { ToolActivity } from "@mirno/contracts";
+  import { counted } from "@mirno/views";
 
   let { activities }: { activities: ToolActivity[] } = $props();
   let open = $state(false);
 
-  const running = $derived(activities.filter((a) => a.state === "running").length);
   const problems = $derived(
     activities.filter((a) => a.state === "failed" || a.state === "denied").length,
   );
-  const summary = $derived(activities.map((a) => a.summary).join(" · "));
+  /** Two equal steps are said once. The list below has each of them. */
+  const summary = $derived([...new Set(activities.map((a) => a.summary))].join(" · "));
 </script>
 
 <div class="activity">
   <button type="button" class="toggle" aria-expanded={open} onclick={() => (open = !open)}>
     <ChevronRight size={14} class={open ? "open" : ""} aria-hidden="true" />
     <span class="sum">{summary}</span>
-    {#if running > 0}<LoaderCircle size={14} class="spin" aria-label="Working" />{/if}
     {#if problems > 0}<span class="problem">
-        {problems}
-        {problems === 1 ? "problem" : "problems"}
+        {counted(problems, "problem", "problems")}
       </span>{/if}
   </button>
   {#if open}
@@ -101,15 +100,5 @@
     padding-left: 20px;
     font-family: var(--mirno-font-mono);
     overflow-wrap: anywhere;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .toggle :global(.spin) {
-      animation: spin 1s linear infinite;
-    }
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
 </style>

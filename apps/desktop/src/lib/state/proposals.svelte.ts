@@ -20,14 +20,16 @@ const NOTHING_TO_PROPOSE: ServiceError = { code: "INVALID_REQUEST", message: NO_
 
 /**
  * The proposed changes and the receipts of those that ran, for each project. Nothing here
- * approves a change: the review window shows it, and a system dialog approves it.
+ * approves a change: a system dialog does, for production after a window of its own.
  */
 export class ProposalsState {
   readonly #host: Host;
   /** The receipt an action is running for, so its buttons wait. */
   working = $state<ReceiptId | null>(null);
-  /** A test is being drafted, so a second click does not start another. */
+  /** A test or a deletion is being drafted, so a second click does not start another. */
   drafting = $state(false);
+  /** The change whose review was asked for and has not opened, or waits for the system dialog. */
+  reviewing = $state<ProposalId | null>(null);
 
   constructor(host: Host) {
     this.#host = host;
@@ -106,14 +108,22 @@ export class ProposalsState {
     }
   }
 
+  /**
+   * Production is reviewed in a window of its own. Elsewhere the service reads the rows and a system
+   * dialog asks at once, so this can wait for as long as a person looks at it.
+   */
   async openReview(proposalId: ProposalId): Promise<void> {
+    if (this.reviewing) return;
+    this.reviewing = proposalId;
     try {
-      await this.#host.client.request({ kind: "openReview", proposalId });
+      const { window } = await this.#host.client.request({ kind: "openReview", proposalId });
+      if (window && !this.#host.pageOpener("review", { proposalId }))
+        this.#host.report(TAB_BLOCKED);
     } catch (error) {
       this.#host.report(error);
-      return;
+    } finally {
+      this.reviewing = null;
     }
-    if (!this.#host.pageOpener("review", { proposalId })) this.#host.report(TAB_BLOCKED);
   }
 
   async copy(proposalId: ProposalId, connectionId: ConnectionId): Promise<void> {
@@ -163,6 +173,36 @@ export class ProposalsState {
   async proposeEdits(result: ResultSet): Promise<void> {
     const proposal = await result.cells.propose(this.#host.client);
     if (proposal) await this.#review(proposal);
+  }
+
+  /** Shows the review of the row written for the table in front. A refusal is said beside its fields. */
+  async proposeRow(tab: Pick<QueryTab, "activeResult" | "newRow">): Promise<void> {
+    const resultId = tab.activeResult?.resultId;
+    if (!resultId) return;
+    const proposal = await tab.newRow.propose(this.#host.client, resultId);
+    if (proposal) await this.#review(proposal);
+  }
+
+  /** Shows the review of deleting these rows of a result. They stay until it is approved. */
+  async proposeDeletion(
+    { resultId }: Pick<ResultSet, "resultId">,
+    rows: readonly number[],
+  ): Promise<void> {
+    if (!resultId || this.drafting) return;
+    this.drafting = true;
+    try {
+      const { client } = this.#host;
+      const { proposal } = await client.request({
+        kind: "draftDeletion",
+        resultId,
+        rows: [...rows],
+      });
+      await this.#review(proposal);
+    } catch (error) {
+      this.#host.report(error);
+    } finally {
+      this.drafting = false;
+    }
   }
 
   /** Drafts the way back from a receipt and shows its review. */

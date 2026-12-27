@@ -2,17 +2,20 @@
 
 use super::{
     journal::delete_way_back,
-    states::{Step, may},
+    preview::NO_OLD_VALUES,
+    states::{Step, after, may},
 };
 use crate::{
-    ForgetPrompt, Service,
+    ForgetPrompt, Question, Service,
     audit::Outcome,
     util::{not_found, stamp, store_error},
 };
+use chrono::Duration as Span;
 use mirno_contracts::{
-    Actor, Environment, ErrorCode, Proposal, ProposalId, ProposalState, Receipt, ReceiptId,
-    ReceiptState, RecoveryCoverage, ServiceError, Target,
+    Actor, ChangeAction, Environment, ErrorCode, Proposal, ProposalId, ProposalState, Receipt,
+    ReceiptId, ReceiptState, RecoveryCoverage, ServiceError, Target,
 };
+use mirno_store::{Db, Moved, StoreError};
 use std::{sync::Arc, time::Duration};
 
 /// Where a change was made, by the names people know.
@@ -24,6 +27,32 @@ pub(super) struct Place {
 
 fn refused(message: impl Into<String>) -> ServiceError {
     ServiceError::new(ErrorCode::Conflict, message)
+}
+
+/// Whether a conflict holds values of rows.
+fn shows_rows(state: &ProposalState) -> bool {
+    matches!(state, ProposalState::Conflict { rows, .. } if !rows.is_empty())
+}
+
+/// Takes the rows from the conflicts among these proposals. `next` gets the sentence of one.
+fn let_go_of(
+    db: &Db<'_>,
+    ids: &[ProposalId],
+    next: impl Fn(String) -> ProposalState,
+) -> Result<Vec<Proposal>, StoreError> {
+    let mut changed = Vec::new();
+    for id in ids {
+        let moved = db.move_proposal_within(id, |state| match state {
+            ProposalState::Conflict { summary, .. } => {
+                after(state, Step::LetGo, || next(summary.clone()))
+            }
+            _ => None,
+        })?;
+        if let Some(Moved::Done(proposal)) = moved {
+            changed.push(proposal);
+        }
+    }
+    Ok(changed)
 }
 
 impl Service {
@@ -95,10 +124,18 @@ impl Service {
             actor: Actor::Person,
             target,
             title: format!("Revert: {}", receipt.title),
-            intent: format!(
-                "Put back the old values of \u{201C}{}\u{201D}.",
-                receipt.title
-            ),
+            intent: match set.action {
+                ChangeAction::Update => format!(
+                    "Put back the old values of \u{201C}{}\u{201D}.",
+                    receipt.title
+                ),
+                ChangeAction::Delete => {
+                    format!("Delete what \u{201C}{}\u{201D} added.", receipt.title)
+                }
+                ChangeAction::Insert => {
+                    format!("Put back what \u{201C}{}\u{201D} deleted.", receipt.title)
+                }
+            },
             proposed_sql: set.sql,
             reverts: Some(id.clone()),
             test_of: None,
@@ -135,10 +172,7 @@ impl Service {
             rows: receipt.rows,
             outcome_unknown: receipt.state == ReceiptState::Unknown,
         };
-        if !self
-            .confirm(self.confirmation.confirm_forgetting(prompt))
-            .await
-        {
+        if !self.confirm(Question::Forgetting(prompt)).await {
             return Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
                 "This was not confirmed. Nothing was deleted.",
@@ -160,16 +194,29 @@ impl Service {
         ids: Vec<ReceiptId>,
         reason: &'static str,
     ) -> Result<Vec<Receipt>, ServiceError> {
-        for proposal in ids.iter().flat_map(|id| self.changes.end_reverts_of(id)) {
-            self.expire(&proposal).await?;
+        let reverts: Vec<ProposalId> = self
+            .db(|db| db.all_proposals())
+            .await?
+            .into_iter()
+            .filter(|proposal| proposal.reverts.as_ref().is_some_and(|id| ids.contains(id)))
+            .map(|proposal| proposal.id)
+            .collect();
+        // Also ends a look that is under way, which has read the values already.
+        for proposal in &reverts {
+            self.expire(proposal).await?;
         }
-        let receipts = self
+        let (receipts, let_go) = self
             .store
             .call(move |db| {
                 db.transaction(|db| {
-                    ids.iter()
+                    let receipts = ids
+                        .iter()
                         .filter_map(|id| delete_way_back(db, id, reason).transpose())
-                        .collect::<Result<Vec<_>, _>>()
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let let_go = let_go_of(db, &reverts, |_| ProposalState::Ineligible {
+                        reason: NO_OLD_VALUES.to_owned(),
+                    })?;
+                    Ok((receipts, let_go))
                 })
             })
             .await
@@ -177,10 +224,14 @@ impl Service {
         for receipt in &receipts {
             self.publish_receipt(receipt).await;
         }
+        for proposal in &let_go {
+            self.publish_proposal(proposal).await;
+        }
         Ok(receipts)
     }
 
-    /// Deletes every way back that is over its time, and the previews that nobody approved.
+    /// Deletes every way back that is over its time, the previews that nobody approved, and the
+    /// rows of conflicts that are as old as a way back can get.
     pub(super) async fn sweep_changes(&self) -> Result<(), ServiceError> {
         let now = self.clock.now();
         for proposal in self.changes.end_where(|preview| preview.expires_at <= now) {
@@ -191,6 +242,29 @@ impl Service {
         if !over.is_empty() {
             self.delete_ways_back(over, "The time to revert this change is over.")
                 .await?;
+        }
+        let kept = Span::days(i64::from(self.changes.limits.retention_days));
+        let since = stamp(now - kept);
+        let let_go = self
+            .store
+            .call(move |db| {
+                db.transaction(|db| {
+                    let old: Vec<ProposalId> = db
+                        .proposals_until(&since)?
+                        .into_iter()
+                        .filter(|proposal| shows_rows(&proposal.state))
+                        .map(|proposal| proposal.id)
+                        .collect();
+                    let_go_of(db, &old, |summary| ProposalState::Conflict {
+                        summary,
+                        rows: Vec::new(),
+                    })
+                })
+            })
+            .await
+            .map_err(store_error)?;
+        for proposal in &let_go {
+            self.publish_proposal(proposal).await;
         }
         Ok(())
     }

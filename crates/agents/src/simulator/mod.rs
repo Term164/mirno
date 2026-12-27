@@ -70,6 +70,7 @@ impl AgentProvider for Simulator {
                 isolated: true,
             },
             program: None,
+            setup: None,
             leaves_device: false,
             models: Vec::new(),
             disclosure: None,
@@ -91,7 +92,7 @@ impl AgentProvider for Simulator {
             self.config.chunk_delay,
             &prompt,
         );
-        let kind = data::data().select(&prompt.text);
+        let kind = scenarios::select(&prompt);
         tracing::debug!(?kind, "simulator scenario selected");
         let run = scenarios::run(&mut turn, kind).await;
         Ok(match run {

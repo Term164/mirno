@@ -12,6 +12,7 @@ import {
   type ThemeKind,
 } from "@mirno/views/plain";
 import { clampSaved, defaultLayout, type SavedLayout } from "./layout";
+import { flag, stored, text, word } from "./stored";
 
 /** Whether the window is light or dark, or follows the system. */
 export type ThemeChoice = "system" | "light" | "dark";
@@ -19,46 +20,37 @@ export type Density = "compact" | "comfortable";
 
 export type ThemeAdded = { added: Theme } | { refused: string };
 
-/** Every key of a theme starts like the first, which is how another window knows what changed. */
-const KEYS = {
-  theme: "mirno.theme",
-  themeOf: (kind: ThemeKind) => `mirno.theme.${kind}`,
-  customThemes: "mirno.themes",
+/** Every key of a theme starts like this, which is how another window knows what changed. */
+const THEME_KEY = "mirno.theme";
+
+const STORED = {
+  theme: word<ThemeChoice>(THEME_KEY, "system", "light", "dark"),
+  themeOf: { light: text(`${THEME_KEY}.light`), dark: text(`${THEME_KEY}.dark`) },
+  customThemes: stored("mirno.themes", parseCustomThemes, (themes) =>
+    JSON.stringify(themes.map(themeFile)),
+  ),
   /** The colours to paint with before the window's code has loaded. `theme-boot.js` reads it. */
-  paint: "mirno.theme.paint",
-  density: "mirno.density",
-  layout: (windowKey: string) => `mirno.layout.${windowKey}`,
-  provider: "mirno.provider",
-  model: "mirno.model",
-} as const;
+  paint: text(`${THEME_KEY}.paint`),
+  density: word<Density>("mirno.density", "compact", "comfortable"),
+  checkForUpdates: flag("mirno.checkForUpdates"),
+  welcomed: flag("mirno.welcomed"),
+  explorerByName: flag("mirno.explorerByName"),
+  provider: text("mirno.provider"),
+  model: text("mirno.model"),
+  effort: text("mirno.effort"),
+  usedModels: stored("mirno.usedModels", parseUsedModels, JSON.stringify),
+};
 
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
+/** The models a person used of each program, by their ids, the last one first. */
+type UsedModels = Readonly<Record<string, readonly string[]>>;
 
-function write(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Storage can be unavailable or full. Preferences then last for this session only.
-  }
-}
-
-/** Writes a value, or forgets the key when there is none. */
-function store(key: string, value: string | null): void {
-  if (value !== null) {
-    write(key, value);
-    return;
-  }
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // Storage can be unavailable. Preferences then last for this session only.
-  }
+function parseUsedModels(raw: string | null): UsedModels {
+  const value: unknown = JSON.parse(raw ?? "{}");
+  if (typeof value !== "object" || value === null) return {};
+  const lists = Object.entries(value).filter(
+    ([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === "string"),
+  );
+  return Object.fromEntries(lists) as UsedModels;
 }
 
 export function parseLayout(raw: string | null): SavedLayout {
@@ -100,7 +92,7 @@ export function parseCustomThemes(raw: string | null): Theme[] {
 }
 
 class Preferences {
-  readonly windowKey = "main";
+  readonly #storedLayout = stored("mirno.layout.main", parseLayout, JSON.stringify);
   theme = $state<ThemeChoice>("system");
   /** The theme chosen for each kind, by its id. */
   themeIds = $state<Record<ThemeKind, string>>({
@@ -111,9 +103,18 @@ class Preferences {
   #systemDark = $state(false);
   #listening = false;
   density = $state<Density>("compact");
+  /** Whether Mirno looks for a newer version when it starts. Only a person turns it on. */
+  checkForUpdates = $state(false);
+  /** Whether the welcome of the first start was seen or skipped. */
+  welcomed = $state(false);
+  /** Whether the Explorer lists all tables by name, also where there are areas. */
+  explorerByName = $state(false);
   layout = $state<SavedLayout>(defaultLayout());
   provider = $state<string | null>(null);
   model = $state<string | null>(null);
+  /** How hard a model should think, where it can. Null leaves that to the program. */
+  effort = $state<string | null>(null);
+  #usedModels = $state.raw<UsedModels>({});
 
   /** Every theme there is to choose from: those that come with Mirno, then a person's own. */
   get themes(): readonly Theme[] {
@@ -134,9 +135,14 @@ class Preferences {
 
   load(): void {
     this.#readLook();
-    this.layout = parseLayout(read(KEYS.layout(this.windowKey)));
-    this.provider = read(KEYS.provider);
-    this.model = read(KEYS.model);
+    this.layout = this.#storedLayout.read();
+    this.provider = STORED.provider.read();
+    this.model = STORED.model.read();
+    this.effort = STORED.effort.read();
+    this.#usedModels = STORED.usedModels.read();
+    this.checkForUpdates = STORED.checkForUpdates.read();
+    this.welcomed = STORED.welcomed.read();
+    this.explorerByName = STORED.explorerByName.read();
     this.#storePaint();
     this.apply();
     this.#listen();
@@ -144,13 +150,12 @@ class Preferences {
 
   /** Theme and density, which every window of the app shares. */
   #readLook(): void {
-    const theme = read(KEYS.theme);
-    this.theme = theme === "light" || theme === "dark" ? theme : "system";
-    this.customThemes = parseCustomThemes(read(KEYS.customThemes));
-    for (const kind of KINDS) this.themeIds[kind] = read(KEYS.themeOf(kind)) ?? ownTheme(kind).id;
+    this.theme = STORED.theme.read();
+    this.customThemes = STORED.customThemes.read();
+    for (const kind of KINDS)
+      this.themeIds[kind] = STORED.themeOf[kind].read() ?? ownTheme(kind).id;
     for (const kind of KINDS) this.themeIds[kind] = this.themeFor(kind).id;
-    const density = read(KEYS.density);
-    this.density = density === "comfortable" ? density : "compact";
+    this.density = STORED.density.read();
   }
 
   /** Follows the system, and a change that a person makes in another window of the app. */
@@ -159,7 +164,7 @@ class Preferences {
     this.#listening = true;
     matchMedia(DARK).addEventListener("change", () => this.apply());
     addEventListener("storage", ({ key }) => {
-      if (key !== null && !key.startsWith(KEYS.theme) && key !== KEYS.density) return;
+      if (key !== null && !key.startsWith(THEME_KEY) && key !== STORED.density.key) return;
       this.#readLook();
       this.apply();
     });
@@ -192,14 +197,14 @@ class Preferences {
         return [kind, theme === ownTheme(kind) ? null : themeProperties(theme)];
       }),
     );
-    const text = JSON.stringify(paint);
+    const wanted = JSON.stringify(paint);
     // Only when it differs, because every write tells the other windows to read again.
-    if (read(KEYS.paint) !== text) write(KEYS.paint, text);
+    if (STORED.paint.read() !== wanted) STORED.paint.write(wanted);
   }
 
   setTheme(theme: ThemeChoice): void {
     this.theme = theme;
-    write(KEYS.theme, theme);
+    STORED.theme.write(theme);
     this.apply();
   }
 
@@ -207,7 +212,7 @@ class Preferences {
   setThemeFor(kind: ThemeKind, id: string): void {
     this.themeIds[kind] = id;
     this.themeIds[kind] = this.themeFor(kind).id;
-    write(KEYS.themeOf(kind), this.themeIds[kind]);
+    STORED.themeOf[kind].write(this.themeIds[kind]);
     this.#storePaint();
     this.apply();
   }
@@ -240,25 +245,57 @@ class Preferences {
 
   #storeCustom(themes: readonly Theme[]): void {
     this.customThemes = themes;
-    write(KEYS.customThemes, JSON.stringify(themes.map(themeFile)));
+    STORED.customThemes.write([...themes]);
+  }
+
+  setCheckForUpdates(on: boolean): void {
+    this.checkForUpdates = on;
+    STORED.checkForUpdates.write(on);
+  }
+
+  setWelcomed(seen: boolean): void {
+    this.welcomed = seen;
+    STORED.welcomed.write(seen);
+  }
+
+  setExplorerByName(on: boolean): void {
+    this.explorerByName = on;
+    STORED.explorerByName.write(on);
   }
 
   setDensity(density: Density): void {
     this.density = density;
-    write(KEYS.density, density);
+    STORED.density.write(density);
     this.apply();
   }
 
   setLayout(layout: SavedLayout): void {
     this.layout = clampSaved(layout);
-    write(KEYS.layout(this.windowKey), JSON.stringify(this.layout));
+    this.#storedLayout.write(this.layout);
   }
 
   setProvider(provider: string | null, model: string | null): void {
     this.provider = provider;
     this.model = model;
-    store(KEYS.provider, provider);
-    store(KEYS.model, model);
+    STORED.provider.write(provider);
+    STORED.model.write(model);
+    if (provider !== null && model !== null) this.#keepUsed(provider, model);
+  }
+
+  usedModels(provider: string): readonly string[] {
+    return this.#usedModels[provider] ?? [];
+  }
+
+  #keepUsed(provider: string, model: string): void {
+    const others = this.usedModels(provider).filter((id) => id !== model);
+    const used = [model, ...others].slice(0, defaults.composer.modelsShownMax);
+    this.#usedModels = { ...this.#usedModels, [provider]: used };
+    STORED.usedModels.write(this.#usedModels);
+  }
+
+  setEffort(effort: string | null): void {
+    this.effort = effort;
+    STORED.effort.write(effort);
   }
 }
 

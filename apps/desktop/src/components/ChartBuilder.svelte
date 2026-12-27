@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ChartSpec, ChartType, ResultColumn } from "@mirno/contracts";
+  import { CHART_NEEDS } from "@mirno/views";
 
   interface Props {
     columns: readonly ResultColumn[];
@@ -15,41 +16,71 @@
   let y = $derived(initial?.yColumnId ?? columns[1]?.id ?? columns[0]?.id ?? "");
   let measure = $derived(initial?.measure ?? "");
 
-  const xName = $derived(columns.find((c) => c.id === x)?.name ?? "");
-  const yName = $derived(columns.find((c) => c.id === y)?.name ?? "");
+  let series = $derived(initial?.seriesColumnId ?? "");
+
+  const TYPES: readonly [ChartType, string][] = [
+    ["bar", "Bars, sorted"],
+    ["line", "Line, over time"],
+    ["area", "Area, over time"],
+    ["stacked", "Stacked bars"],
+    ["share", "Shares of 100%"],
+    ["scatter", "Scatter, two numbers"],
+    ["histogram", "Histogram, how values spread"],
+    ["heatmap", "Heatmap, two categories"],
+    ["number", "Single number"],
+  ];
+  const needs = $derived(CHART_NEEDS[chart]);
+  const nameOf = (id: string) => columns.find((c) => c.id === id)?.name ?? "";
+  const title = $derived.by(() => {
+    if (chart === "histogram") return `How ${nameOf(y)} spreads`;
+    if (chart === "number") return nameOf(y);
+    if (chart === "scatter") return `${nameOf(y)} against ${nameOf(x)}`;
+    return `${nameOf(y)} by ${nameOf(x)}`;
+  });
 
   function apply(event: SubmitEvent): void {
     event.preventDefault();
     onApply({
       chart,
-      xColumnId: x,
+      ...(needs.x ? { xColumnId: x } : {}),
       yColumnId: y,
-      title: `${yName} by ${xName}`,
-      measure: measure.trim() === "" ? yName : measure.trim(),
+      ...(needs.series !== "none" && series !== "" ? { seriesColumnId: series } : {}),
+      title,
+      measure: measure.trim() === "" ? nameOf(y) : measure.trim(),
     });
   }
 </script>
+
+{#snippet options()}
+  {#each columns as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+{/snippet}
 
 <form class="builder" onsubmit={apply} aria-label="Chart settings">
   <label>
     Type
     <select class="m-input" bind:value={chart}>
-      <option value="bar">Bar, sorted</option>
-      <option value="line">Line, over time</option>
+      {#each TYPES as [type, label] (type)}<option value={type}>{label}</option>{/each}
     </select>
   </label>
   <label>
-    Horizontal
-    <select class="m-input" bind:value={x}>
-      {#each columns as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-    </select>
+    {chart === "histogram" || chart === "number" ? "Values" : "Measure"}
+    <select class="m-input" bind:value={y}>{@render options()}</select>
   </label>
-  <label>
-    Measure
-    <select class="m-input" bind:value={y}>
-      {#each columns as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-    </select>
-  </label>
+  {#if needs.x}
+    <label>
+      {chart === "scatter" ? "Against" : chart === "heatmap" ? "Columns" : "By"}
+      <select class="m-input" bind:value={x}>{@render options()}</select>
+    </label>
+  {/if}
+  {#if needs.series !== "none"}
+    <label>
+      {chart === "heatmap" ? "Rows" : "Split by"}
+      <select class="m-input" bind:value={series} required={needs.series === "required"}>
+        <option value="">{needs.series === "required" ? "Choose a column" : "Nothing"}</option>
+        {@render options()}
+      </select>
+    </label>
+  {/if}
   <label class="wide">
     What it measures
     <input class="m-input" bind:value={measure} placeholder="Absolute change, two weeks in UTC" />

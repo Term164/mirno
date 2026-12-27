@@ -2,8 +2,8 @@
 
 use super::journal::Fate;
 use crate::{
-    Service, SettlePrompt,
-    audit::{Audit, AuditKind, Outcome},
+    Question, Service, SettlePrompt,
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     util::{not_found, stamp},
 };
 use mirno_contracts::{
@@ -105,14 +105,12 @@ impl Service {
             connection_name: place.connection_name,
             environment: place.environment,
             title: receipt.title.clone(),
+            action: receipt.action,
             rows: receipt.rows,
             saved,
             evidence: receipt.evidence.clone(),
         };
-        if !self
-            .confirm(self.confirmation.confirm_settlement(prompt))
-            .await
-        {
+        if !self.confirm(Question::Settlement(prompt)).await {
             return Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
                 "This was not confirmed. The outcome stays unknown.",
@@ -150,7 +148,7 @@ impl Service {
             actor: &Actor::Person,
             rt: rt.as_deref(),
             request_id,
-            authorization: &format!("person:{}", receipt.id),
+            allowed_by: AllowedBy::PersonFor(receipt.id.to_string()),
             elapsed: Duration::ZERO,
             rows: Some(receipt.rows),
             outcome,

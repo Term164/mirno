@@ -192,6 +192,17 @@ ALTER TABLE proposals ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE receipts ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE recoveries ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
 "#,
+    // What agents may do on a connection. Until now they always asked.
+    r#"
+ALTER TABLE connections ADD COLUMN agent_reads TEXT NOT NULL DEFAULT 'ask';
+"#,
+    // What a person calls the areas of the map of a connection.
+    r#"
+CREATE TABLE area_names (
+    connection_id TEXT PRIMARY KEY,
+    json TEXT NOT NULL
+);
+"#,
 ];
 
 /// The newest schema this build understands.

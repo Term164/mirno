@@ -21,6 +21,7 @@ fn on_one_line(text: &str) -> String {
 
 pub(super) fn instructions(prompt: &Prompt) -> String {
     let connection = &prompt.connection;
+    let charts = &defaults().charts;
     let values = [
         ("product", defaults().product.name.clone()),
         ("connectionId", connection.id.to_string()),
@@ -28,6 +29,11 @@ pub(super) fn instructions(prompt: &Prompt) -> String {
         ("dialect", word(connection.dialect)),
         ("permission", word(connection.permission)),
         ("now", prompt.now.format("%A %Y-%m-%d %H:%M").to_string()),
+        ("categories", charts.categories_max.to_string()),
+        ("barSeries", charts.bar_series_max.to_string()),
+        ("stackSeries", charts.stack_series_max.to_string()),
+        ("lineSeries", charts.line_series_max.to_string()),
+        ("scatterPoints", charts.scatter_points_max.to_string()),
         // Last, so that a name cannot stand for one of the others.
         ("connection", on_one_line(&connection.name)),
     ];
@@ -61,12 +67,15 @@ pub(super) fn message(prompt: &Prompt) -> String {
         }
         text.push_str("</earlier_in_this_conversation>\n\n");
     }
-    if !prompt.context.is_empty() {
+    if !prompt.attached.is_empty() {
         text.push_str("<attached>\n");
-        for line in &prompt.context {
-            let _ = writeln!(text, "- {line}");
+        for tab in &prompt.attached {
+            let _ = writeln!(text, "- {}", tab.line);
         }
         text.push_str("</attached>\n\n");
+    }
+    if let Some(about) = &prompt.about {
+        let _ = write!(text, "<about>\n{}\n</about>\n\n", about.line);
     }
     text.push_str(&prompt.text);
     text

@@ -9,7 +9,7 @@ import {
   TargetBadge,
 } from "@mirno/views";
 import type { ComponentProps } from "svelte";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 
@@ -62,6 +62,7 @@ describe("ChangeReviewCard", () => {
   const long = (letter: string) => `${letter.repeat(300)}  end-${letter}`;
   const value = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
   const plan = {
+    action: "update",
     table: { schema: "main", name: "accounts" },
     sql: "UPDATE accounts SET note = ? WHERE id = ?",
     keyColumns: ["id"],
@@ -73,6 +74,7 @@ describe("ChangeReviewCard", () => {
         after: [{ column: "note", value: value(long("p"), true) }],
       },
     ],
+    filledIn: [],
     warnings: [],
   } as unknown as ChangePlan;
 
@@ -182,7 +184,32 @@ describe("ResultGrid clipboard", () => {
   });
 });
 
+describe("ResultGrid size", () => {
+  // The layer is as large as the last measurement, rounded to whole pixels. If it could overflow,
+  // scrollbars would come and go for ever in a pane that is a part of a pixel smaller.
+  it("scrolls only for its rows and columns, never for the layer it draws on", async () => {
+    const screen = await render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(1, make),
+      label: "One row",
+    });
+    screen.container.style.cssText = "display: grid; width: 640.4px; height: 289.6px";
+    const scroller = screen.container.querySelector<HTMLElement>(".scroller")!;
+    const layer = scroller.querySelector<HTMLElement>(".layer")!;
+    await expect.poll(() => layer.offsetHeight).toBe(scroller.clientHeight);
+    expect(layer.offsetWidth).toBe(scroller.clientWidth);
+    layer.style.width = "2000px";
+    layer.style.height = "2000px";
+    expect(scroller.scrollHeight).toBe(scroller.clientHeight);
+    expect(scroller.scrollWidth).toBe(scroller.clientWidth);
+  });
+});
+
 describe("ResultGrid export", () => {
+  // The theme says which layer a menu is on. All of it would also give the page the window's height.
+  beforeAll(() => document.documentElement.style.setProperty("--mirno-z-float", "1"));
+  afterAll(() => document.documentElement.style.removeProperty("--mirno-z-float"));
+
   const rows: Cell[][] = [[{ t: "int", v: "1" }], [{ t: "int", v: "2" }]];
   const grid = (save: ComponentProps<typeof ResultGrid>["save"], more = {}) =>
     render(ResultGrid, {
@@ -310,7 +337,7 @@ describe("ResultGrid editing", () => {
       i === 0 ? { t: "null" } : { t: "text", v: `note ${i + 1}`, truncated: false, bytes: 6 },
     ]);
 
-  async function editable() {
+  async function editable(choices: string[] = []) {
     const edits = new CellEdits();
     const screen = await render(ResultGrid, {
       columns: people,
@@ -320,10 +347,11 @@ describe("ResultGrid editing", () => {
         edits,
         rules: {
           kind: "editable",
+          rows: { kind: "refused", reason: "Rows stay in this table." },
           table: { schema: "main", name: "people" },
           columns: [
-            { columnId: "id", nullable: false, readOnly: "This is the key." },
-            { columnId: "note", nullable: true, readOnly: null },
+            { columnId: "id", nullable: false, readOnly: "This is the key.", choices: [] },
+            { columnId: "note", nullable: true, readOnly: null, choices },
           ],
         },
       },
@@ -342,6 +370,60 @@ describe("ResultGrid editing", () => {
     expect(edits.list()).toEqual([{ row: 1, col: 1, value: "first\nsecond" }]);
     await expect.element(cell(/edited, was note 2/)).toBeVisible();
     await expect.element(screen.getByRole("grid")).toHaveFocus();
+  });
+
+  it("offers the values of a column that has a list, and finds one by typing", async () => {
+    const { edits, screen, cell } = await editable(["note 2", "open", "on hold", ""]);
+    const field = screen.getByRole("combobox", { name: "New value" });
+    const list = screen.getByRole("listbox", { name: "Values" });
+    const options = () =>
+      list
+        .getByRole("option")
+        .elements()
+        .map((e) => e.textContent?.trim());
+    await userEvent.keyboard("{ArrowDown}{F2}");
+    await expect.element(field).toHaveFocus();
+    expect(options()).toEqual(["note 2 now", "open", "on hold", '""', "NULL"]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(edits.list()).toEqual([{ row: 1, col: 1, value: "open" }]);
+    await expect.element(screen.getByRole("grid")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{F2}hold");
+    expect(options()).toEqual(["on hold"]);
+    await userEvent.keyboard("{Enter}");
+    expect(edits.at(2, 1)?.value).toBe("on hold");
+    await cell("note 4").dblClick();
+    await list.getByRole("option", { name: "NULL" }).click();
+    expect(edits.at(3, 1)?.value).toBeNull();
+  });
+
+  it("keeps nothing that is not on the list, and says so", async () => {
+    const { edits, screen, cell } = await editable(["open", "closed"]);
+    const field = screen.getByRole("combobox", { name: "New value" });
+    await userEvent.keyboard("{ArrowDown}{F2}other{Enter}");
+    await expect.element(screen.getByText(/No value matches/)).toBeVisible();
+    await expect.element(field).toHaveFocus();
+    await cell("note 5").click();
+    await expect.element(field).not.toBeInTheDocument();
+    expect(edits.count).toBe(0);
+    // Typed in full, it is kept like any other text when the person goes on.
+    await cell("note 3").dblClick();
+    await userEvent.keyboard("closed");
+    expect(edits.count).toBe(0);
+    await cell("note 10").click();
+    expect(edits.list()).toEqual([{ row: 2, col: 1, value: "closed" }]);
+  });
+
+  it("opens the list from the arrow of the cell in use, and Escape keeps the value", async () => {
+    const { edits, screen, cell } = await editable(["open"]);
+    await cell("note 2").click();
+    const arrow = screen.container.querySelector("[data-choose]");
+    expect(arrow).not.toBeNull();
+    await userEvent.click(arrow!);
+    const field = screen.getByRole("combobox", { name: "New value" });
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    expect(edits.count).toBe(0);
   });
 
   it("draws its focus frame over the header and the rows", async () => {
@@ -461,10 +543,11 @@ describe("ResultGrid toolbar and cell menu", () => {
       label: "Menu rows",
     });
 
-  it("counts the rows, then what a filter kept, and keeps one height when a sort is added", async () => {
+  it("counts what a filter kept, and keeps one height when a sort is added", async () => {
     const screen = await mount();
     const toolbar = screen.getByRole("group", { name: /Loaded rows/ });
-    await expect.element(toolbar.getByText("All 30 rows")).toBeVisible();
+    // All rows are here, which needs no words.
+    expect(toolbar.element().textContent).not.toMatch(/30 rows/);
     const height = toolbar.element().getBoundingClientRect().height;
     await screen.getByRole("button", { name: /note/ }).click();
     await expect.element(toolbar.getByRole("button", { name: /Clear sort/ })).toBeVisible();
@@ -507,6 +590,74 @@ describe("ResultGrid toolbar and cell menu", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(menu).not.toBeInTheDocument();
     await expect.poll(() => document.activeElement).toBe(screen.getByRole("grid").element());
+  });
+});
+
+describe("ResultGrid selection", () => {
+  const animals = (i: number): Cell[] => {
+    const name = i % 10 === 0 ? `zebra ${i}` : `horse ${i}`;
+    return [
+      { t: "int", v: String(i) },
+      { t: "text", v: name, truncated: false, bytes: name.length },
+    ];
+  };
+
+  async function selected() {
+    const deleted: (readonly number[])[] = [];
+    const screen = await render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(40, animals),
+      label: "Animals",
+      editing: {
+        edits: new CellEdits(),
+        onDelete: (rows) => deleted.push(rows),
+        rules: {
+          kind: "editable",
+          rows: { kind: "allowed", columns: [] },
+          table: { schema: "main", name: "animals" },
+          columns: [],
+        },
+      },
+    });
+    const cell = (name: string) => screen.getByRole("gridcell", { name, exact: true });
+    await cell("horse 1").click();
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+    await expect.element(cell("horse 3")).toHaveAttribute("aria-selected", "true");
+    const picked = () =>
+      screen.getByRole("grid").element().querySelectorAll('[role="gridcell"][aria-selected="true"]')
+        .length;
+    const remove = async (name: string) => {
+      await cell(name).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Delete/ }).click();
+      return deleted.at(-1);
+    };
+    return { screen, cell, picked, remove };
+  }
+
+  it("ends when a filter puts other rows in its place, so only a picked row is deleted", async () => {
+    const { screen, cell, picked, remove } = await selected();
+    await screen.getByRole("searchbox", { name: "Filter loaded rows" }).fill("zebra");
+    await expect.element(cell("horse 1")).not.toBeInTheDocument();
+    expect(picked()).toBe(0);
+    expect(await remove("zebra 20")).toEqual([20]);
+  });
+
+  it("ends when a sort is cleared", async () => {
+    const { screen, cell, picked } = await selected();
+    await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    expect(picked()).toBe(0);
+    await cell("zebra 30").click();
+    expect(picked()).toBe(1);
+    await screen.getByRole("button", { name: /Clear sort/ }).click();
+    await expect.poll(picked).toBe(0);
+  });
+
+  it("stays when a filter leaves every row where it was", async () => {
+    const { screen, picked, remove } = await selected();
+    await screen.getByRole("searchbox", { name: "Filter loaded rows" }).fill("e");
+    await expect.element(screen.getByText(/40 of 40/).first()).toBeVisible();
+    expect(picked()).toBe(3);
+    expect(await remove("horse 2")).toEqual([1, 2, 3]);
   });
 });
 

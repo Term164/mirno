@@ -2,9 +2,9 @@
 
 use super::session::Door;
 use crate::{
-    PairingPrompt, Service,
-    audit::{Audit, AuditKind, Outcome},
-    util::{internal, invalid, not_found, stamp, store_error},
+    PairingPrompt, Question, Service,
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
+    util::{broken_off, internal, invalid, not_found, stamp, store_error},
 };
 use mirno_contracts::{
     Actor, ClientId, ClientStart, ErrorCode, PairedClient, Project, ProjectId, Response,
@@ -87,7 +87,7 @@ impl Service {
         let name = self
             .setup
             .rules()
-            .name("program name", name, limits.name_max_chars)?;
+            .text("program name", name, limits.name_max_chars)?;
         let clients = self.clients.list();
         if clients.len() >= limits.clients_max {
             return Err(invalid(format!(
@@ -125,10 +125,7 @@ impl Service {
             project_name: project.name.clone(),
             client_name: name.clone(),
         };
-        if !self
-            .confirm(self.confirmation.confirm_pairing(prompt))
-            .await
-        {
+        if !self.confirm(Question::Pairing(prompt)).await {
             return Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
                 "Pairing was not confirmed. Nothing was paired.",
@@ -139,7 +136,7 @@ impl Service {
         let request_id = request_id.to_owned();
         let kept =
             tokio::spawn(async move { service.keep_client(&request_id, project.id, name).await });
-        kept.await.map_err(|error| internal("pairing", &error))?
+        kept.await.map_err(|error| broken_off("pairing", &error))?
     }
 
     async fn keep_client(
@@ -217,7 +214,7 @@ impl Service {
             actor: &Actor::Person,
             rt: None,
             request_id,
-            authorization: &format!("person:{client}"),
+            allowed_by: AllowedBy::PersonFor(client.to_string()),
             elapsed: Duration::ZERO,
             rows: None,
             outcome,

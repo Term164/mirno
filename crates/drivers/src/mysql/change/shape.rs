@@ -1,8 +1,12 @@
 //! Whether a table can take part in a change, and what it looks like.
 
-use super::column::{COLUMNS_SQL, Column};
+use super::column::{COLUMNS_SQL, Column, FilledInBy};
 use crate::{
-    change::common::{Definition, RowLock, Unfit},
+    ChangeSet, DriverError, StoredValue,
+    change::{
+        common::{Definition, RowLock, Unfit, cannot_write},
+        table::{Looked, Referrer, Table},
+    },
     messages::{change as say, label},
     mysql::{
         account::quote,
@@ -11,7 +15,7 @@ use crate::{
         rows::{ask, text},
     },
 };
-use mirno_contracts::TableRef;
+use mirno_contracts::{ChangeAction, TableRef};
 use mysql_async::{Conn, Error};
 
 type Fit<T> = Result<Result<T, Unfit>, Error>;
@@ -28,10 +32,13 @@ const TABLE_SQL: &str = "SELECT TABLE_NAME, TABLE_TYPE, ENGINE FROM information_
 /// Also names a key column that the account may not see.
 const KEY_SQL: &str = "SELECT COLUMN_NAME FROM information_schema.STATISTICS \
      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY' ORDER BY SEQ_IN_INDEX";
-/// Every column that a foreign key of or to this database refers to, with both tables.
+/// Every column that a foreign key of or to this database refers to, with both tables. The columns
+/// of one key stand together.
 const REFERENCES_SQL: &str = "SELECT TABLE_SCHEMA, TABLE_NAME, REFERENCED_TABLE_SCHEMA, \
-     REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE \
-     WHERE REFERENCED_TABLE_NAME IS NOT NULL AND (TABLE_SCHEMA = ? OR REFERENCED_TABLE_SCHEMA = ?)";
+     REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, COLUMN_NAME, CONSTRAINT_NAME \
+     FROM information_schema.KEY_COLUMN_USAGE \
+     WHERE REFERENCED_TABLE_NAME IS NOT NULL AND (TABLE_SCHEMA = ? OR REFERENCED_TABLE_SCHEMA = ?) \
+     ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION";
 
 /// Whether the account may read all of a table, now and after a column is added. The server answers
 /// this question only when the account has a right on the table as a whole, and the column list then
@@ -54,6 +61,28 @@ struct Reference {
     from: TableRef,
     to: TableRef,
     column: String,
+    from_column: String,
+    /// The name of the key. It is unique in the database of `from`.
+    name: String,
+}
+
+/// The columns of a new row.
+pub(in crate::mysql) struct Adding {
+    /// First those with a value in the statement, in its order, and then the `stamped` ones.
+    pub given: Chosen,
+    /// Those that the preview gives the time of day, by name.
+    pub stamped: Vec<String>,
+    /// Those the server fills in, by name.
+    pub filled_in: Vec<String>,
+}
+
+/// What stands before the new values in a row of [`Shape::matched_rows`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::mysql) enum Leading {
+    /// The key of the row that changes.
+    Key,
+    /// The place of a new row among the others.
+    Place,
 }
 
 /// An ordinary table with a primary key and, as far as the account can see, nothing that changes
@@ -69,7 +98,7 @@ pub(in crate::mysql) struct Shape {
 }
 
 /// Some columns of a table by position.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(in crate::mysql) struct Chosen(Vec<usize>);
 
 impl Shape {
@@ -147,6 +176,8 @@ impl Shape {
                 from: table(0),
                 to: table(2),
                 column: text(row, 4),
+                from_column: text(row, 5),
+                name: text(row, 6),
             }
         })
         .collect();
@@ -214,6 +245,147 @@ impl Shape {
         Ok(Chosen(chosen))
     }
 
+    /// Every column besides the key, in the order of the table. Refuses a table with a row that could
+    /// not be kept whole.
+    pub(in crate::mysql) fn rest(&self) -> Result<Chosen, Unfit> {
+        for column in &self.columns {
+            if !column.readable {
+                return Err(Unfit(say::hidden_from_reader(&label(&column.name))));
+            }
+            if !column.is_covered() {
+                return Err(Unfit(say::not_shown_in_full(&label(&column.name))));
+            }
+        }
+        Ok(Chosen(
+            (0..self.columns.len())
+                .filter(|at| !self.keys.contains(at))
+                .collect(),
+        ))
+    }
+
+    /// Finds the columns of new rows that have values for the columns `names`.
+    pub(in crate::mysql) fn adding(&self, names: &[String]) -> Result<Adding, Unfit> {
+        let mut given = names
+            .iter()
+            .map(|name| position(&self.columns, name))
+            .collect::<Option<Vec<usize>>>()
+            .ok_or_else(|| Unfit(say::NO_SUCH_VISIBLE_COLUMN.to_owned()))?;
+        let (mut stamped, mut filled_in) = (Vec::new(), Vec::new());
+        for (at, column) in self.columns.iter().enumerate() {
+            if given.contains(&at) {
+                continue;
+            }
+            match column.filled_in_by() {
+                Some(FilledInBy::Stamp(_)) => {
+                    given.push(at);
+                    stamped.push(column.name.clone());
+                }
+                Some(FilledInBy::Person) => {
+                    return Err(Unfit(format!(
+                        "Give {} a value. Its default uses the time of day, and Mirno cannot say what it would be in the time zone of the server.",
+                        label(&column.name)
+                    )));
+                }
+                Some(FilledInBy::Server) if self.keys.contains(&at) && !column.numbered => {
+                    return Err(Unfit(format!(
+                        "Give {} a value. It is part of the primary key, and the server would not say what it filled in.",
+                        label(&column.name)
+                    )));
+                }
+                Some(FilledInBy::Server) => filled_in.push(column.name.clone()),
+                None if column.nullable => {}
+                None => return Err(Unfit(say::needs_value(&label(&column.name)))),
+            }
+        }
+        Ok(Adding {
+            given: Chosen(given),
+            stamped,
+            filled_in,
+        })
+    }
+
+    /// The changed columns of a kept set, when the table still has them as it needs.
+    pub(in crate::mysql) fn columns_of(&self, set: &ChangeSet) -> Option<Chosen> {
+        if set.action == ChangeAction::Update {
+            return self.changeable(&set.changed_columns).ok();
+        }
+        let rest = self.rest().ok()?;
+        (self.chosen_names(&rest) == set.changed_columns).then_some(rest)
+    }
+
+    /// The key of a row that was added: what the change says, and `number` for the column that the
+    /// server numbered.
+    pub(super) fn key_with(
+        &self,
+        filled_in: &[String],
+        key: &[StoredValue],
+        number: Option<u64>,
+    ) -> Result<Vec<StoredValue>, DriverError> {
+        self.keys()
+            .zip(key)
+            .map(|(column, value)| {
+                if !filled_in.contains(&column.name) {
+                    return Ok(value.clone());
+                }
+                number
+                    .and_then(|number| column.value(Some(&number.to_string()), usize::MAX).ok())
+                    .ok_or_else(|| cannot_write(say::KEY_NOT_SHOWN))
+            })
+            .collect()
+    }
+
+    /// Every foreign key to this table that the account can see. The server refuses to delete a row
+    /// that one of another table refers to, or takes the lock of that table, which is noticed.
+    pub(in crate::mysql) fn referrers(&self) -> Vec<Referrer> {
+        let mut keys: Vec<Vec<&Reference>> = Vec::new();
+        for reference in &self.references {
+            if !self.same_table(&reference.to, &self.table) {
+                continue;
+            }
+            match keys.last_mut() {
+                Some(key)
+                    if key[0].name == reference.name
+                        && self.same_table(&key[0].from, &reference.from) =>
+                {
+                    key.push(reference);
+                }
+                _ => keys.push(vec![reference]),
+            }
+        }
+        keys.iter().map(|key| self.referrer(key)).collect()
+    }
+
+    fn referrer(&self, key: &[&Reference]) -> Referrer {
+        let from = &key[0].from;
+        let own = self.same_table(from, &self.table);
+        let mut conditions: Vec<String> = self
+            .keys()
+            .map(|column| format!("p.{} = ?", quote(&column.name)))
+            .collect();
+        conditions.extend(
+            key.iter()
+                .map(|part| format!("p.{} = c.{}", quote(&part.column), quote(&part.from_column))),
+        );
+        if own {
+            // A row that refers to itself goes with itself.
+            let same: Vec<String> = self
+                .keys()
+                .map(|column| format!("p.{0} = c.{0}", quote(&column.name)))
+                .collect();
+            conditions.push(format!("NOT ({})", same.join(" AND ")));
+        }
+        Referrer {
+            table: label(&from.name),
+            own,
+            sql: format!(
+                "SELECT 1 FROM {} AS p JOIN {} AS c WHERE {} LIMIT 1",
+                quoted(&self.table),
+                quoted(from),
+                conditions.join(" AND ")
+            ),
+        }
+    }
+
     /// The columns that the server would set on its own when `chosen` change.
     pub(in crate::mysql) fn stamped(&self, chosen: &Chosen) -> Vec<String> {
         self.columns
@@ -268,21 +440,20 @@ impl Shape {
         Some(definition.finish())
     }
 
+    /// What a review of this table looks at. `None` when the account cannot see all of it.
+    pub(in crate::mysql) fn looked(&self) -> Option<Looked> {
+        let compared = self.readable_names();
+        Some(Looked {
+            definition: self.definition(&compared)?,
+            compared,
+        })
+    }
+
     /// The columns that digests stand for: every one the account may read.
     pub(in crate::mysql) fn readable_names(&self) -> Vec<String> {
         self.columns
             .iter()
             .filter(|column| column.readable)
-            .map(|column| column.name.clone())
-            .collect()
-    }
-
-    pub(in crate::mysql) fn key_names(&self) -> Vec<String> {
-        self.keys().map(|column| column.name.clone()).collect()
-    }
-
-    pub(in crate::mysql) fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
-        self.chosen(chosen)
             .map(|column| column.name.clone())
             .collect()
     }
@@ -299,28 +470,40 @@ impl Shape {
     /// the key and then the first `asked` new values. The server sets the other chosen columns on
     /// its own, so they get what it would give them.
     ///
-    /// A row has the text of each key column, and for each chosen column the text, the mark and
+    /// A row has the text of each key column, unless it is a new one, and for each chosen column the text, the mark and
     /// whether the column takes the value whole. The limit is inside, because the server then works
     /// out `values` once and not at each use: a new value such as `RAND()` is another one each time.
     pub(in crate::mysql) fn matched_rows(
         &self,
+        leading: Leading,
         chosen: &Chosen,
         asked: usize,
         values: &str,
         rows: u64,
         bytes_max: usize,
     ) -> String {
-        let keys: Vec<String> = (0..self.keys.len()).map(|at| format!("k{at}")).collect();
+        let keys: Vec<String> = match leading {
+            Leading::Key => (0..self.keys.len()).map(|at| format!("k{at}")).collect(),
+            Leading::Place => vec!["k0".to_owned()],
+        };
         let news: Vec<String> = (0..asked).map(|at| format!("v{at}")).collect();
-        let mut wanted: Vec<String> = keys
-            .iter()
-            .zip(self.keys())
-            .map(|(key, column)| bounded(&column.text_of(&format!("q.{key}")), bytes_max))
-            .collect();
+        let mut wanted: Vec<String> = match leading {
+            Leading::Key => keys
+                .iter()
+                .zip(self.keys())
+                .map(|(key, column)| bounded(&column.text_of(&format!("q.{key}")), bytes_max))
+                .collect(),
+            Leading::Place => Vec::new(),
+        };
         for (at, column) in self.chosen(chosen).enumerate() {
-            let value = news
-                .get(at)
-                .map_or_else(|| column.stamp(), |name| format!("q.{name}"));
+            let value = match (news.get(at), leading) {
+                (Some(name), _) => format!("q.{name}"),
+                (None, Leading::Key) => column.stamp(),
+                (None, Leading::Place) => match column.filled_in_by() {
+                    Some(FilledInBy::Stamp(sql)) => sql,
+                    _ => "NULL".to_owned(),
+                },
+            };
             let settled = column.settled(&value);
             wanted.push(bounded(&column.text_of(&settled), bytes_max));
             wanted.push(column.mark_of(&settled));
@@ -375,8 +558,33 @@ impl Shape {
             .join(" UNION ALL ")
     }
 
-    /// Writes the chosen columns of one row, new values first and then the key.
-    pub(in crate::mysql) fn update_row(&self, chosen: &Chosen) -> String {
+    fn key_condition(&self) -> String {
+        let parts: Vec<String> = self
+            .keys()
+            .map(|column| format!("{} = ?", quote(&column.name)))
+            .collect();
+        parts.join(" AND ")
+    }
+}
+
+impl Table for Shape {
+    type Chosen = Chosen;
+
+    fn name(&self) -> &TableRef {
+        &self.table
+    }
+
+    fn key_names(&self) -> Vec<String> {
+        self.keys().map(|column| column.name.clone()).collect()
+    }
+
+    fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
+        self.chosen(chosen)
+            .map(|column| column.name.clone())
+            .collect()
+    }
+
+    fn update_row(&self, chosen: &Chosen) -> String {
         let values: Vec<String> = self
             .chosen(chosen)
             .map(|column| format!("{} = ?", quote(&column.name)))
@@ -389,12 +597,29 @@ impl Shape {
         )
     }
 
-    fn key_condition(&self) -> String {
-        let parts: Vec<String> = self
+    fn insert_row(&self, filled_in: &[String]) -> String {
+        let rest = self.columns.iter().enumerate();
+        let rest = rest.filter(|(at, _)| !self.keys.contains(at));
+        let names: Vec<String> = self
             .keys()
-            .map(|column| format!("{} = ?", quote(&column.name)))
+            .chain(rest.map(|(_, column)| column))
+            .filter(|column| !filled_in.contains(&column.name))
+            .map(|column| quote(&column.name))
             .collect();
-        parts.join(" AND ")
+        format!(
+            "INSERT INTO {} ({}) VALUES ({})",
+            quoted(&self.table),
+            names.join(", "),
+            vec!["?"; names.len()].join(", ")
+        )
+    }
+
+    fn delete_row(&self) -> String {
+        format!(
+            "DELETE FROM {} WHERE {}",
+            quoted(&self.table),
+            self.key_condition()
+        )
     }
 }
 
@@ -440,6 +665,14 @@ mod tests {
         assert_eq!(
             shape.update_row(&Chosen(vec![2, 1])),
             "UPDATE `app`.`us``ers` SET `note` = ?, `name` = ? WHERE `id` = ?"
+        );
+        assert_eq!(
+            shape.insert_row(&["note".to_owned()]),
+            "INSERT INTO `app`.`us``ers` (`id`, `name`) VALUES (?, ?)"
+        );
+        assert_eq!(
+            shape.delete_row(),
+            "DELETE FROM `app`.`us``ers` WHERE `id` = ?"
         );
         let compared: Vec<String> = ["id", "name", "note"].map(str::to_owned).into();
         assert_eq!(

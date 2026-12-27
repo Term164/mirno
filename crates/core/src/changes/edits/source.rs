@@ -1,8 +1,10 @@
-//! The table behind a result: where each column of the result stands in it, and its key.
+//! What about the rows of a result can be edited, once the table behind it is known.
 
-use crate::util::plain_name;
-use mirno_contracts::{CatalogTable, ColumnType, ResultColumn, TableRef};
-use mirno_policy::{RowOrigin, ShownColumn};
+use crate::{
+    rows::{KeyMissing, Origin},
+    util::plain_name,
+};
+use mirno_contracts::{CatalogColumn, ColumnType, NewRowColumn, ResultColumn, TableRef};
 use std::collections::HashSet;
 
 /// One column of a result.
@@ -12,6 +14,8 @@ pub(super) struct Placed {
     pub nullable: bool,
     /// Why its cells cannot be edited, if so.
     pub read_only: Option<String>,
+    /// The only values it takes besides NULL. Empty when it takes others.
+    pub choices: Vec<String>,
 }
 
 pub(super) struct Source {
@@ -20,65 +24,28 @@ pub(super) struct Source {
     pub columns: Vec<Placed>,
     /// Where the result shows the columns of the primary key, in the order of the key.
     pub key: Vec<usize>,
+    /// Every column of the table, also those that the result leaves out.
+    pub new_row: Vec<NewRowColumn>,
 }
 
-/// A column of the result, with its place in the table when it shows a column of it.
-pub(super) struct Place<'a> {
-    shown: &'a ResultColumn,
-    at: Option<usize>,
-}
-
-/// Matches the columns of the result with those of the table. `None` when the definition that is
-/// known does not fit the result, so that nothing about it is certain.
-pub(super) fn places<'a>(
-    origin: &RowOrigin,
-    table: &CatalogTable,
-    shown: &'a [ResultColumn],
-    same_name: impl Fn(&str, &str) -> bool,
-) -> Option<Vec<Place<'a>>> {
-    let mut ats: Vec<Option<usize>> = Vec::with_capacity(shown.len());
-    for column in &origin.columns {
-        match column {
-            ShownColumn::Computed => ats.push(None),
-            ShownColumn::Named(name) => ats.push(
-                table
-                    .columns
-                    .iter()
-                    .position(|column| same_name(&column.name, name)),
-            ),
-            ShownColumn::Every => {
-                for (at, column) in table.columns.iter().enumerate() {
-                    // The result says itself which columns it holds. They have to be these.
-                    if shown.get(ats.len())?.name != column.name {
-                        return None;
-                    }
-                    ats.push(Some(at));
-                }
-            }
-        }
+/// What a person can pick for a column. A boolean is one in every engine, also where the database
+/// keeps it as a number.
+fn choices(kind: ColumnType, column: &CatalogColumn) -> Vec<String> {
+    if kind == ColumnType::Bool {
+        ["true", "false"].map(ToOwned::to_owned).to_vec()
+    } else {
+        column.choices.clone()
     }
-    (ats.len() == shown.len()).then(|| {
-        shown
-            .iter()
-            .zip(ats)
-            .map(|(shown, at)| Place { shown, at })
-            .collect()
-    })
 }
 
 impl Source {
     /// # Errors
     /// Says why the rows of the result cannot be told apart.
-    pub fn new(table: &CatalogTable, places: &[Place<'_>]) -> Result<Self, String> {
-        let mut key: Vec<(u32, usize)> = table
-            .columns
-            .iter()
-            .enumerate()
-            .filter_map(|(at, column)| Some((column.primary_key_position?, at)))
-            .collect();
-        key.sort_unstable();
+    pub fn new(origin: &Origin, shown: &[ResultColumn]) -> Result<Self, String> {
+        let table = &origin.table;
         let name = plain_name(&table.name);
-        if key.is_empty() {
+        let key = origin.key();
+        if matches!(key, Err(KeyMissing::None)) {
             return Err(format!(
                 "{name} has no primary key, so its rows cannot be told apart."
             ));
@@ -89,28 +56,25 @@ impl Source {
                 "{name} has a generated column, which would change along with the others."
             ));
         }
-        let find = |at: usize| places.iter().position(|place| place.at == Some(at));
-        if key.iter().any(|&(_, at)| table.columns[at].restricted) {
-            return Err(format!(
+        let key = key.map_err(|missing| match missing {
+            KeyMissing::None => format!("{name} has no primary key."),
+            KeyMissing::Restricted => format!(
                 "The primary key of {name} is restricted, so Mirno cannot tell its rows apart."
-            ));
-        }
-        let missing: Vec<String> = key
-            .iter()
-            .filter(|(_, at)| find(*at).is_none())
-            .map(|(_, at)| plain_name(&table.columns[*at].name))
-            .collect();
-        if !missing.is_empty() {
-            return Err(format!(
-                "Add {} to the query to edit its rows. The primary key of {name} says which row is which.",
-                missing.join(" and ")
-            ));
-        }
+            ),
+            KeyMissing::NotShown(columns) => {
+                let columns: Vec<String> = columns.iter().map(|name| plain_name(name)).collect();
+                format!(
+                    "Add {} to the query to edit its rows. The primary key of {name} says which row is which.",
+                    columns.join(" and ")
+                )
+            }
+        })?;
         let mut seen = HashSet::new();
-        let columns = places
+        let columns = shown
             .iter()
-            .map(|place| {
-                let column = place.at.map(|at| &table.columns[at]);
+            .zip(&origin.places)
+            .map(|(shown, at)| {
+                let column = at.map(|at| &table.columns[at]);
                 let read_only = match column {
                     None => {
                         Some("The query works this value out, so it is not a column of the table.")
@@ -121,19 +85,21 @@ impl Source {
                     Some(column) if column.restricted => {
                         Some("This is a restricted column. Mirno does not change it.")
                     }
-                    Some(_) if place.shown.column_type == ColumnType::Bytes => {
+                    Some(_) if shown.column_type == ColumnType::Bytes => {
                         Some("Binary values cannot be edited here.")
                     }
-                    Some(_) if !seen.insert(place.at) => {
+                    Some(_) if !seen.insert(*at) => {
                         Some("The result shows this column twice. Edit the first one.")
                     }
                     Some(_) => None,
                 };
                 Placed {
-                    name: column
-                        .map_or(&place.shown.name, |column| &column.name)
-                        .clone(),
+                    name: column.map_or(&shown.name, |column| &column.name).clone(),
                     nullable: column.is_some_and(|column| column.nullable),
+                    choices: match column {
+                        Some(column) if read_only.is_none() => choices(shown.column_type, column),
+                        _ => Vec::new(),
+                    },
                     read_only: read_only.map(ToOwned::to_owned),
                 }
             })
@@ -141,7 +107,19 @@ impl Source {
         Ok(Self {
             table: table.reference(),
             columns,
-            key: key.iter().filter_map(|(_, at)| find(*at)).collect(),
+            new_row: table
+                .columns
+                .iter()
+                .map(|column| NewRowColumn {
+                    name: column.name.clone(),
+                    column_type: column.column_type,
+                    database_type: column.database_type.clone(),
+                    nullable: column.nullable && column.primary_key_position.is_none(),
+                    has_default: column.has_default,
+                    choices: choices(column.column_type, column),
+                })
+                .collect(),
+            key,
         })
     }
 }

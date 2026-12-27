@@ -7,7 +7,7 @@ import {
   type Receipt,
   type RowsCompared,
 } from "@mirno/contracts";
-import { shortUtcDate } from "@mirno/views/plain";
+import { pluralRows, shortUtcDate } from "@mirno/views/plain";
 import type { NoticeSpec } from "./result-state";
 import { NO_APPROVAL, committedTest, type TestCopy, type TestSaid } from "./test-copy";
 
@@ -18,8 +18,6 @@ const notice = (
   body?: string,
 ): NoticeSpec => ({ tone, title, live, compact: false, buttons: [], ...(body ? { body } : {}) });
 
-const rowsText = (count: number): string => (count === 1 ? "1 row" : `${count} rows`);
-
 type Kind = ProposalState["kind"];
 type Of<K extends Kind> = Extract<ProposalState, { kind: K }>;
 
@@ -27,6 +25,8 @@ type Of<K extends Kind> = Extract<ProposalState, { kind: K }>;
 interface StateRule<S extends ProposalState> {
   /** Whether the review window has something to do. */
   reviewable: boolean;
+  /** Whether nothing is wrong and only a person's review is missing. */
+  waits: boolean;
   /** Whether a person may throw the change away. */
   discardable: boolean;
   /** Whether the card with the preview and the approval is shown. Otherwise a receipt or a notice. */
@@ -51,6 +51,7 @@ const untested = (...sentences: string[]): TestSaid => ({ tone: "review", done: 
 const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   draft: {
     reviewable: true,
+    waits: true,
     discardable: true,
     reviewCard: false,
     refreshLabel: "Show the rows",
@@ -66,6 +67,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   previewed: {
     reviewable: true,
+    waits: true,
     discardable: true,
     reviewCard: true,
     refreshLabel: null,
@@ -75,12 +77,13 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
         "review",
         "Waiting for your review. No changes have been made.",
         "status",
-        `The review window shows the old and new values of ${rowsText(plan.rows.length)} in ${connectionName}.`,
+        `The review shows the old and new values of ${pluralRows(plan.rows.length)} in ${connectionName}.`,
       ),
     test: () => NOT_CHANGED,
   },
   expired: {
     reviewable: true,
+    waits: false,
     discardable: true,
     reviewCard: false,
     refreshLabel: "Refresh preview",
@@ -96,6 +99,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   ineligible: {
     reviewable: true,
+    waits: false,
     discardable: true,
     reviewCard: false,
     refreshLabel: "Try again",
@@ -105,6 +109,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   discarded: {
     reviewable: false,
+    waits: false,
     discardable: false,
     reviewCard: false,
     refreshLabel: null,
@@ -114,6 +119,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   executing: {
     reviewable: false,
+    waits: false,
     discardable: false,
     reviewCard: false,
     refreshLabel: null,
@@ -133,6 +139,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   committed: {
     reviewable: false,
+    waits: false,
     discardable: false,
     reviewCard: false,
     refreshLabel: null,
@@ -142,6 +149,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   conflict: {
     reviewable: true,
+    waits: false,
     discardable: false,
     reviewCard: false,
     refreshLabel: "Refresh preview",
@@ -159,6 +167,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   failed: {
     reviewable: true,
+    waits: false,
     discardable: false,
     reviewCard: false,
     refreshLabel: "Try again",
@@ -169,6 +178,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   outcomeUnknown: {
     reviewable: false,
+    waits: false,
     discardable: false,
     reviewCard: false,
     refreshLabel: null,
@@ -187,6 +197,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
 /** A state from a newer service: nothing is offered for it and nothing is said. */
 const UNKNOWN: StateRule<ProposalState> = {
   reviewable: false,
+  waits: false,
   discardable: false,
   reviewCard: false,
   refreshLabel: null,
@@ -218,6 +229,9 @@ export function cardOf(
   if (ruleOf(state).reviewCard) return "review";
   return receipt ? "receipt" : "notice";
 }
+
+/** Whether nothing is wrong and only a person's review is missing. Said quietly, not as a warning. */
+export const waitsForReview = (state: ProposalState): boolean => ruleOf(state).waits;
 
 /** Whether the review window has something to do for this proposal. */
 export const isReviewable = (state: ProposalState): boolean => ruleOf(state).reviewable;

@@ -23,6 +23,7 @@ const LIMITS: WriteLimits = WriteLimits {
     lock: Duration::from_millis(300),
     write: Duration::from_secs(5),
     commit: Duration::from_secs(5),
+    value_max_bytes: 4_096,
 };
 
 const SCHEMA: &str = "
@@ -82,6 +83,19 @@ CREATE TABLE covering (id int, v text, PRIMARY KEY (id) INCLUDE (v));
 INSERT INTO covering VALUES (1, 'x');
 CREATE TABLE many (id int PRIMARY KEY, v int);
 INSERT INTO many SELECT i, i FROM generate_series(1, 101) i;
+CREATE TABLE filled (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text, made timestamptz NOT NULL DEFAULT now(),
+  token uuid DEFAULT gen_random_uuid(), seats int DEFAULT 3, note text);
+CREATE TABLE numbered (id bigserial PRIMARY KEY, v text);
+CREATE TABLE staff (id int PRIMARY KEY, boss int REFERENCES staff (id) ON DELETE SET NULL);
+INSERT INTO staff VALUES (1, 1), (2, 1), (3, 2), (4, 3);
+CREATE TABLE owners (id int PRIMARY KEY);
+CREATE TABLE owned (id int PRIMARY KEY, owner int REFERENCES owners (id) ON DELETE CASCADE);
+INSERT INTO owners VALUES (1), (2);
+INSERT INTO owned VALUES (1, 1);
+CREATE TABLE sorts AS SELECT * FROM kinds;
+ALTER TABLE sorts DROP tags;
+ALTER TABLE sorts ADD PRIMARY KEY (id);
 GRANT USAGE ON SCHEMA app TO {reader};
 GRANT SELECT ON ALL TABLES IN SCHEMA app TO {reader};
 REVOKE SELECT ON accounts FROM {reader};
@@ -95,6 +109,7 @@ fn request(text: &str) -> ChangeRequest {
 struct Db {
     base: TestDb,
     writer: Login,
+    rows: Login,
 }
 
 impl Db {
@@ -121,10 +136,14 @@ impl Engine for Db {
     async fn new() -> Self {
         let mut base = TestDb::new(SCHEMA).await;
         let writer = base.login_role("").await;
-        let this = Self { base, writer };
+        let rows = base.login_role("").await;
+        let this = Self { base, writer, rows };
         this.sql(&format!(
-            "GRANT USAGE ON SCHEMA app TO {0}; GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA app TO {0}",
-            this.writer.user
+            "GRANT USAGE ON SCHEMA app TO {0}, {1}; \
+             GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA app TO {0}; \
+             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO {1}; \
+             GRANT USAGE ON ALL SEQUENCES IN SCHEMA app TO {1}",
+            this.writer.user, this.rows.user
         ))
         .await;
         this
@@ -132,6 +151,10 @@ impl Engine for Db {
 
     fn writer_login(&self) -> &Login {
         &self.writer
+    }
+
+    fn row_login(&self) -> &Login {
+        &self.rows
     }
 
     async fn reader(&self) -> Box<dyn Session> {
@@ -294,6 +317,40 @@ impl Engine for Db {
         ]
     }
 
+    fn refused_rows() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("DELETE FROM accounts WHERE id = 300", "cannot show in full"),
+            ("DELETE FROM owners", "Rows of owned refer"),
+            (
+                "INSERT INTO accounts (id, name, status) VALUES (1, 'x', 'active')",
+                "cannot show in full",
+            ),
+            ("DELETE FROM kinds", "cannot show in full"),
+            ("DELETE FROM keyless", "no primary key"),
+            ("DELETE FROM watched", "has a trigger"),
+            (
+                "INSERT INTO computed (id, v) VALUES (1, 1)",
+                "generated column",
+            ),
+            (
+                "INSERT INTO judged (id, v) VALUES (2, 2)",
+                "functions written for this database",
+            ),
+            ("INSERT INTO staff (boss) VALUES (1)", "id needs a value"),
+            ("INSERT INTO staff (id) VALUES (1)", "exists already"),
+            (
+                "INSERT INTO staff (id, nothing) VALUES (9, 1)",
+                "does not have",
+            ),
+            (
+                "INSERT INTO filled (seats) VALUES (99999999999)",
+                "out of range",
+            ),
+            ("DELETE FROM many", "more than 100 rows"),
+            ("DELETE FROM staff WHERE id = 99", "No row matches"),
+        ]
+    }
+
     async fn prepare_rules(&self) {}
 
     fn rule_breaks() -> &'static [(&'static str, &'static str, Option<&'static str>)] {
@@ -384,6 +441,14 @@ scenarios!(Db:
     an_answer_that_comes_late_is_still_heard,
     a_server_that_stops_answering_does_not_hold_the_caller,
     a_statement_that_was_changed_after_the_review_is_not_run,
+    deleted_rows_come_back_exactly_as_they_were,
+    an_added_row_is_known_with_everything_the_server_filled_in,
+    a_row_whose_key_is_the_next_number_can_be_added,
+    rows_that_cannot_be_added_or_put_back_are_refused_before_a_review,
+    a_row_that_changed_since_is_neither_deleted_nor_taken_back,
+    a_rule_about_other_rows_undoes_the_change,
+    an_account_for_updates_alone_adds_and_deletes_nothing,
+    added_rows_are_found_after_a_commit_whose_answer_is_lost,
 );
 
 #[tokio::test]

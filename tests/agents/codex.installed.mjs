@@ -32,6 +32,8 @@ const TOOLS = [
   "list_targets",
   "search_schema",
   "describe_table",
+  "show_relationships",
+  "suggest_area_names",
   "run_read_query",
   "explain_query",
   "show_result",

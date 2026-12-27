@@ -1,11 +1,16 @@
 //! Refuses bad input in the service, whatever the window checked first.
 
-use crate::{rules::Rules, util::invalid};
-use mirno_contracts::{
-    ConnectionDraft, ConnectionId, Dialect, DraftEndpoint, DraftServer, DraftSsh, DraftSshAuth,
-    DraftTls, Environment, ProjectId, ServiceError, defaults::Setup,
+use crate::{
+    engine::{EngineRules, Schemas},
+    rules::Rules,
+    util::invalid,
 };
-use mirno_drivers::{Endpoint, ServerEndpoint, SshAuth, SshTunnel, TlsPolicy};
+use mirno_contracts::{
+    AgentReads, ConnectionDraft, ConnectionId, Dialect, DraftEndpoint, DraftServer, DraftSsh,
+    DraftSshAuth, DraftTls, Environment, ProjectId, ServiceError, defaults::Setup,
+};
+use mirno_drivers::{Endpoint, ServerEndpoint, SshAuth, SshTunnel, TlsPolicy, is_loopback};
+use mirno_policy::EnvironmentRules;
 use std::path::{Path, PathBuf};
 
 /// A draft that passed every rule. Strings are trimmed.
@@ -19,6 +24,7 @@ pub(crate) struct ValidDraft {
     pub endpoint: DraftEndpoint,
     /// Without duplicates, in the order given.
     pub restricted: Vec<(String, String)>,
+    pub agent_reads: AgentReads,
 }
 
 impl ValidDraft {
@@ -109,17 +115,6 @@ fn to_server(server: &DraftServer) -> ServerEndpoint {
     }
 }
 
-/// True for `localhost` and literal loopback addresses. A name that merely resolves to loopback
-/// does not count, because what it resolves to can change.
-pub(crate) fn is_loopback(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-}
-
 /// `SHA256:` followed by 43 base64 characters, the form OpenSSH prints.
 pub(crate) fn is_fingerprint(text: &str) -> bool {
     text.strip_prefix("SHA256:").is_some_and(|rest| {
@@ -165,7 +160,7 @@ impl Rules<'_> {
     ) -> Result<String, ServiceError> {
         let name = self.text(field, value, self.limits.identifier_max_chars)?;
         let lower = name.to_lowercase();
-        let reserved = dialect == Dialect::Postgres
+        let reserved = EngineRules::of(dialect).reserves_a_prefix
             && lower.starts_with(&self.limits.postgres_reserved_prefix.to_lowercase());
         if reserved
             || self
@@ -247,7 +242,7 @@ pub(crate) fn validate_draft(
     data_dir: &Path,
 ) -> Result<ValidDraft, ServiceError> {
     let rules = Rules { limits };
-    let name = rules.name("name", &draft.name, limits.name_max_chars)?;
+    let name = rules.text("name", &draft.name, limits.name_max_chars)?;
     let endpoint = match &draft.endpoint {
         DraftEndpoint::Sqlite { path } => {
             let path = rules.absolute_path("file path", path)?;
@@ -266,6 +261,13 @@ pub(crate) fn validate_draft(
         },
     };
     let restricted = validate_restricted(&rules, draft)?;
+    if draft.agent_reads == AgentReads::WithoutAsking
+        && !EnvironmentRules::of(draft.environment).may_read_without_asking
+    {
+        return Err(invalid(
+            "Only a connection marked Local can let agents read without asking. Choose another answer for this one.",
+        ));
+    }
     Ok(ValidDraft {
         connection_id: draft.connection_id.clone(),
         project_id: draft.project_id.clone(),
@@ -274,6 +276,7 @@ pub(crate) fn validate_draft(
         environment: draft.environment,
         endpoint,
         restricted,
+        agent_reads: draft.agent_reads,
     })
 }
 
@@ -319,16 +322,17 @@ fn validate_server(
         }
         Some(other) => Some(rules.user("user name for changes", other)?),
     };
-    let schema = match (&server.schema, dialect) {
-        (Some(schema), Dialect::Postgres) if !schema.trim().is_empty() => {
-            Some(rules.namespace("schema", schema, dialect)?)
+    let engine = EngineRules::of(dialect);
+    let schema = match (&server.schema, engine.schemas) {
+        (Some(schema), _) if schema.trim().is_empty() => None,
+        (None, _) => None,
+        (Some(schema), Schemas::Several(_)) => Some(rules.namespace("schema", schema, dialect)?),
+        (Some(_), Schemas::Database | Schemas::One(_)) => {
+            return Err(invalid(format!(
+                "{} has no schema apart from the database. Leave the schema empty.",
+                engine.name
+            )));
         }
-        (Some(schema), Dialect::Mysql) if !schema.trim().is_empty() => {
-            return Err(invalid(
-                "MySQL has no schema apart from the database. Leave the schema empty.",
-            ));
-        }
-        _ => None,
     };
     let tls = match &server.tls {
         DraftTls::Verify { ca_file } => DraftTls::Verify {
@@ -356,6 +360,14 @@ fn validate_server(
         tls,
         ssh,
     })
+}
+
+/// Whether the database is on the person's own computer: a file, or a server at a loopback address
+/// without a tunnel. Behind a tunnel `localhost` is the SSH host.
+pub(crate) fn is_on_this_computer(draft: &ValidDraft) -> bool {
+    draft
+        .server()
+        .is_none_or(|server| server.ssh.is_none() && is_loopback(&server.host))
 }
 
 /// The loopback rule: no encryption is allowed only when the server is on this machine, reached
@@ -439,4 +451,131 @@ pub(crate) fn endpoint_changed(old: &DraftEndpoint, new: &DraftEndpoint) -> bool
         parts
     }
     place(old) != place(new)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
+mod tests {
+    use super::*;
+    use mirno_contracts::defaults;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Rules {
+        fields: Vec<Case>,
+        loopback: Vec<String>,
+        elsewhere: Vec<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Case {
+        field: String,
+        value: String,
+        accepted: bool,
+        #[serde(default)]
+        engine: Option<Dialect>,
+    }
+
+    /// The window reads the same file in `apps/desktop/src/lib/setup/validate.test.ts`.
+    fn shared() -> Rules {
+        serde_json::from_str(include_str!("../../../../tests/shared/input-rules.json")).unwrap()
+    }
+
+    fn full_path(rest: &str) -> String {
+        std::env::temp_dir()
+            .join(rest)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// A draft that passes, with every part of it in use, and `value` in one field.
+    fn draft_with(case: &Case) -> ConnectionDraft {
+        let mut draft = ConnectionDraft {
+            connection_id: None,
+            project_id: None,
+            base_revision: None,
+            name: "Billing".into(),
+            environment: Environment::Local,
+            endpoint: DraftEndpoint::Sqlite {
+                path: full_path("shop.db"),
+            },
+            restricted_columns: Vec::new(),
+            agent_reads: AgentReads::Ask,
+        };
+        let value = case.value.clone();
+        if case.field == "name" {
+            draft.name = value;
+            return draft;
+        }
+        if case.field == "sqlitePath" {
+            draft.endpoint = DraftEndpoint::Sqlite { path: value };
+            return draft;
+        }
+        let mut server = DraftServer {
+            host: "db.example.test".into(),
+            port: 5432,
+            database: "shop".into(),
+            schema: None,
+            user: "reader".into(),
+            change_user: None,
+            tls: DraftTls::Verify { ca_file: None },
+            ssh: None,
+        };
+        let mut ssh = DraftSsh {
+            host: "jump.example.test".into(),
+            port: 22,
+            user: "me".into(),
+            host_key: None,
+            auth: DraftSshAuth::Agent,
+        };
+        match case.field.as_str() {
+            "host" => server.host = value,
+            "database" => server.database = value,
+            "schema" => server.schema = Some(value),
+            "user" => server.user = value,
+            "changeUser" => server.change_user = Some(value),
+            "caFile" => {
+                server.tls = DraftTls::Verify {
+                    ca_file: Some(value),
+                }
+            }
+            "sshHost" => ssh.host = value,
+            "sshUser" => ssh.user = value,
+            "sshKeyPath" => ssh.auth = DraftSshAuth::KeyFile { path: value },
+            other => panic!("no field {other}"),
+        }
+        server.ssh = Some(ssh);
+        draft.endpoint = if case.engine == Some(Dialect::Mysql) {
+            DraftEndpoint::Mysql { server }
+        } else {
+            DraftEndpoint::Postgres { server }
+        };
+        draft
+    }
+
+    #[test]
+    fn a_field_is_judged_as_the_window_judges_it() {
+        let dir = std::env::temp_dir().join("mirno-has-no-such-folder");
+        for case in shared().fields {
+            let judged = validate_draft(&draft_with(&case), &defaults().setup, &dir);
+            assert_eq!(
+                judged.is_ok(),
+                case.accepted,
+                "{} {:?}",
+                case.field,
+                case.value
+            );
+        }
+    }
+
+    #[test]
+    fn the_same_hosts_are_this_computer() {
+        let shared = shared();
+        for host in shared.loopback {
+            assert!(is_loopback(&host), "{host}");
+        }
+        for host in shared.elsewhere {
+            assert!(!is_loopback(&host), "{host}");
+        }
+    }
 }

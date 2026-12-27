@@ -97,14 +97,43 @@ describe("agent results", () => {
     await app.threads.composer.send();
   };
 
-  it("opens the first result by itself when no tab is open, on its chart", async () => {
+  it("waits behind the conversation, and opens on its chart when asked to", async () => {
     const { app } = await open("fresh");
     expect(app.tabs.tabs).toHaveLength(0);
     await ask(app);
-    await until(() => app.tabs.activeQuery?.active?.chart != null);
-    const tab = app.tabs.activeQuery!;
-    expect(tab.versions.length).toBeGreaterThan(0);
+    await until(() => app.tabs.queryTabs()[0]?.active?.chart != null);
+    const tab = app.tabs.queryTabs()[0]!;
+    expect(app.tabs.active).toBeNull();
+    expect(tab.unseen).toBe(true);
+    await app.queries.focusArtifact(tab.artifactId, null);
+    expect(app.tabs.active).toBe(tab);
+    expect(tab.unseen).toBe(false);
     expect(tab.view).toBe("chart");
+    expect(tab.sqlView.folded).toBe(true);
+  });
+
+  it("leaves the editor open when a result is opened again", async () => {
+    const { app } = await open("fresh");
+    await ask(app);
+    await until(() => app.tabs.queryTabs().length > 0);
+    const tab = app.tabs.queryTabs()[0]!;
+    await app.queries.focusArtifact(tab.artifactId, null);
+    tab.sqlView.open();
+    app.tabs.hide();
+    await app.queries.focusArtifact(tab.artifactId, null);
+    expect(tab.sqlView.folded).toBe(false);
+  });
+
+  it("opens by itself where no agent can be asked and nothing else is open", async () => {
+    const { app } = await open("fresh");
+    app.providers.list = app.providers.list.map((provider) => ({
+      ...provider,
+      status: { kind: "notInstalled" },
+    }));
+    const { artifact } = (await app.queries.newQueryTab({ title: "From a program" }))!;
+    app.tabs.close(artifact.id);
+    app.handle({ kind: "artifact", artifact });
+    expect(app.tabs.activeId).toBe(artifact.id);
   });
 
   it("never takes focus from the tab the person is using", async () => {
@@ -139,5 +168,73 @@ describe("agent results", () => {
       ],
     });
     expect(tab.view).toBe("explain");
+  });
+});
+
+describe("other rows of a table", () => {
+  const FIRST = 'SELECT * FROM "accounts" ORDER BY "id" LIMIT 500';
+
+  async function shown() {
+    const { app } = await open("fresh");
+    const tab = (await app.queries.newQueryTab({ sql: FIRST }))!;
+    await app.runner.run(tab);
+    await until(() => tab.activeResult?.status === "ready");
+    return { app, tab, version: tab.active!.version };
+  }
+
+  it("keeps the rows in view until the others are here", async () => {
+    const { app, tab, version } = await shown();
+    const next = `${FIRST} OFFSET 500`;
+    const asked = app.runner.replaceRows(tab, { sql: next, params: [] });
+    expect(tab.shown?.version).toBe(version);
+    expect(tab.shownResult?.status).toBe("ready");
+    await asked;
+    await until(() => !tab.busy && !tab.replacing);
+    expect(tab.shown?.version).toBe(version + 1);
+    expect(tab.sql).toBe(next);
+  });
+
+  it("goes back to them with the reason when the others do not come", async () => {
+    const { app, tab, version } = await shown();
+    await app.runner.replaceRows(tab, { sql: "SELECT * FROM missing", params: [] });
+    await until(() => !tab.busy && !tab.replacing);
+    expect(tab.runError?.message).toBeTruthy();
+    expect(tab.sql).toBe(FIRST);
+    expect(tab.shown?.version).toBe(version);
+    expect(tab.shownResult?.status).toBe("ready");
+  });
+
+  it("goes back to them when the person stops the read", async () => {
+    const { app, tab, version } = await shown();
+    await app.runner.replaceRows(tab, { sql: "SELECT * FROM activity_samples", params: [] });
+    expect(tab.busy).toBe(true);
+    expect(tab.shown?.version).toBe(version);
+    await app.runner.cancel(tab);
+    await until(() => !tab.busy && !tab.replacing);
+    expect(tab.sql).toBe(FIRST);
+    expect(tab.shown?.version).toBe(version);
+    expect(tab.runError).toBeNull();
+  });
+
+  it("keeps edited cells in view, and says what to do with them first", async () => {
+    const { app, tab, version } = await shown();
+    const { cells } = tab.activeResult!;
+    cells.edits.set(0, 1, "New", { t: "null" });
+    await app.runner.replaceRows(tab, { sql: `${FIRST} OFFSET 500`, params: [] });
+    expect(tab.shown?.version).toBe(version);
+    expect(tab.sql).toBe(FIRST);
+    expect(cells.error?.message).toMatch(/discard the edited cells first/);
+    cells.discard();
+    await app.runner.replaceRows(tab, { sql: `${FIRST} OFFSET 500`, params: [] });
+    await until(() => !tab.replacing && !tab.busy);
+    expect(tab.shown?.version).toBe(version + 1);
+  });
+
+  it("asks for nothing while a read is running", async () => {
+    const { app, tab } = await shown();
+    await app.runner.replaceRows(tab, { sql: "SELECT * FROM activity_samples", params: [] });
+    await app.runner.replaceRows(tab, { sql: "SELECT 1", params: [] });
+    expect(tab.sql).toBe("SELECT * FROM activity_samples");
+    await app.runner.cancel(tab);
   });
 });

@@ -3,6 +3,7 @@
 //! [`Service::dispatch`] only routes. What a request does is in the module of its group.
 
 mod agent_programs;
+mod area_names;
 mod artifacts;
 mod grants;
 mod projects;
@@ -46,12 +47,45 @@ impl Service {
                 let catalog = self.catalog(&rt, refresh).await?;
                 Response::GetCatalog { catalog }
             }
+            Request::GetDefinition {
+                connection_id,
+                object,
+            } => {
+                let rt = self.runtime(&connection_id)?;
+                Response::GetDefinition {
+                    definition: self.definition(&rt, object).await?,
+                }
+            }
+            Request::GetAreaNames { connection_id } => Response::GetAreaNames {
+                names: self.area_names(connection_id).await?,
+            },
+            Request::NameAreas {
+                connection_id,
+                names,
+            } => Response::NameAreas {
+                names: self.name_areas(connection_id, names).await?,
+            },
             Request::OpenSetup {
                 project_id,
                 connection_id,
             } => {
                 self.open_setup(project_id, connection_id).await?;
                 Response::OpenSetup
+            }
+            Request::AddSample => Response::AddSample {
+                connection: self.add_sample(request_id).await?,
+            },
+
+            // Help
+            Request::CheckForUpdate => Response::CheckForUpdate {
+                update: self.check_for_update().await?,
+            },
+            Request::GetProblemReport => Response::GetProblemReport {
+                report: self.problem_report().await,
+            },
+            Request::OpenHelp { place } => {
+                self.open_help(place).await?;
+                Response::OpenHelp
             }
 
             // Conversations
@@ -96,15 +130,19 @@ impl Service {
                 connection_id,
                 provider_id,
                 model,
+                effort,
                 text,
                 summary,
                 attachments,
+                about,
             } => {
                 let asked = Asked {
                     model,
+                    effort,
                     text,
                     summary,
                     attachments,
+                    about,
                 };
                 Response::SendPrompt {
                     message: self
@@ -230,6 +268,15 @@ impl Service {
             } => Response::GetCellValue {
                 value: self.fetch_cell_value(&result_id, row, &column_id).await?,
             },
+            Request::FollowRow {
+                result_id,
+                row,
+                link,
+            } => Response::FollowRow {
+                found: self
+                    .follow_row(request_id, &result_id, row, link.as_ref())
+                    .await?,
+            },
             Request::SaveResult { result_id, format } => Response::SaveResult {
                 saved: self.save_result(request_id, &result_id, format).await?,
             },
@@ -292,14 +339,20 @@ impl Service {
             },
             Request::GetEditing { result_id } => Response::GetEditing {
                 editing: self.editing_of(&result_id).await?,
+                rows_of: self.rows_of(&result_id).await?,
             },
             Request::DraftEdits { result_id, edits } => Response::DraftEdits {
                 proposal: self.draft_edits(&result_id, &edits).await?,
             },
-            Request::OpenReview { proposal_id } => {
-                self.open_review(&proposal_id).await?;
-                Response::OpenReview
-            }
+            Request::DraftNewRow { result_id, values } => Response::DraftNewRow {
+                proposal: self.draft_new_row(&result_id, &values).await?,
+            },
+            Request::DraftDeletion { result_id, rows } => Response::DraftDeletion {
+                proposal: self.draft_deletion(&result_id, &rows).await?,
+            },
+            Request::OpenReview { proposal_id } => Response::OpenReview {
+                window: self.open_review(request_id, &proposal_id).await?,
+            },
             Request::ListReceipts { project_id } => Response::ListReceipts {
                 receipts: self.db(move |db| db.list_receipts(&project_id)).await?,
             },

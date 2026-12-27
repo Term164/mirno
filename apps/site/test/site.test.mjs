@@ -1,5 +1,5 @@
-// Opens the built site in a browser, with the headers it is served with, once for a public and once
-// for a private repository. Set MIRNO_CHROMIUM to use a browser that is already installed.
+// Opens the built site in a browser, with the headers it is served with, in each of its states: with
+// a private repository, with a public one, and with a version that can be downloaded. Set MIRNO_CHROMIUM to use a browser that is already installed.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -7,11 +7,13 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { largeTables } from "../../desktop/src/lib/testing/large.ts";
 import { build, openBrowser, serve, site } from "../scripts/serve.mjs";
 
 const root = join(site, "..", "..");
 const read = (path) => readFileSync(join(root, path), "utf8");
 const settings = JSON.parse(read("config/site.json"));
+const { repository } = JSON.parse(read("config/defaults.json")).product;
 const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 
 const STANDARDS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
@@ -24,6 +26,7 @@ const SCREENS = [
   { width: 720, height: 450 },
 ];
 const THEMES = ["light", "dark"];
+const STATES = ["private", "public", "released"];
 const TOUCH_PX = 44;
 /** The tests of the app run beside these, and need a browser as well. */
 const PAGES_AT_ONCE = 4;
@@ -32,9 +35,8 @@ const servers = {};
 let browser;
 
 before(async () => {
-  const [open, closed] = await Promise.all([build("public"), build("private")]);
-  servers.public = await serve(open);
-  servers.private = await serve(closed);
+  const folders = await Promise.all(STATES.map(build));
+  for (const [i, state] of STATES.entries()) servers[state] = await serve(folders[i]);
   browser = await openBrowser();
 });
 
@@ -69,8 +71,8 @@ async function open(state, path = "/", options = {}) {
 const hrefs = (page) =>
   page.locator("a[href]").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
 
-for (const state of ["public", "private"]) {
-  describe(`with a ${state} repository`, { concurrency: PAGES_AT_ONCE }, () => {
+for (const state of STATES) {
+  describe(`when it is ${state}`, { concurrency: PAGES_AT_ONCE }, () => {
     for (const path of ["/", "/no/such/page"]) {
       for (const viewport of SCREENS) {
         for (const colorScheme of THEMES) {
@@ -143,12 +145,16 @@ for (const state of ["public", "private"]) {
       const files = new Set(
         execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n"),
       );
-      const { url, branch } = settings.repository;
+      const { url, branch } = repository;
       for (const path of ["/", "/no/such/page"]) {
         const { page, close } = await open(state, path);
         for (const href of await hrefs(page)) {
           if (href.startsWith(url)) {
-            assert.equal(state, "public", `${href} cannot be opened by everyone`);
+            assert.notEqual(state, "private", `${href} cannot be opened by everyone`);
+            if (href.startsWith(`${url}/releases/`)) {
+              assert.equal(state, "released", `${href} is not there yet`);
+              continue;
+            }
             const file = href.slice(`${url}/blob/${branch}/`.length);
             assert.ok(href === url || files.has(file), `${file} is not in the repository`);
           } else if (/^\/?#/.test(href)) {
@@ -186,6 +192,26 @@ describe("the page", () => {
     const { page, close } = await open("private");
     assert.doesNotMatch(await page.content(), /github/i);
     await close();
+  });
+
+  it("offers the disk image that the build makes, once there is one", async () => {
+    const { version } = JSON.parse(read("apps/site/package.json"));
+    const { name } = JSON.parse(read("config/defaults.json")).product;
+    const { page, close } = await open("released");
+    const link = page.getByRole("link", { name: "Download Mirno" });
+    assert.equal(
+      await link.getAttribute("href"),
+      `${repository.url}/releases/download/v${version}/${name}_${version}_aarch64.dmg`,
+    );
+    const text = await page.locator("body").innerText();
+    assert.doesNotMatch(text, /no downloads yet/i);
+    const { bundle } = JSON.parse(read("apps/desktop/src-tauri/tauri.bundle.conf.json"));
+    const oldest = parseInt(bundle.macOS.minimumSystemVersion, 10);
+    assert.ok(text.includes(`macOS ${oldest} or later`));
+    await close();
+    const before = await open("public");
+    assert.equal(await before.page.getByRole("link", { name: /download/i }).count(), 0);
+    await before.close();
   });
 
   it("switches the views of the sample with the arrow keys", async () => {
@@ -234,10 +260,28 @@ describe("the page", () => {
     await close();
   });
 
-  it("makes no promise that the design language rules out", async () => {
+  it("counts the tables of the map as the sample does", async () => {
     const { page, close } = await open("public");
-    const text = await page.locator("body").innerText();
-    assert.doesNotMatch(text, /100 ?%|always reversible|stays local|download (for|now)|€|\$\d/i);
+    const heading = await page.locator("#around h2").innerText();
+    assert.match(heading, new RegExp(`\\b${largeTables().length} tables\\b`));
     await close();
+  });
+
+  it("says of Codex what the documents say", async () => {
+    const unseen = /has not answered a real question/;
+    assert.match(read("docs/agents.md"), unseen, "say on the site that Codex answers");
+    const { page, close } = await open("public");
+    assert.match(await page.locator("#agents").innerText(), unseen);
+    assert.match(await page.locator("#works").innerText(), unseen);
+    await close();
+  });
+
+  it("makes no promise that the design language rules out", async () => {
+    for (const state of STATES) {
+      const { page, close } = await open(state);
+      const text = await page.locator("body").innerText();
+      assert.doesNotMatch(text, /100 ?%|always reversible|stays local|download (for|now)|€|\$\d/i);
+      await close();
+    }
   });
 });

@@ -1,11 +1,19 @@
-import { MirnoClient, defaults, type ProposalState } from "@mirno/contracts";
+import {
+  MirnoClient,
+  defaults,
+  type AccountCreation,
+  type ChangeAction,
+  type ProposalState,
+} from "@mirno/contracts";
 import type { Component } from "svelte";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import App from "../../App.svelte";
 import ReviewApp from "../../components/review/ReviewApp.svelte";
 import SetupApp from "../../components/setup/SetupApp.svelte";
+import { prefs } from "../prefs.svelte";
 import { SetupClient } from "../setup/client";
+import Charts from "./Charts.svelte";
 import Components from "./Components.svelte";
 import { FIXTURE_NAMES, fixture, type Fixture, type FixtureName } from "./fixtures";
 import { createMemoryTransport } from "./memory-transport";
@@ -72,6 +80,7 @@ async function openWindow(
   change: (from: Fixture) => Fixture = (from) => from,
 ): Promise<void> {
   const { seed, open } = change(fixture(name));
+  prefs.setWelcomed(name !== "first-start");
   const transport = createMemoryTransport(seed, { agentDelayMs: 0 });
   await draw(App, {
     client: new MirnoClient(transport),
@@ -79,17 +88,88 @@ async function openWindow(
     startupError: null,
     initial: open,
   });
-  await shows("main");
+  await shows("main, [role='main']");
 }
 
-/** A window with rows of a table that can be edited. */
-async function openRows(): Promise<void> {
+/** A question answered in the conversation, which has the window. */
+async function openAnswer(): Promise<void> {
   await openWindow("fresh");
+  await page
+    .getByRole("textbox", { name: "Message the agent" })
+    .fill("Show weekly signups by country for the last eight complete weeks.");
+  await press("button", "Send");
+  await shows("section[aria-label^='Result: '] [role='img']");
+}
+
+const onPostgres = ({ seed, open }: Fixture): Fixture => ({
+  open,
+  seed: { ...seed, connections: seed.connections.map((c) => ({ ...c, dialect: "postgres" })) },
+});
+
+async function openExplorer(change?: (from: Fixture) => Fixture): Promise<void> {
+  await openWindow("fresh", change);
+  await showProjectPane();
+  await press("tab", "Explorer");
+  await shows("[role='tree'] [aria-level='2']");
+}
+
+/** Presses a button that the row of `accounts` shows only under the pointer. */
+async function pressInRow(name: string): Promise<void> {
+  await page
+    .getByRole("treeitem", { name: /^accounts/ })
+    .first()
+    .hover();
+  await press("button", name);
+}
+
+async function followFirstRow(): Promise<void> {
+  await page.getByRole("gridcell").first().click({ button: "right" });
+  await press("menuitem", /^Follow this row/);
+}
+
+/** Opens a row of the Explorer with its arrow, which opens nothing else. */
+async function openRow(name: RegExp): Promise<void> {
+  const row = page.getByRole("treeitem", { name }).first().element();
+  row.querySelector<HTMLElement>(".twisty")!.click();
+  await until(() => row.getAttribute("aria-expanded") === "true");
+}
+
+const withoutAgent = ({ seed, open }: Fixture): Fixture => ({
+  open,
+  seed: {
+    ...seed,
+    providers: seed.providers.map((p) => ({ ...p, status: { kind: "notInstalled" } })),
+  },
+});
+
+const signedOut = ({ seed, open }: Fixture): Fixture => ({
+  open,
+  seed: {
+    ...seed,
+    providers: seed.providers.map((p) => ({
+      ...p,
+      status: { kind: "notAuthenticated", version: "1.0.0" },
+    })),
+  },
+});
+
+/** A window with rows of a table that can be edited. */
+async function openRows(change?: (from: Fixture) => Fixture, table = "accounts"): Promise<void> {
+  await openWindow("fresh", change);
   await press("button", "New SQL tab");
   await page.getByRole("textbox", { name: /SQL/ }).first().click();
-  await userEvent.keyboard("SELECT * FROM accounts");
+  await userEvent.keyboard(`SELECT * FROM ${table}`);
   await press("button", /Run/);
   await shows("[role='grid'] [role='gridcell']");
+}
+
+/** The form for a new row, with a value that its column does not take. */
+async function openNewRow(): Promise<void> {
+  await openRows(undefined, "events");
+  await press("button", "Add row");
+  await page.getByRole("textbox", { name: "account_id", exact: true }).fill("one");
+  await press("button", "Review row");
+  await shows("form[aria-label='New row'] [role='alert']");
 }
 
 /** Opens the project pane where the window is too narrow to keep it open. */
@@ -98,6 +178,34 @@ async function showProjectPane(): Promise<void> {
   if (show.elements().length > 0) await show.click();
   await shows("aside[aria-label='Project']");
 }
+
+/** The Chart tab of a table, where the agent is asked and answers. */
+async function openChartTab(change?: (from: Fixture) => Fixture): Promise<void> {
+  await openRows(change);
+  await press("tab", "Chart");
+}
+
+async function askForChart(): Promise<void> {
+  await openChartTab();
+  await press("button", "Rows by status");
+  await shows("section[aria-label='Chart from the agent'] [role='img']");
+}
+
+/** An empty SQL tab with this text, which ran when `run` is true. */
+async function openSql(
+  sql: string,
+  run: boolean,
+  change?: (from: Fixture) => Fixture,
+): Promise<void> {
+  await openWindow("fresh", change);
+  await press("button", "New SQL tab");
+  const editor = page.getByRole("textbox", { name: /SQL/ }).first();
+  await editor.click();
+  if (sql) await userEvent.keyboard(sql);
+  if (run) await press("button", /Run/);
+}
+
+const answered = (label: string) => shows(`section[aria-label="${label}"] .card`);
 
 const inSettings = (section: string) => async () => {
   await openWindow("program-request");
@@ -112,8 +220,36 @@ const inRail = (view: string) => async () => {
   await press("tab", view);
 };
 
+/** The welcome, as far as this screen. The one before it is left with this button. */
+async function openWelcome(
+  leave: (string | RegExp)[],
+  title: string,
+  change?: (from: Fixture) => Fixture,
+): Promise<void> {
+  await openWindow("first-start", change);
+  for (const button of leave) await press("button", button);
+  await until(() => document.querySelector("#welcome-title")?.textContent === title);
+}
+const TO_DATABASE = ["Get started", "Continue"];
+
 export const WINDOW_SCENES: Scenes = {
   ...Object.fromEntries(FIXTURE_NAMES.map((name) => [name, () => openWindow(name)])),
+  "welcome: agent": () => openWelcome(["Get started"], "Your agent"),
+  "welcome: no agent": () => openWelcome(["Get started"], "Your agent", withoutAgent),
+  "welcome: database": () => openWelcome(TO_DATABASE, "Your first database"),
+  "welcome: setting up": async () => {
+    await openWelcome(TO_DATABASE, "Your first database");
+    await press("button", /^Connect a database/);
+    await shows("[role='dialog'] [role='status'] p, [role='dialog'] [role='alert']");
+  },
+  "welcome: question": () =>
+    openWelcome([...TO_DATABASE, /^Explore the sample shop/], "Ask your first question"),
+  "welcome: question without an agent": () =>
+    openWelcome(
+      ["Get started", "Continue without an agent", /^Explore the sample shop/],
+      "Look around first",
+      withoutAgent,
+    ),
   "long names: a result": () => openWindow("investigation", withLongNames),
   "long names: a preview": () => openWindow("preview", withLongNames),
   "long names: a request": () => openWindow("program-request", withLongNames),
@@ -122,6 +258,18 @@ export const WINDOW_SCENES: Scenes = {
   "settings: providers": inSettings("Providers"),
   "settings: programs": inSettings("Programs"),
   "settings: shortcuts": inSettings("Shortcuts"),
+  "settings: help": inSettings("Help"),
+  "settings: help with a newer version": async () => {
+    await openWindow("fresh", ({ seed, open }) => ({
+      open,
+      seed: { ...seed, newestRelease: "9.0.0" },
+    }));
+    await showProjectPane();
+    await press("button", "Settings");
+    await press("button", "Help");
+    await press("button", "Check for updates");
+    await shows("[aria-labelledby='help-updates'] .primary");
+  },
   "settings: about": inSettings("About"),
   "rail: explorer": inRail("Explorer"),
   "rail: saved": inRail("Saved"),
@@ -131,6 +279,13 @@ export const WINDOW_SCENES: Scenes = {
     await showProjectPane();
     await press("button", /Change project/);
     await shows("[role='menu']");
+  },
+  "the model picker": async () => {
+    await openWindow("investigation");
+    await userEvent.keyboard(
+      "{Meta>}{Shift>}m{/Shift}{/Meta}{Control>}{Shift>}m{/Shift}{/Control}",
+    );
+    await shows("[role='menu'][aria-label='Agent and model']");
   },
   "thread menu": async () => {
     await openWindow("investigation");
@@ -143,6 +298,12 @@ export const WINDOW_SCENES: Scenes = {
     await userEvent.keyboard("{Meta>}k{/Meta}{Control>}k{/Control}");
     await shows("[role='dialog']");
   },
+  "the form for a chart": async () => {
+    await openWindow("investigation");
+    await shows(".rebuild summary");
+    document.querySelector<HTMLElement>(".rebuild summary")?.click();
+    await shows("form[aria-label='Chart settings'] select");
+  },
   "result as a table": async () => {
     await openWindow("investigation");
     await press("tab", "Table");
@@ -152,11 +313,125 @@ export const WINDOW_SCENES: Scenes = {
     await openWindow("investigation");
     await press("tab", "Explain");
   },
-  "rows of a table": openRows,
+  "rows of a table": () => openRows(),
+  "what an agent can draw": async () => {
+    await openChartTab();
+    await shows("section.ask .ideas");
+  },
+  "a chart from the agent": askForChart,
+  "a chart that needs access": async () => {
+    await openWindow("investigation", ({ seed, open }) => ({
+      open,
+      seed: { ...seed, grants: [] },
+    }));
+    await shows("section.ask .ideas");
+    await press("button", "Pick a chart for me");
+    await shows("[data-decision='pending']");
+  },
+  "a chart without an agent": async () => {
+    await openChartTab(withoutAgent);
+    await shows("form[aria-label='Chart settings'] select");
+  },
+  "a table from the Explorer": async () => {
+    await openWindow("fresh");
+    await showProjectPane();
+    await press("tab", "Explorer");
+    await page
+      .getByRole("treeitem", { name: /^accounts/ })
+      .first()
+      .dblClick();
+    await shows("[role='grid'] [role='gridcell']");
+  },
+  "the Explorer of a PostgreSQL database": async () => {
+    await openExplorer(onPostgres);
+    for (const name of [/^Functions/, /^Types/, /^accounts/]) await openRow(name);
+  },
+  "the structure of a table": async () => {
+    await openExplorer();
+    await pressInRow("Structure of accounts");
+    await shows("section[aria-label='Definition'] table");
+  },
+  "the code of a function": async () => {
+    await openExplorer(onPostgres);
+    await openRow(/^Functions/);
+    await press("treeitem", /^signups_between/);
+    await shows("section[aria-label='Definition'] .code");
+  },
+  "a row and the rows that belong to it": async () => {
+    await openRows();
+    await followFirstRow();
+    await shows("section.left button.found");
+  },
+  "a row that a person came to": async () => {
+    await openWindow("large-database");
+    await showProjectPane();
+    await press("tab", "Explorer");
+    await openRow(/^Area: orders/);
+    await page
+      .getByRole("treeitem", { name: /^order_items/ })
+      .first()
+      .dblClick();
+    await shows("[role='grid'] [role='gridcell']");
+    await followFirstRow();
+    await shows("section.left button.found");
+    document.querySelector<HTMLElement>("section.left button.found")!.click();
+    await shows("section.right button.found");
+  },
+  "a map of one table": async () => {
+    await openExplorer();
+    await pressInRow("Map of accounts");
+    await shows(".map .box");
+  },
+  "a map of all tables": async () => {
+    await openExplorer();
+    await press("button", "Show how the tables of Local connect");
+    await shows(".map .box");
+  },
+  "the areas of a large database": async () => {
+    await openWindow("large-database");
+    await showProjectPane();
+    await press("tab", "Explorer");
+    await press("button", "Show how the tables of Local connect");
+    await shows(".map .areas li");
+  },
+  "a map in the conversation": async () => {
+    await openWindow("fresh");
+    await page
+      .getByRole("textbox", { name: "Message the agent" })
+      .fill("Show how the accounts table connects to the others.");
+    await press("button", "Send");
+    await shows("section[aria-label^='Map: '] .box");
+  },
+  "a first question": async () => {
+    await openWindow("fresh");
+    await press("textbox", "Message the agent");
+    await shows("[role='main'] textarea:focus");
+  },
+  "an answer in the conversation": openAnswer,
+  "an answer that was opened": async () => {
+    await openAnswer();
+    await press("button", /^Open /);
+    await shows("main[aria-label='Workspace'] [role='img']");
+  },
+  "where an answer came from": async () => {
+    await openAnswer();
+    await press("button", /^Open /);
+    await press("button", "Details");
+    await shows("[aria-label='Where this result came from'] dl");
+  },
+  "no agent": async () => {
+    await openWindow("fresh", withoutAgent);
+    await shows("main[aria-label='Workspace']");
+  },
   "an open cell editor": async () => {
     await openRows();
     await page.getByRole("gridcell").nth(1).dblClick();
     await shows("[role='grid'] :is(input, textarea)");
+  },
+  "the values of a cell": async () => {
+    await openRows();
+    await page.getByRole("gridcell", { name: "active", exact: true }).first().dblClick();
+    await shows("[role='grid'] [role='listbox']");
   },
   "the menu of a cell": async () => {
     await openRows();
@@ -180,6 +455,69 @@ export const WINDOW_SCENES: Scenes = {
     await press("button", /open tabs/);
     await shows("[role='menu']");
   },
+  "no agent installed": async () => {
+    await openWindow("fresh", withoutAgent);
+    await shows("ul[aria-label='Agents']");
+  },
+  "no agent signed in": async () => {
+    await openWindow("fresh", signedOut);
+    await shows("ul[aria-label='Agents']");
+  },
+  "a new tab": () => openSql("", false),
+  "a new tab without an agent": () => openSql("", false, withoutAgent),
+  "a query from the agent": async () => {
+    await openSql("", false);
+    await page
+      .getByRole("textbox", { name: "Describe what you want to know" })
+      .fill("Which country gained the most signups last week?");
+    await press("button", "Ask");
+    await answered("Query from the agent");
+  },
+  "a corrected query": async () => {
+    await openSql("SELECT * FROM acounts", true);
+    await press("button", "Fix it for me");
+    await answered("Query from the agent");
+  },
+  "a new row": openNewRow,
+  "new rows to approve": async () => {
+    await openWindow("preview", previewOf("insert"));
+    await shows("ul[aria-label='Values of the new rows']");
+  },
+  "rows to delete": async () => {
+    await openWindow("preview", previewOf("delete"));
+    await shows("ul[aria-label='Values of the rows to delete']");
+  },
+  "a change to describe": async () => {
+    await openRows();
+    await press("button", "Describe a change");
+    await shows(".change-ask input");
+  },
+  "a change from the agent": async () => {
+    await openRows();
+    await press("button", "Describe a change");
+    await page
+      .getByRole("textbox", { name: "Describe a change" })
+      .fill("Set status to inactive where id is 3");
+    await press("button", "Ask");
+    await answered("Change from the agent");
+  },
+  "a plan": async () => {
+    await openRows();
+    await press("tab", "Explain");
+    await press("button", "Explain it to me");
+    await shows("section[aria-label='Explanation from the agent'] p");
+  },
+  "a table the agent described": async () => {
+    await openExplorer();
+    await pressInRow("Structure of accounts");
+    await press("button", "What is it for?");
+    await shows("section[aria-label='About accounts'] p");
+  },
+  "a change the agent looked at": async () => {
+    await openWindow("preview");
+    await press("button", "What should I check?");
+    await shows("section[aria-label='About this change'] p");
+  },
   "a failed run": async () => {
     await openWindow("fresh");
     await press("button", "New SQL tab");
@@ -189,6 +527,36 @@ export const WINDOW_SCENES: Scenes = {
     await shows("[role='alert']");
   },
 };
+
+/** The preview of the sample, as if it added or deleted its rows. */
+function rowsPreviewed(action: ChangeAction, state: ProposalState): ProposalState {
+  if (state.kind !== "previewed") return state;
+  const { plan } = state;
+  const rows = plan.rows.map((row) =>
+    action === "insert" ? { ...row, key: [], before: [] } : { ...row, after: [] },
+  );
+  const filledIn = action === "insert" ? plan.keyColumns : [];
+  return { ...state, plan: { ...plan, action, rows, filledIn } };
+}
+
+function previewOf(action: ChangeAction) {
+  return ({ seed, open }: Fixture): Fixture => ({
+    open,
+    seed: {
+      ...seed,
+      proposals: (seed.proposals ?? []).map((p) => ({
+        ...p,
+        state: rowsPreviewed(action, p.state),
+      })),
+    },
+  });
+}
+
+/** The state of the previewed sample, for the review window. */
+function reviewOf(action: ChangeAction): MemoryReviewOptions {
+  const { seed } = previewOf(action)(fixture("preview"));
+  return { finds: seed.proposals![0]!.state };
+}
 
 const openReview = (options: MemoryReviewOptions) => async () => {
   const transport = createMemoryReview(options);
@@ -208,6 +576,8 @@ const failed: ProposalState = {
 
 export const REVIEW_SCENES: Scenes = {
   "a preview": openReview({}),
+  "new rows in the review": openReview(reviewOf("insert")),
+  "rows to delete in the review": openReview(reviewOf("delete")),
   "a preview after a test": openReview({ subject: { tests: [sampleTest()] } }),
   "a refused change": openReview({
     finds: { kind: "ineligible", reason: "accounts has a trigger." },
@@ -231,6 +601,30 @@ const openSetup = (options: MemorySetupOptions) => async () => {
   await shows("form, main");
 };
 
+/** A new connection with its first step filled in. */
+const reachable = () => existing({ connectionId: null, baseRevision: null, name: "" });
+
+/** A login that can write: agents need another account. */
+const canWrite = (creation: AccountCreation) =>
+  passedReport({
+    agentAccess: { kind: "refused", reasons: ["This account can change data."] },
+    accountCreation: creation,
+    accessScript: { kind: "script", sql: "CREATE ROLE mirno_reader;", notes: ["Run it once."] },
+  });
+
+async function toPurpose(options: MemorySetupOptions = {}): Promise<void> {
+  await openSetup({ draft: reachable(), ...options })();
+  await press("button", "Continue");
+  await until(() => document.body.innerText.includes("What is this database?"));
+}
+
+async function toAgents(options: MemorySetupOptions = {}): Promise<void> {
+  await toPurpose(options);
+  await press("radio", "Local");
+  await press("button", "Continue");
+  await until(() => document.body.innerText.includes("What may agents do here?"));
+}
+
 export const SETUP_SCENES: Scenes = {
   "a new connection": openSetup({}),
   "a stored connection": openSetup({
@@ -239,18 +633,65 @@ export const SETUP_SCENES: Scenes = {
   }),
   "a checked connection": async () => {
     await openSetup({ draft: existing(), reports: [passedReport()] })();
-    await press("button", "Check connection");
+    await press("button", "Test connection");
     await until(() => document.body.innerText.includes("Connected."));
+  },
+  "a new connection that works": async () => {
+    await openSetup({ draft: reachable() })();
+    await press("button", "Test connection");
+    await until(() => document.body.innerText.includes("Connected. Read"));
   },
   "a form with missing input": async () => {
     await openSetup({})();
-    await press("button", "Add connection");
+    await press("button", "Continue");
     await shows("[aria-invalid='true']");
+  },
+  "a check that failed": async () => {
+    await openSetup({
+      draft: reachable(),
+      reports: [
+        passedReport({
+          outcome: "failed",
+          steps: [{ step: "login", status: "failed", message: "The server refused the login." }],
+          server: null,
+          tables: null,
+        }),
+      ],
+    })();
+    await press("button", "Continue");
+    await until(() => document.body.innerText.includes("refused the login"));
+  },
+  "what a new database is": () => toPurpose(),
+  "what agents may do on a new connection": () => toAgents(),
+  "accounts that Mirno creates": () => toAgents({ reports: [canWrite({ kind: "possible" })] }),
+  "a login that cannot create accounts": () =>
+    toAgents({ reports: [canWrite({ kind: "impossible", reason: "It cannot." })] }),
+  "accounts that were created": async () => {
+    await toAgents({ reports: [canWrite({ kind: "possible" })] });
+    await press("button", "Add connection");
+    await until(() => document.body.innerText.includes("Mirno created"));
+  },
+  "the columns to hide from agents": async () => {
+    await toAgents();
+    await press("button", "Choose others");
+    await shows("input[type='search']");
+  },
+  "a connection that was added": async () => {
+    await toAgents();
+    await press("button", "Add connection");
+    await until(() => document.body.innerText.includes("Added "));
   },
 };
 
 export const SHARED_SCENES: Scenes = {
   "the shared views": async () => void (await render(Components, {})),
+  "every kind of chart": async () => {
+    await render(Charts, {});
+    await until(() => {
+      const plots = [...document.querySelectorAll(".plot")];
+      return plots.length > 0 && plots.every((plot) => plot.querySelector("svg path"));
+    });
+  },
 };
 
 export const ALL_SCENES: Scenes = {

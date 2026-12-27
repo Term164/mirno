@@ -66,7 +66,7 @@
         tabindex={mode === "chart" ? 0 : -1}
         onclick={() => (chosen = "chart")}
       >
-        {#if model.type === "bar"}<ChartBar size={16} aria-hidden="true" />{:else}<ChartLine
+        {#if model.type === "line"}<ChartLine size={16} aria-hidden="true" />{:else}<ChartBar
             size={16}
             aria-hidden="true"
           />{/if}
@@ -94,7 +94,9 @@
   >
     {#if mode === "chart" && model !== null}
       <p class="measure">{inert(model.measure)}</p>
-      {#if model.type === "bar"}
+      {#if model.type === "number"}
+        <p class="number">{inert(model.value)}</p>
+      {:else if model.type === "bar"}
         <BarChart {model} />
       {:else}
         <LineChart {model} />

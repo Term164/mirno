@@ -76,6 +76,38 @@ describe("a query tab", () => {
     expect(tab.connectionRemoved(gone)).toBe("keep");
     expect(tab.removed).toEqual({ name: gone.name, dialect: gone.dialect });
   });
+
+  it("takes a statement in the place of the one it stands for, and leaves the rest", async () => {
+    const app = new AppState(
+      new MirnoClient(createMemoryTransport(fixture("investigation").seed, { agentDelayMs: 0 })),
+    );
+    apps.push(app);
+    await app.start();
+    const fresh = async (sql: string) => (await app.queries.newQueryTab({ sql }))!;
+    const one = { label: "$1", type: "int", value: { t: "int", v: "1" } } as const;
+    const two = { label: "$1", type: "int", value: { t: "int", v: "2" } } as const;
+
+    const several = await fresh("SELECT 1;\nSELEC $1;\nSELECT 3");
+    several.setParam(0, one);
+    several.replaceStatement("SELEC $1", "SELECT $1", [two]);
+    expect(several.sql).toBe("SELECT 1;\nSELECT $1;\nSELECT 3");
+    expect(several.params[0]).toEqual(one);
+
+    const alone = await fresh("SELEC $1;");
+    alone.setParam(0, one);
+    alone.replaceStatement("SELEC $1", "SELECT $1", [two]);
+    expect(alone.sql).toBe("SELECT $1;");
+    expect(alone.params[0]).toEqual(two);
+
+    // Edited in the meantime, so what the person wrote stays.
+    const edited = await fresh("SELECT 7");
+    edited.replaceStatement("SELECT 6", "SELECT 8", []);
+    expect(edited.sql).toBe("SELECT 7;\n\nSELECT 8");
+
+    const empty = await fresh("");
+    empty.replaceStatement(null, "SELECT 9", []);
+    expect(empty.sql).toBe("SELECT 9");
+  });
 });
 
 describe("a set of tabs", () => {

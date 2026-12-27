@@ -1,21 +1,24 @@
-//! What happens before an agent starts: both messages are stored, and attached tabs become lines
-//! of context that hold no row values.
+//! What happens before an agent starts: both messages are stored, and attached tabs become
+//! context without their rows.
 
-use super::{Asked, NEW_THREAD_TITLE};
+use super::{Asked, NEW_THREAD_TITLE, bindings};
 use crate::{
     Service,
     runtime::ConnRuntime,
     state::TurnCtx,
     util::{quote, stamp, title_from_prompt, untrusted},
 };
+use mirno_agents::{Attached, AttachedQuery};
 use mirno_contracts::{
-    Actor, ArtifactId, ErrorCode, Message, MessageId, MessageRole, ProjectId, ServiceError,
-    ThreadSummary,
+    Actor, ArtifactId, ErrorCode, GrantAction, Message, MessageId, MessageRole, ProjectId,
+    QueryParam, ResultColumn, ServiceError, ThreadSummary,
 };
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Service {
-    /// Stores both messages and returns the user's message and the reviewed context lines.
+    /// Stores both messages and returns the user's message and what the agent is told
+    /// about each attached tab.
     pub(super) async fn prepare_turn(
         self: &Arc<Self>,
         thread: &ThreadSummary,
@@ -23,14 +26,11 @@ impl Service {
         author: &str,
         asked: &Asked,
         turn: &Arc<TurnCtx>,
-    ) -> Result<(Message, Vec<String>), ServiceError> {
+    ) -> Result<(Message, Vec<Attached>), ServiceError> {
         let actor = turn.actor();
-        let mut context = Vec::with_capacity(asked.attachments.len());
+        let mut attached = Vec::with_capacity(asked.attachments.len());
         for id in &asked.attachments {
-            context.push(
-                self.attachment_line(id, &rt.seed.project_id, &actor)
-                    .await?,
-            );
+            attached.push(self.attached(id, &rt.seed.project_id, &actor).await?);
         }
         let now = stamp(self.clock.now());
         let user_message = Message {
@@ -61,31 +61,34 @@ impl Service {
         let default_title = thread.title == NEW_THREAD_TITLE || thread.title.is_empty();
         let updated = self
             .db(move |db| {
-                let first = db.list_messages(&thread_id)?.is_empty();
-                db.insert_message(&user)?;
-                db.insert_message(&agent)?;
-                if first && default_title && !title.is_empty() {
-                    db.update_thread(&thread_id, Some(&title), None, &now)?;
-                } else {
-                    db.touch_thread(&thread_id, &now)?;
-                }
-                db.get_thread(&thread_id)
+                // A question without the place for its answer would be left behind otherwise.
+                db.transaction(|db| {
+                    let first = !db.has_messages(&thread_id)?;
+                    db.insert_message(&user)?;
+                    db.insert_message(&agent)?;
+                    if first && default_title && !title.is_empty() {
+                        db.update_thread(&thread_id, Some(&title), None, &now)?;
+                    } else {
+                        db.touch_thread(&thread_id, &now)?;
+                    }
+                    db.get_thread(&thread_id)
+                })
             })
             .await?;
         if let Some(summary) = updated {
             self.publish_thread(&summary).await;
         }
-        Ok((user_message, context))
+        Ok((user_message, attached))
     }
 
-    /// The line that tells the agent about an attached tab. Everything in it follows the tab's own
+    /// What the agent is told about an attached tab. Everything in it follows the tab's own
     /// connection, not the one the conversation uses now.
-    async fn attachment_line(
+    async fn attached(
         self: &Arc<Self>,
         id: &ArtifactId,
         project: &ProjectId,
         actor: &Actor,
-    ) -> Result<String, ServiceError> {
+    ) -> Result<Attached, ServiceError> {
         let artifact = self.load_artifact(id).await?;
         if artifact.target.project_id != *project {
             return Err(ServiceError::new(
@@ -94,33 +97,108 @@ impl Service {
             ));
         }
         let own = self.runtime(&artifact.target.connection_id)?;
-        let last = artifact.versions.iter().rfind(|v| v.result.is_some());
-        let columns = match last {
-            None => "none".to_owned(),
-            Some(version)
-                if self.actor_provider(actor).0
-                    && !self.may_share_columns(actor, &own, &version.sql).await? =>
-            {
-                "not shared with this provider".to_owned()
-            }
-            Some(version) => {
-                let names: Vec<&str> = version
-                    .result
+        let last = artifact
+            .versions
+            .iter()
+            .rev()
+            .find_map(|v| v.result.as_ref().map(|result| (v, result)));
+        let (told, query) = match last {
+            None => ("It has no result yet.".to_owned(), None),
+            Some((version, result)) => {
+                let columns: Vec<ResultColumn> = result
+                    .columns
                     .iter()
-                    .flat_map(|summary| &summary.columns)
-                    .map(|c| c.name.as_str())
-                    .filter(|name| !own.restricted.has_column_anywhere(name))
+                    .filter(|c| !own.restricted.has_column_anywhere(&c.name))
+                    .cloned()
                     .collect();
-                if names.is_empty() {
-                    "none".to_owned()
-                } else {
-                    untrusted(&serde_json::to_string(&names).unwrap_or_default())
-                }
+                let shares = self
+                    .shares(actor, &own, &version.sql, &version.params)
+                    .await?;
+                let query = shares.sql.then(|| AttachedQuery {
+                    sql: version.sql.clone(),
+                    params: version.params.clone(),
+                    columns: columns.clone(),
+                });
+                (last_result(shares, &columns, query.as_ref()), query)
             }
         };
-        Ok(format!(
-            "Attached tab {}. Last result columns: {columns}. Row values are not included.",
-            quote(&artifact.title)
-        ))
+        Ok(Attached {
+            line: format!(
+                "Attached tab {}. {told} Row values are not included.",
+                quote(&artifact.title)
+            ),
+            query,
+        })
     }
+
+    /// What the actor may be told about the statement behind an attached result.
+    async fn shares(
+        self: &Arc<Self>,
+        actor: &Actor,
+        own: &Arc<ConnRuntime>,
+        sql: &str,
+        params: &[QueryParam],
+    ) -> Result<Shares, ServiceError> {
+        let fits = bindings::length_with(sql, params) <= self.limits.attached_sql_max_chars
+            && !self.names_restricted(own, sql)
+            && !bindings::name_restricted(params, &own.restricted);
+        if !self.actor_provider(actor).0 {
+            return Ok(Shares {
+                columns: true,
+                sql: fits,
+            });
+        }
+        let names = [GrantAction::ReadMetadata];
+        // `coverage` adds the sharing that a query of this provider needs.
+        let rows = [GrantAction::ReadMetadata, GrantAction::RunQuery];
+        Ok(Shares {
+            columns: self.may_be_told(actor, own, sql, &names).await?,
+            sql: fits && self.may_be_told(actor, own, sql, &rows).await?,
+        })
+    }
+
+    /// Whether the text of a statement names a restricted column. One that cannot be read might.
+    fn names_restricted(&self, own: &ConnRuntime, sql: &str) -> bool {
+        mirno_policy::classify_read(own.seed.dialect, sql).map_or(true, |statement| {
+            statement
+                .columns
+                .iter()
+                .any(|name| own.restricted.has_column_anywhere(name))
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Shares {
+    columns: bool,
+    sql: bool,
+}
+
+/// The sentence about the last result. Names and SQL stay inside a block that marks them as data.
+fn last_result(shares: Shares, columns: &[ResultColumn], query: Option<&AttachedQuery>) -> String {
+    if !shares.columns {
+        return "Its columns and its SQL are not shared with this provider.".to_owned();
+    }
+    let mut about = serde_json::Map::new();
+    if let Some(query) = query {
+        about.insert("sql".to_owned(), json!(query.sql));
+        if !query.params.is_empty() {
+            let told = bindings::told(&query.params);
+            about.insert("bindings".to_owned(), json!(told));
+        }
+    }
+    let columns: Vec<Value> = columns
+        .iter()
+        .map(|c| json!({ "name": c.name, "type": c.column_type }))
+        .collect();
+    about.insert("columns".to_owned(), json!(columns));
+    let withheld = if query.is_some() {
+        ""
+    } else {
+        " Its SQL is not included."
+    };
+    format!(
+        "Its last result: {}.{withheld}",
+        untrusted(&Value::Object(about).to_string())
+    )
 }

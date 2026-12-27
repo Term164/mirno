@@ -2,9 +2,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 
 use mirno_contracts::{
-    Actor, Artifact, ArtifactVersion, Cell, ColumnType, ContentStorage, Message, MessagePart,
-    MessageRole, Project, QueryParam, Receipt, ReceiptState, RecoveryCoverage, SavedQuery,
-    SecretText, Target, ThreadSummary,
+    Actor, AreaName, Artifact, ArtifactVersion, Cell, ColumnType, ContentStorage, Message,
+    MessagePart, MessageRole, Project, QueryParam, Receipt, ReceiptState, RecoveryCoverage,
+    SavedQuery, SecretText, TableRef, Target, ThreadSummary,
 };
 use mirno_store::{MemorySecrets, Recovery, SecretKey, SecretStore, Store};
 use std::path::{Path, PathBuf};
@@ -120,6 +120,7 @@ fn receipt() -> Receipt {
         proposal_id: "prp".into(),
         target: target(),
         title: format!("{MARK} change"),
+        action: mirno_contracts::ChangeAction::Update,
         rows: 1,
         state: ReceiptState::Committed,
         committed_at: Some(NOW.into()),
@@ -367,8 +368,9 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
              VALUES ('msg', 'thr', 'user', '{target}', '{parts}', '{NOW}');
          INSERT INTO threads VALUES ('gone', 'prj', '{MARK} deleted', 0, '{NOW}', '{NOW}');
          DELETE FROM threads WHERE id = 'gone';
-         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; DROP TABLE recoveries; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE messages DROP COLUMN provider_id;
+         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE messages DROP COLUMN provider_id;
          ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format;
+         ALTER TABLE connections DROP COLUMN agent_reads;
          PRAGMA user_version = 3;"
     ))
     .unwrap();
@@ -439,4 +441,42 @@ fn a_damaged_key_does_not_stop_the_app() {
         let store = Store::open(&files.path(), &secrets).unwrap();
         assert!(matches!(store.content(), ContentStorage::SetAside { .. }));
     }
+}
+
+fn area_name(table: &str, name: &str) -> AreaName {
+    AreaName {
+        table: TableRef {
+            schema: "main".into(),
+            name: table.into(),
+        },
+        name: name.into(),
+    }
+}
+
+#[test]
+fn names_of_areas_are_sealed_and_go_with_their_connection() {
+    let (files, secrets) = (Files::new(), MemorySecrets::new());
+    let store = Store::open(&files.path(), &secrets).unwrap();
+    let names = vec![area_name("orders", MARK)];
+    store
+        .with(|db| {
+            assert!(db.area_names(&"con".into())?.is_empty());
+            db.set_area_names(&"con".into(), &names)?;
+            assert_eq!(db.area_names(&"con".into())?, names);
+            assert!(db.area_names(&"other".into())?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    assert!(!files.holds(MARK));
+
+    let store = Store::open(&files.path(), &secrets).unwrap();
+    store
+        .with(|db| {
+            assert_eq!(db.area_names(&"con".into())?, names);
+            db.set_area_names(&"con".into(), &[])?;
+            assert!(db.area_names(&"con".into())?.is_empty());
+            Ok(())
+        })
+        .unwrap();
 }

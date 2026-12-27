@@ -309,6 +309,15 @@ async fn a_socket_left_behind_is_replaced_and_one_in_use_is_not() {
     std::fs::create_dir(&folder).unwrap();
     let socket = folder.join(&defaults().link.socket);
     drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    // A program that another test starts at this moment holds a copy of it until it runs.
+    let dead = async {
+        while UnixStream::connect(&socket).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), dead)
+        .await
+        .expect("nobody listens any more");
     assert!(socket.exists());
     let server = start(dir.path()).await;
     assert!(LinkServer::start(dir.path(), defaults()).await.is_err());

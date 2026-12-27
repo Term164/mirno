@@ -22,31 +22,20 @@ impl Db<'_> {
     }
 
     pub fn list_saved_queries(&self, project: &ProjectId) -> Result<Vec<SavedQuery>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, mirno_open('saved_queries.title', id, title), mirno_open('saved_queries.sql', id, sql), target_json, updated_at FROM saved_queries WHERE project_id = ?1 ORDER BY updated_at DESC, id DESC",
-        )?;
-        let rows = stmt
-            .query_map([project.as_str()], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter()
-            .map(|(id, title, sql, target, updated_at)| {
+        self.query_readable(
+            "saved queries",
+            "SELECT id, mirno_open('saved_queries.title', id, title) AS title, mirno_open('saved_queries.sql', id, sql) AS sql, target_json, updated_at FROM saved_queries WHERE project_id = ?1 ORDER BY updated_at DESC, id DESC",
+            [project.as_str()],
+            |r| {
                 Ok(SavedQuery {
-                    id: SavedQueryId::from(id),
-                    title,
-                    sql,
-                    target: unjson(&target)?,
-                    updated_at,
+                    id: SavedQueryId::from(r.get::<_, String>("id")?),
+                    title: r.get("title")?,
+                    sql: r.get("sql")?,
+                    target: unjson(&r.get::<_, String>("target_json")?)?,
+                    updated_at: r.get("updated_at")?,
                 })
-            })
-            .collect()
+            },
+        )
     }
 
     pub fn delete_saved_query(&self, id: &SavedQueryId) -> Result<(), StoreError> {

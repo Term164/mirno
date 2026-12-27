@@ -14,6 +14,6 @@ mod rows;
 mod shape;
 mod writer;
 
-pub(super) use rows::{RowReader, read_matched};
-pub(super) use shape::{Chosen, Shape};
+pub(super) use rows::{RowReader, read_matched, refers};
+pub(super) use shape::{Adding, Chosen, Leading, Shape};
 pub(crate) use writer::{check as check_writer, open as open_writer};

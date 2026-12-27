@@ -6,8 +6,8 @@ use crate::{
     util::{invalid, not_found, stamp},
 };
 use mirno_contracts::{
-    Actor, Artifact, ArtifactId, ArtifactVersion, Cell, ChartSpec, ColumnType, MessageId,
-    QueryParam, ResultColumn, ServiceError, ThreadId,
+    Actor, Artifact, ArtifactId, ArtifactVersion, Cell, ChartSpec, ChartType, ColumnType,
+    MessageId, QueryParam, ResultSummary, ServiceError, ThreadId,
 };
 
 /// A tab that starts with a query, made for an agent or external client.
@@ -139,17 +139,42 @@ impl Service {
     }
 }
 
+/// Whether a kind of chart needs a column for its axis, and one for its series. The window has the
+/// same table in `chart/model.ts`, and `tests/shared/chart-needs.json` holds them together.
+fn needs(chart: ChartType) -> (bool, bool) {
+    match chart {
+        ChartType::Histogram | ChartType::Number => (false, false),
+        ChartType::Stacked | ChartType::Share | ChartType::Heatmap => (true, true),
+        ChartType::Line | ChartType::Area | ChartType::Bar | ChartType::Scatter => (true, false),
+    }
+}
+
 /// Checks a chart against the columns of the result it will be drawn from.
 ///
 /// Engines report no type for computed columns. Then the loaded rows must prove the column is numeric.
 pub(crate) fn validate_chart(
     chart: &ChartSpec,
-    columns: &[ResultColumn],
+    result: &ResultSummary,
     sample: Option<&[Vec<Cell>]>,
     max_text_chars: usize,
 ) -> Result<(), ServiceError> {
+    let columns = &result.columns;
     let find = |id: &str| columns.iter().position(|c| c.id == id);
-    if find(&chart.x_column_id).is_none() {
+    let (needs_x, needs_series) = needs(chart.chart);
+    if needs_x && chart.x_column_id.is_none() {
+        return Err(invalid("This kind of chart needs an x column."));
+    }
+    if needs_series && chart.series_column_id.is_none() {
+        return Err(invalid("This kind of chart needs a series column."));
+    }
+    if chart.chart == ChartType::Number && result.rows != 1 {
+        return Err(invalid(
+            "A single number needs a result with one row. Add up in the query.",
+        ));
+    }
+    if let Some(x) = &chart.x_column_id
+        && find(x).is_none()
+    {
         return Err(invalid("The chart's x column is not in the result."));
     }
     let y = find(&chart.y_column_id)
@@ -187,4 +212,27 @@ fn holds_numbers(rows: &[Vec<Cell>], column: usize) -> bool {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "tests")]
+    use super::needs;
+    use mirno_contracts::ChartType;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_chart_needs_the_same_columns_here_and_in_the_window() {
+        #[derive(serde::Deserialize)]
+        struct Needs {
+            x: bool,
+            series: String,
+        }
+        let shared = include_str!("../../../tests/shared/chart-needs.json");
+        let shared: BTreeMap<String, Needs> = serde_json::from_str(shared).unwrap();
+        for (kind, wanted) in shared {
+            let chart: ChartType = serde_json::from_value(kind.into()).unwrap();
+            assert_eq!(needs(chart), (wanted.x, wanted.series == "required"));
+        }
+    }
 }

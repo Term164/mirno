@@ -1,10 +1,12 @@
 import { mount } from "svelte";
 import { MirnoClient } from "@mirno/contracts";
 import "./app.css";
+import { codeFont } from "./lib/code-font.svelte";
 import { prefs } from "./lib/prefs.svelte";
 import { surfaceAddress } from "./lib/surface-page";
 
 prefs.load();
+void codeFont.load(new URLSearchParams(location.search).get("surface"));
 
 const target = document.getElementById("app");
 if (!target) throw new Error("The page has no #app element.");

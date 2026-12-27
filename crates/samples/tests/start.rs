@@ -7,7 +7,7 @@ use mirno_contracts::{
     Connection, Outcome, PROTOCOL_VERSION, Project, Request, RequestEnvelope, Response,
 };
 use mirno_core::{
-    AccessPrompt, MemorySecrets, NoSetupHost, Service, ServiceConfig, SetupConfig,
+    MemorySecrets, NoFileDialogs, NoWindows, Question, Service, ServiceConfig, SetupConfig,
     TrustedConfirmation,
 };
 use mirno_samples::{SampleError, Samples};
@@ -17,13 +17,17 @@ struct NeverConfirm;
 
 #[async_trait]
 impl TrustedConfirmation for NeverConfirm {
-    async fn confirm_access(&self, _prompt: AccessPrompt) -> bool {
+    async fn confirm(&self, _question: Question) -> bool {
         false
     }
 }
 
 fn empty(data_dir: &Path, secrets: &Arc<MemorySecrets>) -> ServiceConfig {
-    let setup = SetupConfig::new(secrets.clone(), Arc::new(NoSetupHost));
+    let setup = SetupConfig::new(
+        secrets.clone(),
+        Arc::new(NoWindows),
+        Arc::new(NoFileDialogs),
+    );
     ServiceConfig::new(data_dir, "test", Arc::new(NeverConfirm), setup)
 }
 

@@ -1,11 +1,21 @@
 import {
   defaults,
   type ChartSpec,
+  type LinkSide,
+  type NewValue,
+  type QueryParam,
   type Request,
   type RequestKind,
   type Response,
   type ServiceEvent,
+  type Subject,
 } from "@mirno/contracts";
+
+/** The agent that answers on both sides. */
+export const SIMULATOR_ID = "simulator";
+
+/** A view to look at, and the large table that the service has on another sample connection. */
+const ONLY_IN_MEMORY = new Set(["signup_comparison", "activity_samples"]);
 
 /** What a run remembers from earlier answers, so later requests can name what was made. */
 export interface Context {
@@ -35,6 +45,9 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   disconnect: "step",
   setDefaultConnection: "step",
   getCatalog: "step",
+  getDefinition: "step",
+  getAreaNames: "step",
+  nameAreas: "step",
   listThreads: "step",
   createThread: "step",
   getThread: "step",
@@ -80,11 +93,22 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   listReceipts: "step",
   draftChange: "step",
   getEditing: "step",
+  followRow: "step",
   draftEdits: "step",
+  draftNewRow: "step",
+  draftDeletion: "step",
   revertReceipt: "step",
   checkOutcome: "step",
   settleOutcome: "step",
   forgetRecovery: "step",
+  addSample: "step",
+  checkForUpdate: {
+    exempt: "The real service asks the page of the releases from the app, which the bridge cannot.",
+  },
+  getProblemReport: "step",
+  openHelp: {
+    exempt: "The real service opens a page or a folder, which the bridge has no screen for.",
+  },
   openSetup: {
     exempt:
       "The real service opens a window of the desktop app, which the bridge has no screen for.",
@@ -102,8 +126,21 @@ const SLOW_ENOUGH = 400;
 const SETTLE_MS = 50;
 
 const ACCOUNTS = "SELECT * FROM accounts ORDER BY id";
+const EVENTS = "SELECT * FROM events ORDER BY id";
 
 /** Edited cells by row and column. Both services have to write, or refuse, them the same way. */
+const statement = (sql: string, params: QueryParam[] = []): Subject => ({
+  kind: "statement",
+  sql,
+  params,
+  problem: null,
+});
+/** A statement with one parameter. */
+const bound = (label: string, v: string): Subject =>
+  statement("select id from accounts where status = ?", [
+    { label, type: "text", value: { t: "text", v, truncated: false, bytes: v.length } },
+  ]);
+
 const EDITS: { name: string; cells: [row: number, column: string, value: string | null][] }[] = [
   { name: "edit one cell", cells: [[0, "status", "it's off"]] },
   { name: "set a cell to NULL", cells: [[1, "display_name", null]] },
@@ -157,6 +194,52 @@ function withoutKeys(sql: string): string {
   });
 }
 
+/** Rows for the table events. Both services have to write, or refuse, them the same way. */
+const NEW_ROWS: { name: string; values: NewValue[] }[] = [
+  {
+    name: "add a row",
+    values: [
+      { column: "account_id", value: " 1 " },
+      { column: "kind", value: "it's new" },
+      { column: "occurred_at", value: "2026-12-22T09:00:00Z" },
+      { column: "payload", value: "{}" },
+    ],
+  },
+  { name: "add a row without a value", values: [] },
+  { name: "add a row that lacks values", values: [{ column: "kind", value: "x" }] },
+  {
+    name: "add a row that lacks one value",
+    values: ["account_id", "kind", "occurred_at"].map((column) => ({ column, value: "1" })),
+  },
+  { name: "add a row with a NULL that is not taken", values: [{ column: "kind", value: null }] },
+  { name: "add a row with a text for a number", values: [{ column: "account_id", value: "one" }] },
+  { name: "add a row with nothing for a number", values: [{ column: "account_id", value: "" }] },
+  { name: "add a row with an unknown column", values: [{ column: "nothing", value: "x" }] },
+  {
+    name: "add a row with a column twice",
+    values: [
+      { column: "kind", value: "a" },
+      { column: "kind", value: "b" },
+    ],
+  },
+];
+const DELETIONS: { name: string; rows: number[] }[] = [
+  { name: "delete a row", rows: [0] },
+  { name: "delete rows", rows: [2, 0, 2] },
+  { name: "delete no row", rows: [] },
+  { name: "delete a row that is not there", rows: [1_000_000] },
+  {
+    name: "delete too many rows",
+    rows: Array.from({ length: defaults.changes.rowsMax + 1 }, (_, row) => row),
+  },
+];
+
+/** What a drafted change says, without the keys of the rows, which differ between the samples. */
+const wording = (r: Response): unknown =>
+  "proposal" in r
+    ? [r.proposal.title, r.proposal.intent, withoutKeys(r.proposal.proposedSql)]
+    : null;
+
 function chartOf(column: string): ChartSpec {
   return {
     chart: "bar",
@@ -180,6 +263,98 @@ function keep(name: string, pick: (response: Response) => string | undefined) {
   };
 }
 
+/** Rows to go to from the first event. Its account is another one in each sample. */
+const FOLLOWED: { name: string; row: number; to: [LinkSide, string, string, string] | null }[] = [
+  { name: "read a row as a whole", row: 0, to: null },
+  { name: "read a row that is not there", row: 1_000_000, to: null },
+  {
+    name: "read the row that a row belongs to",
+    row: 0,
+    to: ["belongsTo", "events", "account_id", "accounts"],
+  },
+  {
+    name: "follow a foreign key that is not there",
+    row: 0,
+    to: ["belongsTo", "events", "kind", "accounts"],
+  },
+  {
+    name: "follow a foreign key of another table",
+    row: 0,
+    to: ["pointsHere", "events", "account_id", "accounts"],
+  },
+];
+
+const linkOf = (
+  context: Context,
+  [side, table, column, other]: [LinkSide, string, string, string],
+) => {
+  const schema = id(context, "schema");
+  return {
+    side,
+    table: { schema, name: table },
+    columns: [column],
+    pointsAt: { schema, name: other },
+  };
+};
+
+/** What was read, without the values, which differ between the samples. */
+const foundOf = (r: Response): unknown =>
+  r.kind === "followRow"
+    ? [
+        r.found.table.name,
+        r.found.columns.map(({ name }) => name),
+        r.found.sql.replace(/\d+/g, "1"),
+        r.found.more,
+      ]
+    : r;
+
+/** Questions about something on screen that may not go to an agent. */
+const aboutRefused: [name: string, about: Subject][] = [
+  ["ask about SQL that names a restricted column", statement("select recovery_code from accounts")],
+  ["ask about SQL with a restricted name in a label", bound("recovery_code", "active")],
+  ["ask about SQL with a restricted name in a value", bound("status", "recovery_code")],
+  [
+    "ask about SQL with a value that is too long",
+    bound("status", "x".repeat(defaults.limits.attachedSqlMaxChars)),
+  ],
+  ["ask about no SQL", statement(" ")],
+  [
+    "ask about SQL that is too long",
+    statement("x".repeat(defaults.limits.attachedSqlMaxChars + 1)),
+  ],
+  ["ask about an unknown table", { kind: "table", table: { schema: "", name: MISSING } }],
+  ["ask about no areas", { kind: "areas", areas: [] }],
+  ["ask about an area without tables", { kind: "areas", areas: [[]] }],
+  [
+    "ask about an area with an unknown table",
+    { kind: "areas", areas: [[{ schema: "", name: MISSING }]] },
+  ],
+  ["ask about an unknown change", { kind: "change", proposalId: MISSING }],
+];
+
+/** Asks about something on screen in the thread that was asked in. */
+const askAbout = (name: string, about: Subject): Step => ({
+  name,
+  request: (c) => ({
+    kind: "sendPrompt",
+    threadId: id(c, "asked"),
+    connectionId: LOCAL,
+    providerId: SIMULATOR_ID,
+    model: null,
+    effort: null,
+    text: "look",
+    summary: null,
+    attachments: [],
+    about,
+  }),
+});
+
+const nameArea = (name: string): Request => ({
+  kind: "nameAreas",
+  connectionId: LOCAL,
+  names: [{ table: { schema: "main", name: "accounts" }, name }],
+});
+
 export const STEPS: Step[] = [
   {
     name: "bootstrap",
@@ -201,10 +376,61 @@ export const STEPS: Step[] = [
   {
     name: "read the catalog",
     request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: false }),
+    capture: keep("schema", (r) =>
+      r.kind === "getCatalog"
+        ? r.catalog.tables.find((table) => table.name === "accounts")?.schema
+        : undefined,
+    ),
+    exact: (r) =>
+      r.kind === "getCatalog"
+        ? r.catalog.tables
+            .filter((table) => !ONLY_IN_MEMORY.has(table.name))
+            .map(({ name, columns }) => [name, columns.map((c) => c.name)] as const)
+            .sort(([a], [b]) => a.localeCompare(b))
+        : r,
   },
   {
     name: "refresh the catalog",
     request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: true }),
+  },
+  {
+    name: "read the code of a trigger",
+    request: () => ({
+      kind: "getDefinition",
+      connectionId: LOCAL,
+      object: {
+        kind: "trigger",
+        schema: "main",
+        table: "audited_settings",
+        name: "audited_settings_changed",
+      },
+    }),
+    exact: (r) => (r.kind === "getDefinition" ? r.definition : undefined),
+  },
+  {
+    name: "read the code of a view that does not exist",
+    request: () => ({
+      kind: "getDefinition",
+      connectionId: LOCAL,
+      object: { kind: "view", schema: "main", name: "missing_view" },
+    }),
+    exact: (r) => (r.kind === "getDefinition" ? r.definition : undefined),
+  },
+  {
+    name: "name an area",
+    request: () => nameArea(" People "),
+    exact: (r) => (r.kind === "nameAreas" ? r.names : undefined),
+  },
+  { name: "give an area a name that is too long", request: () => nameArea("x".repeat(500)) },
+  {
+    name: "read the names of areas",
+    request: () => ({ kind: "getAreaNames", connectionId: LOCAL }),
+    exact: (r) => (r.kind === "getAreaNames" ? r.names : undefined),
+  },
+  {
+    name: "take the name of an area away",
+    request: () => nameArea(""),
+    exact: (r) => (r.kind === "nameAreas" ? r.names : undefined),
   },
   {
     name: "list threads",
@@ -350,7 +576,9 @@ export const STEPS: Step[] = [
       r.kind === "getEditing" && r.editing.kind === "editable"
         ? [
             r.editing.table.name,
-            r.editing.columns.map((column) => [column.nullable, column.readOnly]),
+            r.editing.columns.map((column) => [column.nullable, column.readOnly, column.choices]),
+            r.editing.rows,
+            r.rowsOf?.name,
           ]
         : r,
   },
@@ -365,11 +593,79 @@ export const STEPS: Step[] = [
         value,
       })),
     }),
-    exact: (r) =>
-      r.kind === "draftEdits"
-        ? [r.proposal.title, r.proposal.intent, withoutKeys(r.proposal.proposedSql)]
-        : null,
+    exact: wording,
   })),
+  {
+    name: "create a query of a table whose rows can go",
+    request: () => ({
+      kind: "createArtifact",
+      connectionId: LOCAL,
+      threadId: null,
+      title: "Events",
+      sql: EVENTS,
+      params: [],
+    }),
+    capture: keep("events", (r) => (r.kind === "createArtifact" ? r.artifact.id : undefined)),
+  },
+  {
+    name: "run a query of a table whose rows can go",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "events"),
+      sql: EVENTS,
+      params: [],
+    }),
+    capture: (_response, context, events) => {
+      for (const event of events)
+        if (event.kind === "query" && event.event.kind === "started")
+          context.ids["eventRows"] = event.event.resultId;
+    },
+    settleMs: SLOW_ENOUGH,
+  },
+  {
+    name: "ask what a new row of a table can have",
+    request: (c) => ({ kind: "getEditing", resultId: id(c, "eventRows") }),
+    exact: (r) => (r.kind === "getEditing" && r.editing.kind === "editable" ? r.editing.rows : r),
+  },
+  ...FOLLOWED.map(({ name, row, to }): Step => ({
+    name,
+    request: (c) => ({
+      kind: "followRow",
+      resultId: id(c, "eventRows"),
+      row,
+      link: to && linkOf(c, to),
+    }),
+    capture: keep(name, (r) => (r.kind === "followRow" ? r.found.resultId : undefined)),
+    exact: foundOf,
+  })),
+  {
+    name: "read the rows that belong to a row",
+    request: (c) => ({
+      kind: "followRow",
+      resultId: id(c, "read the row that a row belongs to"),
+      row: 0,
+      link: linkOf(c, ["pointsHere", "events", "account_id", "accounts"]),
+    }),
+    exact: (r) => (r.kind === "followRow" ? r.found.sql.replace(/\d+/g, "1") : r),
+  },
+  ...NEW_ROWS.map(({ name, values }): Step => ({
+    name,
+    request: (c) => ({ kind: "draftNewRow", resultId: id(c, "eventRows"), values }),
+    exact: wording,
+  })),
+  ...DELETIONS.map(({ name, rows }): Step => ({
+    name,
+    request: (c) => ({ kind: "draftDeletion", resultId: id(c, "eventRows"), rows }),
+    exact: wording,
+  })),
+  {
+    name: "add a row to a table with a restricted column",
+    request: (c) => ({ kind: "draftNewRow", resultId: id(c, "accountRows"), values: [] }),
+  },
+  {
+    name: "delete a row of a table with a restricted column",
+    request: (c) => ({ kind: "draftDeletion", resultId: id(c, "accountRows"), rows: [0] }),
+  },
   {
     name: "set a chart",
     request: (c) => ({
@@ -505,9 +801,9 @@ export const STEPS: Step[] = [
       kind: "sendPrompt",
       threadId: id(c, "asked"),
       connectionId: LOCAL,
-      // The real service ships only the simulator, the in-memory one the sample providers.
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
       model: null,
+      effort: null,
       text: "How many accounts are there?",
       summary: null,
       attachments: [],
@@ -524,7 +820,7 @@ export const STEPS: Step[] = [
     request: (c) => ({
       kind: "draftSummary",
       threadId: id(c, "asked"),
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
     }),
   },
   {
@@ -533,8 +829,9 @@ export const STEPS: Step[] = [
       kind: "sendPrompt",
       threadId: id(c, "asked"),
       connectionId: LOCAL,
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
       model: null,
+      effort: null,
       text: "hi",
       summary: "x".repeat(defaults.limits.agentSummaryMaxChars + 1),
       attachments: [],
@@ -544,11 +841,16 @@ export const STEPS: Step[] = [
     name: "stop a turn that has ended",
     request: (c) => ({ kind: "stopTurn", threadId: id(c, "asked") }),
   },
+  ...aboutRefused.map(([name, about]) => askAbout(name, about)),
   { name: "disconnect", request: () => ({ kind: "disconnect", connectionId: SANDBOX }) },
   {
     name: "disconnect the local connection",
     request: () => ({ kind: "disconnect", connectionId: LOCAL }),
   },
+  askAbout("ask about an unknown table of a closed connection", {
+    kind: "table",
+    table: { schema: "", name: MISSING },
+  }),
   {
     name: "run on a connection that is not connected",
     request: (c) => ({
@@ -653,6 +955,13 @@ export const STEPS: Step[] = [
     name: "forget the program of an unknown agent",
     request: () => ({ kind: "forgetProgram", providerId: MISSING }),
   },
+  { name: "add the sample", request: () => ({ kind: "addSample" }) },
+  {
+    name: "add the sample again",
+    request: () => ({ kind: "addSample" }),
+    exact: (response) => response.kind === "addSample" && response.connection.name,
+  },
+  { name: "read a problem report", request: () => ({ kind: "getProblemReport" }) },
   { name: "list paired programs", request: () => ({ kind: "listClients" }) },
   {
     name: "pair a second program with the same name",
@@ -727,6 +1036,14 @@ export const STEPS: Step[] = [
     request: () => ({ kind: "getEditing", resultId: MISSING }),
   },
   {
+    name: "add a row to an unknown result",
+    request: () => ({ kind: "draftNewRow", resultId: MISSING, values: [] }),
+  },
+  {
+    name: "delete rows of an unknown result",
+    request: () => ({ kind: "draftDeletion", resultId: MISSING, rows: [0] }),
+  },
+  {
     name: "edit an unknown result",
     request: () => ({ kind: "draftEdits", resultId: MISSING, edits: [] }),
   },
@@ -781,6 +1098,10 @@ export const STEPS: Step[] = [
     request: (c) => ({ kind: "testOnDump", proposalId: id(c, "test"), connectionId: DUMP }),
   },
   {
+    name: "open the review of a change for production",
+    request: (c) => ({ kind: "openReview", proposalId: id(c, "change") }),
+  },
+  {
     name: "open the review of an unknown proposal",
     request: () => ({ kind: "openReview", proposalId: MISSING }),
   },
@@ -790,8 +1111,9 @@ export const STEPS: Step[] = [
       kind: "sendPrompt",
       threadId: MISSING,
       connectionId: LOCAL,
-      providerId: "simulator",
+      providerId: SIMULATOR_ID,
       model: null,
+      effort: null,
       text: "hi",
       summary: null,
       attachments: [],
@@ -802,7 +1124,7 @@ export const STEPS: Step[] = [
     request: (c) => ({
       kind: "draftSummary",
       threadId: MISSING,
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
     }),
   },
   {

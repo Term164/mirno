@@ -1,22 +1,11 @@
-import { defaults, type Dialect } from "@mirno/contracts";
-import { quoteIdentifier } from "@mirno/views/plain";
-
 /** "schema.name", the key a table goes by in lists, selections and grants. */
 export const tableKey = (table: { schema: string; name: string }): string =>
   `${table.schema}.${table.name}`;
 
-/** A first look at a table. SQLite exposes the logical schema as main, so it is left out there. */
-export function previewQuery(
-  dialect: Dialect,
-  schema: string,
-  table: string,
-  limit: number = defaults.explorer.previewRows,
-): string {
-  const name =
-    dialect === "sqlite"
-      ? quoteIdentifier(dialect, table)
-      : `${quoteIdentifier(dialect, schema)}.${quoteIdentifier(dialect, table)}`;
-  return `SELECT *\nFROM ${name}\nLIMIT ${limit};`;
+/** Whether two texts are one statement. What ran is kept without the semicolon that ended it. */
+export function sameStatement(a: string, b: string): boolean {
+  const bare = (sql: string) => sql.replace(/[\s;]+$/, "").trimStart();
+  return bare(a) === bare(b);
 }
 
 /** Schema for CodeMirror completion: schema, then table, then column names. */

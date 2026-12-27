@@ -2,9 +2,13 @@
 //!
 //! Row counts come only from `sqlite_stat1` when `ANALYZE` has been run. The driver never counts rows.
 
-use super::ddl;
-use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
-use rusqlite::{Connection, params};
+use super::{ddl, value::column_type};
+use crate::cells::bounded_choices;
+use mirno_contracts::{
+    CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, DefinedObject,
+    Dialect, RelationKind,
+};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 
 /// The schema name SQLite uses for the main database.
@@ -70,13 +74,19 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             .as_deref()
             .map(|sql| ddl::extract(sql, object.kind == RelationKind::View))
             .unwrap_or_default();
-        let columns = columns_of(db, &object, &comments.columns)?;
+        let mut columns = columns_of(db, &object, &comments.columns)?;
+        let checks = if object.kind == RelationKind::Table {
+            read_checks(&mut columns, object.sql.as_deref().unwrap_or_default())
+        } else {
+            Vec::new()
+        };
         let (indexes, foreign_keys) = if object.kind == RelationKind::Table {
             (indexes(db, &object.name)?, foreign_keys(db, &object.name)?)
         } else {
             (Vec::new(), Vec::new())
         };
         tables.push(CatalogTable {
+            has_restricted_columns: false,
             schema: SCHEMA.to_owned(),
             approximate_rows: counts.get(&object.name).copied(),
             triggers: triggers.remove(&object.name).unwrap_or_default(),
@@ -85,10 +95,54 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             columns,
             indexes,
             foreign_keys,
+            checks,
             comment: comments.table,
         });
     }
     Ok(tables)
+}
+
+/// The CHECK conditions of a table, and the lists of values among them for the columns. Most tables
+/// have none, so their definition is not parsed.
+fn read_checks(columns: &mut [CatalogColumn], create: &str) -> Vec<CatalogCheck> {
+    if !create.to_ascii_lowercase().contains("check") {
+        return Vec::new();
+    }
+    let mut checks = Vec::new();
+    for check in mirno_policy::checks_of_table(Dialect::Sqlite, create) {
+        if let Some(found) = check.choices {
+            let column = columns
+                .iter_mut()
+                .find(|column| column.name.eq_ignore_ascii_case(&found.column));
+            if let Some(column) = column.filter(|column| column.choices.is_empty()) {
+                column.choices = bounded_choices(found.values);
+            }
+        }
+        checks.push(CatalogCheck {
+            name: check.name,
+            condition: check.condition,
+        });
+    }
+    checks
+}
+
+/// The statement that made a view or a trigger. SQLite keeps no functions in the file.
+pub(crate) fn definition(
+    db: &Connection,
+    object: &DefinedObject,
+) -> rusqlite::Result<Option<String>> {
+    let (kind, name) = match object {
+        DefinedObject::View { name, .. } => ("view", name),
+        DefinedObject::Trigger { name, .. } => ("trigger", name),
+        DefinedObject::Routine { .. } => return Ok(None),
+    };
+    db.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type = ?1 AND name = ?2",
+        params![kind, name],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map(Option::flatten)
 }
 
 /// The columns of a table or view. A virtual table whose module cannot say is listed without
@@ -150,14 +204,30 @@ fn approximate_rows(db: &Connection) -> rusqlite::Result<HashMap<String, u64>> {
     Ok(counts)
 }
 
+/// The key column that SQLite gives the next number when a new row leaves it out. That is only the
+/// one column that is another name for the number of the row.
+pub(super) fn numbered_key(db: &Connection, table: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT max(c.name) FROM pragma_table_list AS t, pragma_table_xinfo(t.name) AS c \
+         WHERE t.schema = 'main' AND t.name = ?1 COLLATE NOCASE AND t.wr = 0 AND c.pk > 0 \
+         HAVING count(*) = 1 AND max(upper(c.type)) = 'INTEGER'",
+        params![table],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
 fn columns(
     db: &Connection,
     table: &str,
     comments: &HashMap<String, String>,
 ) -> rusqlite::Result<Vec<CatalogColumn>> {
     let mut statement = db.prepare(
-        "SELECT name, type, \"notnull\", pk, hidden FROM pragma_table_xinfo(?1) WHERE hidden != 1 ORDER BY cid",
+        "SELECT name, type, \"notnull\", pk, hidden, dflt_value IS NOT NULL \
+         FROM pragma_table_xinfo(?1) WHERE hidden != 1 ORDER BY cid",
     )?;
+    let numbered = numbered_key(db, table)?;
     let mut rows = statement.query(params![table])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
@@ -167,6 +237,8 @@ fn columns(
         let pk: i64 = row.get(3)?;
         let hidden: i64 = row.get(4)?;
         out.push(CatalogColumn {
+            column_type: column_type(Some(&declared)),
+            has_default: row.get(5)? || numbered.as_ref() == Some(&name),
             comment: comments.get(&name.to_lowercase()).cloned(),
             name,
             database_type: declared,
@@ -174,6 +246,7 @@ fn columns(
             primary_key_position: u32::try_from(pk).ok().filter(|p| *p > 0),
             generated: hidden == 2 || hidden == 3,
             restricted: false,
+            choices: Vec::new(),
         });
     }
     Ok(out)

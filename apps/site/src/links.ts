@@ -1,6 +1,7 @@
-const { address, repository } = __SITE__;
+const { address, repository, download } = __SITE__;
 
-export { address };
+/** `download` is null until a version is released. */
+export { address, download };
 
 /** Whether the repository can be opened by everyone. Until then nothing links to it. */
 export const sourceIsPublic = repository.public;

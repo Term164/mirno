@@ -460,18 +460,12 @@ mod tests {
     }
 
     #[test]
-    fn the_authorizer_is_the_policy_names_less_the_policy_only_ones_plus_the_engine_only_ones() {
+    fn the_authorizer_is_the_policy_names_plus_the_engine_only_ones() {
         use mirno_contracts::Dialect;
-        use mirno_policy::{
-            approved_functions, sqlite_engine_only_functions, sqlite_policy_only_functions,
-        };
+        use mirno_policy::{approved_functions, sqlite_engine_only_functions};
         let approved = approved_functions(Dialect::Sqlite);
         for name in &approved {
-            assert_eq!(
-                function_allowed(name),
-                !sqlite_policy_only_functions().contains(name),
-                "{name}"
-            );
+            assert!(function_allowed(name), "{name}");
         }
         for name in sqlite_engine_only_functions() {
             assert!(
@@ -480,13 +474,9 @@ mod tests {
             );
             assert!(function_allowed(name), "{name}");
         }
-        for name in sqlite_policy_only_functions() {
-            assert!(approved.contains(name), "{name} is not approved");
-        }
         assert_eq!(
             ALLOWED_FUNCTIONS.len(),
-            approved.len() - sqlite_policy_only_functions().len()
-                + sqlite_engine_only_functions().len()
+            approved.len() + sqlite_engine_only_functions().len()
         );
     }
 

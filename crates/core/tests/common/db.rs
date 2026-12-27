@@ -3,13 +3,14 @@
 use async_trait::async_trait;
 use mirno_contracts::{
     Capabilities, Capability, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Cell,
-    ColumnType, ErrorCode, ExplainNode, RelationKind, ResultColumn, TruncationReason,
+    ColumnType, DatabaseObjects, DefinedObject, ErrorCode, ExplainNode, RelationKind, ResultColumn,
+    TruncationReason,
 };
 use mirno_core::Connector;
 use mirno_drivers::{
-    CancelHandle, ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError,
-    DriverEvent, Endpoint, QueryStats, ReadQuery, Resolved, RowBatch, ServerIdentity, Session,
-    SessionRole, WriteLimits,
+    AccountGoal, AccountMaker, AccountStatements, CancelHandle, ChangeRequest, ChangeSet,
+    ChangeWriter, Compared, Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery,
+    Resolved, RowBatch, ServerIdentity, Session, SessionRole, WriteLimits, WriteRights,
 };
 use std::{
     collections::HashMap,
@@ -43,6 +44,8 @@ pub struct FakeDb {
     pub catalog: Mutex<Vec<CatalogTable>>,
     /// Reading the table definitions fails with this.
     pub catalog_failure: Mutex<Option<DriverError>>,
+    pub objects: Mutex<DatabaseObjects>,
+    pub definitions: Mutex<Vec<(DefinedObject, String)>>,
     pub executed: Mutex<Vec<String>>,
     /// How many statements have started. `wait_executed` waits on it.
     started: watch::Sender<usize>,
@@ -69,6 +72,8 @@ impl FakeDb {
             })),
             catalog: Mutex::new(default_catalog()),
             catalog_failure: Mutex::new(None),
+            objects: Mutex::default(),
+            definitions: Mutex::default(),
             executed: Mutex::new(Vec::new()),
             started: watch::channel(0).0,
             log: Mutex::new(Vec::new()),
@@ -113,11 +118,15 @@ pub fn column(name: &str, ty: &str) -> CatalogColumn {
         generated: false,
         restricted: false,
         comment: None,
+        choices: Vec::new(),
+        column_type: ColumnType::Unknown,
+        has_default: false,
     }
 }
 
 pub fn default_catalog() -> Vec<CatalogTable> {
     let table = |name: &str, kind: RelationKind, cols: Vec<CatalogColumn>| CatalogTable {
+        has_restricted_columns: false,
         schema: "main".into(),
         name: name.into(),
         kind,
@@ -125,6 +134,7 @@ pub fn default_catalog() -> Vec<CatalogTable> {
         indexes: Vec::<CatalogIndex>::new(),
         foreign_keys: Vec::<CatalogForeignKey>::new(),
         triggers: vec![],
+        checks: Vec::new(),
         approximate_rows: Some(10),
         comment: None,
     };
@@ -162,6 +172,7 @@ pub struct FakeSession {
     db: Arc<FakeDb>,
     identity: ServerIdentity,
     cancel: Arc<CancelNotify>,
+    maker: Option<AccountMaker>,
 }
 
 impl Drop for FakeSession {
@@ -229,11 +240,17 @@ impl Session for FakeSession {
         Capabilities {
             introspection: on(),
             cancellation: on(),
-            safe_reads: self.db.safe_reads.lock().unwrap().clone(),
+            safe_reads: match self.maker {
+                Some(_) => Capability::disabled(MAKER_REFUSED),
+                None => self.db.safe_reads.lock().unwrap().clone(),
+            },
             explain: on(),
             transactional_writes: writes.clone(),
             recovery: writes,
         }
+    }
+    fn account_maker(&self) -> Option<AccountMaker> {
+        self.maker.clone()
     }
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
         self.cancel.clone()
@@ -344,6 +361,20 @@ impl Session for FakeSession {
             None => Ok(self.db.catalog.lock().unwrap().clone()),
         }
     }
+    async fn objects(&mut self, _timeout: Duration) -> Result<DatabaseObjects, DriverError> {
+        Ok(self.db.objects.lock().unwrap().clone())
+    }
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        _timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        let definitions = self.db.definitions.lock().unwrap();
+        Ok(definitions
+            .iter()
+            .find(|(known, _)| *known == object)
+            .map(|(_, sql)| sql.clone()))
+    }
     async fn explain(
         &mut self,
         request: mirno_drivers::ExplainRequest,
@@ -389,7 +420,26 @@ pub fn endpoint_key(endpoint: &Endpoint) -> String {
     }
 }
 
+/// Why no agent uses an account that can make others.
+pub const MAKER_REFUSED: &str = "This account can change data.";
+
+/// Statements about accounts that a fake server was given.
+#[derive(Debug, Clone)]
+pub struct AccountRun {
+    /// Who was signed in.
+    pub user: String,
+    pub password: Option<String>,
+    pub account: String,
+    pub sql: Vec<String>,
+    pub goal: AccountGoal,
+}
+
 pub struct FakeConnector {
+    /// The accounts that can make others.
+    pub makers: Mutex<HashMap<String, AccountMaker>>,
+    pub account_runs: Mutex<Vec<AccountRun>>,
+    /// Statements about an account whose name starts like this fail.
+    pub account_refusal: Mutex<Option<(String, DriverError)>>,
     pub dbs: Mutex<HashMap<String, Arc<FakeDb>>>,
     /// Connection attempts to these keys fail with the given error.
     pub failures: Mutex<HashMap<String, DriverError>>,
@@ -397,8 +447,12 @@ pub struct FakeConnector {
     pub attempts: Mutex<Vec<(String, SessionRole, Option<String>)>>,
     /// Connecting waits for this many milliseconds first.
     pub delay_ms: AtomicUsize,
+    /// How long the service waits for it.
+    pub limit_ms: AtomicUsize,
     /// Which accounts for changes were looked at: the user and the password.
     pub change_checks: Mutex<Vec<(String, Option<String>)>>,
+    /// How far the account for changes was allowed to go at the last check.
+    pub change_rights: Mutex<Option<WriteRights>>,
     /// The next looks at an account for changes find this.
     pub change_refusal: Mutex<Option<DriverError>>,
 }
@@ -406,11 +460,16 @@ pub struct FakeConnector {
 impl FakeConnector {
     pub fn new(dbs: HashMap<String, Arc<FakeDb>>) -> Arc<Self> {
         Arc::new(Self {
+            makers: Mutex::default(),
+            account_runs: Mutex::default(),
+            account_refusal: Mutex::default(),
             dbs: Mutex::new(dbs),
             failures: Mutex::new(HashMap::new()),
             attempts: Mutex::new(Vec::new()),
             delay_ms: AtomicUsize::new(0),
+            limit_ms: AtomicUsize::new(300),
             change_checks: Mutex::default(),
+            change_rights: Mutex::default(),
             change_refusal: Mutex::default(),
         })
     }
@@ -421,6 +480,10 @@ impl FakeConnector {
 
 #[async_trait]
 impl Connector for FakeConnector {
+    fn connect_limit(&self, _endpoint: &Endpoint) -> Duration {
+        Duration::from_millis(self.limit_ms.load(Ordering::SeqCst) as u64)
+    }
+
     async fn connect(
         &self,
         endpoint: &Endpoint,
@@ -450,7 +513,14 @@ impl Connector for FakeConnector {
             server_version: "fake 1".into(),
             database: "main".into(),
         };
+        let maker = match endpoint {
+            Endpoint::Sqlite { .. } => None,
+            Endpoint::Postgres(server) | Endpoint::Mysql(server) => {
+                self.makers.lock().unwrap().get(&server.user).cloned()
+            }
+        };
         Ok(Box::new(FakeSession {
+            maker,
             number,
             db: Arc::clone(&db),
             identity,
@@ -466,6 +536,7 @@ impl Connector for FakeConnector {
         _endpoint: &Endpoint,
         _credentials: &Credentials,
         _expected: &ServerIdentity,
+        _rights: WriteRights,
         _set: ChangeSet,
         _limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, DriverError> {
@@ -477,6 +548,7 @@ impl Connector for FakeConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         _expected: &ServerIdentity,
+        rights: WriteRights,
     ) -> Result<(), DriverError> {
         let (Endpoint::Postgres(server) | Endpoint::Mysql(server)) = endpoint else {
             panic!("a file has no accounts");
@@ -485,11 +557,46 @@ impl Connector for FakeConnector {
             server.user.clone(),
             credentials.password.as_ref().map(|p| p.expose().to_owned()),
         ));
+        *self.change_rights.lock().unwrap() = Some(rights);
         self.change_refusal
             .lock()
             .unwrap()
             .clone()
             .map_or(Ok(()), Err)
+    }
+
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        statements: &AccountStatements,
+    ) -> Result<(), DriverError> {
+        let (Endpoint::Postgres(server) | Endpoint::Mysql(server)) = endpoint else {
+            panic!("a file has no accounts");
+        };
+        let db = self.dbs.lock().unwrap()[&endpoint_key(endpoint)].clone();
+        assert_eq!(*db.fingerprint.lock().unwrap(), expected.fingerprint);
+        self.account_runs.lock().unwrap().push(AccountRun {
+            user: server.user.clone(),
+            password: credentials.password.as_ref().map(|p| p.expose().to_owned()),
+            account: statements.account.clone(),
+            sql: statements
+                .sql
+                .iter()
+                .map(|s| s.expose().to_owned())
+                .collect(),
+            goal: statements.goal.clone(),
+        });
+        match &*self.account_refusal.lock().unwrap() {
+            Some((prefix, error))
+                if statements.account.starts_with(prefix)
+                    && statements.sql[0].expose().starts_with("CREATE") =>
+            {
+                Err(error.clone())
+            }
+            _ => Ok(()),
+        }
     }
 
     async fn finish_interrupted_write(&self, _endpoint: &Endpoint) -> Result<(), DriverError> {

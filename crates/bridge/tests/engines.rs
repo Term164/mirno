@@ -103,15 +103,30 @@ impl Rig {
             .find(|p| p.contains(about))
             .expect("prompt")
             .clone();
+        self.question(text, vec![]).await
+    }
+
+    async fn question(&mut self, text: String, attachments: Vec<ArtifactId>) -> (Thread, usize) {
+        self.question_about(text, attachments, None).await
+    }
+
+    async fn question_about(
+        &mut self,
+        text: String,
+        attachments: Vec<ArtifactId>,
+        about: Option<Subject>,
+    ) -> (Thread, usize) {
         let thread_id = self.thread().await;
         self.ask(Request::SendPrompt {
             thread_id: thread_id.clone(),
             connection_id: PRODUCTION.into(),
             provider_id: SIMULATOR_ID.into(),
             model: None,
+            effort: None,
             text,
             summary: None,
-            attachments: vec![],
+            attachments,
+            about,
         })
         .await
         .unwrap();
@@ -192,12 +207,17 @@ impl Rig {
         }
     }
 
-    async fn begin(&self, tab: &ArtifactId, sql: &str) -> Result<QueryId, ServiceError> {
+    async fn begin(
+        &self,
+        tab: &ArtifactId,
+        sql: &str,
+        params: Vec<QueryParam>,
+    ) -> Result<QueryId, ServiceError> {
         match self
             .ask(Request::RunArtifact {
                 artifact_id: tab.clone(),
                 sql: sql.into(),
-                params: vec![],
+                params,
             })
             .await?
         {
@@ -236,8 +256,16 @@ impl Rig {
 
     /// Runs SQL typed by a person and returns the summary and rows.
     async fn person(&mut self, sql: &str) -> Result<(ResultSummary, Vec<Vec<Cell>>), ServiceError> {
+        self.person_with(sql, vec![]).await
+    }
+
+    async fn person_with(
+        &mut self,
+        sql: &str,
+        params: Vec<QueryParam>,
+    ) -> Result<(ResultSummary, Vec<Vec<Cell>>), ServiceError> {
         let tab = self.tab(sql).await;
-        let query = self.begin(&tab, sql).await?;
+        let query = self.begin(&tab, sql, params).await?;
         match self.outcome(&query).await {
             QueryEvent::Finished { summary, .. } => {
                 let rows = self.rows(&summary).await;
@@ -399,6 +427,119 @@ fn spoken(thread: &Thread) -> String {
         .collect()
 }
 
+/// The buttons of the Chart tab: the agent draws what the attached tab holds, by its own query.
+async fn attached_tab_as_a_chart(dialect: Dialect) {
+    let mut rig = Rig::start(dialect).await;
+    // The reading accounts of the servers may see every column of it.
+    let events = rig.table("events");
+    // The limit keeps the tab short. A count is about the whole table.
+    let cut = format!("SELECT * FROM {events} LIMIT 5;");
+    let grouped =
+        format!("SELECT kind, COUNT(*) AS actions FROM {events} GROUP BY kind -- by kind");
+    let (total, _) = rig
+        .person(&format!("SELECT id FROM {events}"))
+        .await
+        .unwrap();
+    for (sql, question, kind) in [
+        (
+            &cut,
+            "Count the rows by kind and show them as a chart.",
+            ChartType::Bar,
+        ),
+        (
+            &cut,
+            "Pick the chart that shows the attached tab best, and prepare it.",
+            ChartType::Line,
+        ),
+        (&grouped, "Show actions by kind as a chart.", ChartType::Bar),
+    ] {
+        let tab = rig.tab(sql).await;
+        let query = rig.begin(&tab, sql, vec![]).await.unwrap();
+        let ended = rig.outcome(&query).await;
+        assert!(
+            matches!(ended, QueryEvent::Finished { .. }),
+            "{sql}: {ended:?}"
+        );
+        let (thread, _) = rig.question(question.to_owned(), vec![tab]).await;
+        let text = spoken(&thread);
+        let made = thread
+            .artifact_ids
+            .first()
+            .unwrap_or_else(|| panic!("{question}: {text}"));
+        let artifact = rig.artifact(made).await;
+        let version = &artifact.versions[0];
+        let chart = version.chart.as_ref().unwrap();
+        assert_eq!(chart.chart, kind, "{question}: {text}");
+        let rows = rig.rows(version.result.as_ref().unwrap()).await;
+        let drawn: u32 = rows
+            .iter()
+            .map(|row| text_of(&row[1]).parse::<u32>().unwrap())
+            .sum();
+        assert_eq!(drawn, total.rows, "{question}: every event is counted once");
+    }
+    rig.service.shutdown().await;
+}
+
+/// The buttons beside a statement, a table and rows: the agent works on what is on screen.
+async fn things_on_screen(dialect: Dialect) {
+    let mut rig = Rig::start(dialect).await;
+    let events = rig.table("events");
+    let statement = |sql: String, problem: Option<&str>| {
+        Some(Subject::Statement {
+            sql,
+            params: vec![],
+            problem: problem.map(str::to_owned),
+        })
+    };
+
+    let broken = format!("SELECT kindd, id FROM {events} LIMIT 5");
+    let about = statement(broken, Some("There is no such column."));
+    let (thread, _) = rig.question_about("Fix it.".into(), vec![], about).await;
+    let text = spoken(&thread);
+    assert!(text.contains("`kindd` to `kind`"), "{text}");
+    let fixed = rig.artifact(&thread.artifact_ids[0]).await;
+    assert_eq!(
+        fixed.versions[0].sql,
+        format!("SELECT kind, id FROM {events} LIMIT 5")
+    );
+    assert_eq!(fixed.versions[0].result.as_ref().unwrap().rows, 5);
+
+    let about = statement(format!("SELECT kind FROM {events}"), None);
+    let (thread, _) = rig
+        .question_about("Is it slow?".into(), vec![], about)
+        .await;
+    let text = spoken(&thread);
+    assert!(text.contains("goes through all of a table"), "{text}");
+    assert!(thread.artifact_ids.is_empty(), "a plan runs nothing");
+
+    let table = TableRef {
+        schema: String::new(),
+        name: "events".into(),
+    };
+    let about = Some(Subject::Table { table });
+    let (thread, _) = rig
+        .question_about("What is it?".into(), vec![], about)
+        .await;
+    let text = spoken(&thread);
+    assert!(
+        text.contains("events has") && text.contains("Its key is `id`"),
+        "{text}"
+    );
+
+    let sql = format!("SELECT id, kind FROM {events} LIMIT 5");
+    let tab = rig.tab(&sql).await;
+    let query = rig.begin(&tab, &sql, vec![]).await.unwrap();
+    assert!(matches!(
+        rig.outcome(&query).await,
+        QueryEvent::Finished { .. }
+    ));
+    let wish = "Set kind to it's new where id is 1".to_owned();
+    let (thread, _) = rig.question(wish, vec![tab]).await;
+    let text = spoken(&thread);
+    assert!(text.contains("I drafted a change of 1 row."), "{text}");
+    rig.service.shutdown().await;
+}
+
 async fn last_week_question(dialect: Dialect) {
     let mut rig = Rig::start(dialect).await;
     let (thread, asked) = rig.turn("most signups last week").await;
@@ -552,6 +693,34 @@ async fn exact_values(dialect: Dialect) {
     rig.service.shutdown().await;
 }
 
+/// What the window writes to sort, filter and page through a table. A test of the window keeps the
+/// file, so these are its own statements.
+async fn looks_at_a_table(dialect: Dialect) {
+    let mut rig = Rig::start(dialect).await;
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../../tests/table-looks.json")).unwrap();
+    assert!(!cases.is_empty());
+    let engine = serde_json::to_value(dialect).unwrap();
+    for case in cases {
+        let name = &case["name"];
+        let statement = &case["statements"][engine.as_str().unwrap()];
+        let params = serde_json::from_value(statement["params"].clone()).unwrap();
+        let (_, rows) = rig
+            .person_with(statement["sql"].as_str().unwrap(), params)
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let ids: Vec<Cell> = rows.into_iter().map(|mut row| row.remove(0)).collect();
+        let wanted: Vec<Cell> = case["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| Cell::int(id.as_i64().unwrap()))
+            .collect();
+        assert_eq!(ids, wanted, "{name}");
+    }
+    rig.service.shutdown().await;
+}
+
 async fn cancelling(dialect: Dialect) {
     let mut rig = Rig::start(dialect).await;
     let samples = rig.table("activity_samples");
@@ -559,7 +728,7 @@ async fn cancelling(dialect: Dialect) {
         "SELECT COUNT(*) FROM {samples} AS a JOIN {samples} AS b ON a.id % 997 = b.id % 997"
     );
     let tab = rig.tab(&slow).await;
-    let query = rig.begin(&tab, &slow).await.unwrap();
+    let query = rig.begin(&tab, &slow, vec![]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
     let asked = std::time::Instant::now();
     rig.ask(Request::CancelQuery {
@@ -573,7 +742,7 @@ async fn cancelling(dialect: Dialect) {
     }
     assert!(asked.elapsed() < Duration::from_secs(3));
     // The same tab is usable again.
-    let query = rig.begin(&tab, "SELECT 1").await.unwrap();
+    let query = rig.begin(&tab, "SELECT 1", vec![]).await.unwrap();
     assert!(matches!(
         rig.outcome(&query).await,
         QueryEvent::Finished { .. }
@@ -678,7 +847,7 @@ macro_rules! on_engine {
         mod $engine {
             use super::*;
             on_engine!(@tests $dialect, [$($ignored)?],
-                last_week_question, weekly_chart, refusals, exact_values, cancelling,
+                last_week_question, weekly_chart, attached_tab_as_a_chart, things_on_screen, refusals, exact_values, looks_at_a_table, cancelling,
                 definitions_and_plan);
         }
     };

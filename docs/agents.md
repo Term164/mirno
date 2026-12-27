@@ -20,9 +20,27 @@ A program runs for one answer, in an empty folder, with the environment variable
 
 Each tool call goes to the same tool host every other caller uses, so grants, limits and the SQL check apply. The agent gets text, never the data of a view.
 
+A call that no grant covers puts a question to the person. It names the tables the call needs. On a connection marked Local it is asked once in a conversation instead, and covers reads of every table. `asks_once_per_conversation` in the environment rules decides that, and `request_access` is the only place that widens a question.
+
+For each connection the person decides what agents may do there, when it is added and later under **Edit connection**:
+
+| Choice                      | What happens                                                                                                                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read without asking         | An agent in Mirno gets its grant without a question. Offered only for a connection marked Local. When the database is not on this computer, a system dialog confirms it once. A paired program still asks. |
+| Ask me in each conversation | The question above. Every connection starts with this.                                                                                                                                                     |
+| No access                   | No agent and no program sees the connection or can use it.                                                                                                                                                 |
+
+Grants stay the one way to read. The choice only decides who answers the question, so hidden columns, the limits and the history work the same.
+
 When the answer is done, stopped or has failed, its tool calls end first, and their queries with them. Then the program and everything in its process group is stopped.
 
 What was said before comes from Mirno's encrypted store, up to `limits.agentHistoryMaxChars`. A provider only gets back what it said itself, together with the questions and the SQL behind its answers. The programs are told to save nothing about the session.
+
+### A question about something on screen
+
+A button beside a statement, a table or a change sends that one thing with the question, in `about` of `sendPrompt`. The core writes what the agent is told, marked as data like everything else that comes from a database or a person's tab. The window says what goes along, and the person sends it by pressing the button. It gives no access. A question about the rows of one table sends the tab together with the name of the table.
+
+The core refuses SQL that is too long, or that has the name of a restricted column in it or in a label or value of its parameters, a table the index does not have, and a change for another connection. The person sees the reason at the button, and nothing is stored.
 
 ### When another agent takes over
 
@@ -49,7 +67,11 @@ A summary gives no access. The new agent asks for its own.
 3. Codex calls the tools over the pipe it speaks through. There is no socket and no key.
 4. If Codex asks for anything else, such as leave to run a command, or reports a step that is not speech, thought or a call of a tool Mirno gave it, Mirno stops it.
 
-The models are the ones Codex lists. The first one is its own choice.
+### Models and thinking levels
+
+Mirno has no list of its own. It asks each program for its models, their names and how hard each can think, when it checks the program. Claude Code answers this when a session begins and Codex in `model/list`. Neither needs a question, so it uses nothing of a plan. Of the answer of Claude Code, which also names the account, only the models are read.
+
+The first model is the program's own choice. "Automatic" leaves the thinking level to the program. A model or a level that is not listed any more is refused before anything is sent. A program that gives no list can still be asked, and then answers with its own choice.
 
 | Part                                      | Where                                    |
 | ----------------------------------------- | ---------------------------------------- |
@@ -80,4 +102,4 @@ The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agen
 - A setting that an organisation manages on the computer still applies to Claude Code, hooks included. The settings and hooks of the person and of a project do not. This was checked with version 2.1.356 by planting hooks. When Codex runs a hook, Mirno stops it. Settings an organisation manages for Codex were not tested.
 - An agent that hangs after it has started is not stopped by a time limit, because it may be waiting for a person. Stop ends it.
 - When Mirno crashes, the agent loses its tools at once, but can take a few seconds to finish its sentence.
-- Before this ships in an official build, the owner and a lawyer have to read the providers' terms: Anthropic's Commercial Terms for running Claude Code in a product, and OpenAI's for Codex.
+- No lawyer has read the providers' terms for this use: Anthropic's Commercial Terms for running Claude Code in a product, and OpenAI's for Codex. The owner decided to release 0.1.0 without that.

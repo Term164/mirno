@@ -6,18 +6,21 @@ What Mirno keeps on the computer, how to back it up and put it back, and what to
 
 ## What is where
 
-| What                                                                         | Where                                          | Readable by others                              |
-| ---------------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------- |
-| Conversations, SQL, saved queries, change proposals, receipts and ways back  | `mirno.sqlite3` in Mirno's folder              | No, encrypted                                   |
-| Names of projects, connections, databases, tables and columns, times, access | `mirno.sqlite3` in Mirno's folder              | Yes, by whoever can read the file               |
-| Passwords of databases, passphrases of SSH keys                              | Credential store of the system, entry `mirno`  | No                                              |
-| The key that opens the encrypted part                                        | Credential store, entry `mirno`, `content-key` | No                                              |
-| Pairings of programs                                                         | `link` in Mirno's folder                       | Only by the same user. Treat it like a password |
-| Rows of a result                                                             | Memory only                                    | Gone when Mirno closes                          |
+| What                                                                         | Where                                                      | Readable by others                              |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
+| Conversations, SQL, saved queries, change proposals, receipts and ways back  | `mirno.sqlite3` in Mirno's folder                          | No, encrypted                                   |
+| Names of projects, connections, databases, tables and columns, times, access | `mirno.sqlite3` in Mirno's folder                          | Yes, by whoever can read the file               |
+| Passwords of databases, passphrases of SSH keys                              | Credential store of the system, entry `dev.mirno.desktop`  | No                                              |
+| The key that opens the encrypted part                                        | Credential store, entry `dev.mirno.desktop`, `content-key` | No                                              |
+| Pairings of programs                                                         | `link` in Mirno's folder                                   | Only by the same user. Treat it like a password |
+| Place and size of the main window                                            | `window.json` in Mirno's folder                            | Yes, it holds only numbers                      |
+| Rows of a result                                                             | Memory only                                                | Gone when Mirno closes                          |
 
-On macOS the folder is `~/Library/Application Support/local.mirno.desktop`, and the credential store is the Keychain. Windows and Linux use the usual folder for app data, which has not been tried there.
+On macOS the folder of an installed Mirno is `~/Library/Application Support/dev.mirno.desktop`, and the credential store is the Keychain. A Mirno that runs from its source with `pnpm dev:desktop` keeps its data apart: its folder ends in `local.mirno.desktop`, and its entries in the credential store are called `mirno`. Windows and Linux use the usual folder for app data, which has not been tried there.
 
 SQLite databases that you opened stay where they are. They are not in Mirno's folder.
+
+The sample shop is the exception. Its file `sample-shop.sqlite` is in Mirno's folder while you have that connection. It holds made-up data only, and removing the connection deletes it.
 
 ## Make a backup
 
@@ -25,7 +28,7 @@ SQLite databases that you opened stay where they are. They are not in Mirno's fo
 2. Copy the whole folder:
 
    ```sh
-   cp -Rp ~/Library/Application\ Support/local.mirno.desktop ~/mirno-backup
+   cp -Rp ~/Library/Application\ Support/dev.mirno.desktop ~/mirno-backup
    ```
 
 3. Keep the credential store as well, for example with a backup of the whole computer that includes the Keychain. Without the key, the encrypted part of the copy cannot be read by anyone, you included.

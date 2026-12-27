@@ -21,6 +21,39 @@ fn only_a_local_database_is_granted_without_asking() {
 }
 
 #[test]
+fn only_a_local_database_may_be_read_without_asking() {
+    for environment in ALL {
+        assert_eq!(
+            EnvironmentRules::of(environment).may_read_without_asking,
+            environment == Environment::Local,
+            "{environment:?}"
+        );
+    }
+}
+
+#[test]
+fn no_account_is_made_where_the_rules_of_production_apply() {
+    for environment in ALL {
+        let rules = EnvironmentRules::of(environment);
+        assert_eq!(
+            rules.makes_accounts, !rules.production_like,
+            "{environment:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_local_database_is_asked_for_once_in_a_conversation() {
+    for environment in ALL {
+        assert_eq!(
+            EnvironmentRules::of(environment).asks_once_per_conversation,
+            environment == Environment::Local,
+            "{environment:?}"
+        );
+    }
+}
+
+#[test]
 fn values_from_production_never_stay_on_disk() {
     for environment in ALL {
         let holds_real_data = !matches!(environment, Environment::Local | Environment::Sandbox);
@@ -48,5 +81,6 @@ fn only_strict_environments_are_not_open_for_changes_by_label() {
         let rules = EnvironmentRules::of(environment);
         let is_open = rules.permission == Permission::ReviewChanges;
         assert_eq!(rules.production_like, !is_open, "{environment:?}");
+        assert_eq!(rules.reviews_in_window, !is_open, "{environment:?}");
     }
 }

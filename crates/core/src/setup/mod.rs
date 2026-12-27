@@ -5,19 +5,22 @@
 //! enter through [`SetupSession::handle`] and leave only into the credential store or into a
 //! connection attempt. Nothing in this module logs, stores or returns one.
 
+mod accounts;
 mod check;
+mod found;
 mod host;
 mod load;
 mod projects;
 mod remove;
+mod sample;
 mod save;
 mod script;
 mod secrets;
 mod validate;
 
 pub use host::{
-    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, HostKeyProbe,
-    NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, FileDialogs,
+    HostKeyProbe, HostWindows, NoFileDialogs, NoWindows, ObservedHostKey, SetupConfig, SetupTarget,
 };
 
 pub(crate) use secrets::logins;
@@ -153,12 +156,14 @@ impl Service {
                 secrets,
                 accept_database,
                 keep_secrets_for_session_only,
+                create_accounts,
             } => {
                 let save = save::SaveDraft {
                     draft,
                     secrets,
                     accept_database,
                     keep_secrets_for_session_only,
+                    create_accounts,
                 };
                 self.save_draft(request_id, save).await
             }
@@ -170,7 +175,7 @@ impl Service {
                 self.rename_project(project_id, name).await
             }
             SetupRequest::ChooseFile { purpose } => {
-                let path = self.setup.config.host.choose_file(purpose).await?;
+                let path = self.setup.config.files.choose_file(purpose).await?;
                 let path = match path {
                     Some(path) => Some(
                         path.to_str()
@@ -208,8 +213,8 @@ impl Service {
         }
         self.setup
             .config
-            .host
-            .open_setup_window(SetupTarget {
+            .windows
+            .open_setup(SetupTarget {
                 project_id,
                 connection_id,
             })

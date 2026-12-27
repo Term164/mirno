@@ -23,6 +23,7 @@
     "build:site": "pnpm --filter @mirno/site build",
     "test:parity": "node scripts/test-parity.mjs",
     "test:licenses": "node --test 'tests/licenses/*.test.mjs'",
+    "test:release": "node --test 'tests/release/*.test.mjs'",
     "test:mcp": "node --test 'tests/mcp/*.test.mjs'",
     "test:agents": "node --test 'tests/agents/*.test.mjs'",
     "test:agents:codex": "node --test tests/agents/codex.installed.mjs",
@@ -34,7 +35,7 @@
     "dev:site": "pnpm --filter @mirno/site dev",
     "dev:desktop": "cargo build -p mirno-mcp && cd apps/desktop && tauri dev",
     "build:desktop": "cd apps/desktop && tauri build --debug --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json",
-    "build:release": "cd apps/desktop && tauri build --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json",
+    "build:release": "node scripts/build-release.mjs",
     "measure": "node scripts/measure.mjs",
     "screenshots": "pnpm --filter @mirno/desktop screenshots"
   },

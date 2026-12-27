@@ -2,11 +2,28 @@
   "product": {
     "name": "Mirno",
     "slug": "mirno",
-    "developmentIdentifier": "local.mirno.desktop"
+    "developmentIdentifier": "local.mirno.desktop",
+    "repository": {
+      "url": "https://github.com/Term164/mirno",
+      "branch": "main",
+      "public": true
+    }
+  },
+  "help": {
+    "guidePath": "#readme",
+    "releasesPath": "/releases",
+    "newestReleasePath": "/releases/latest",
+    "problemPath": "/issues/new",
+    "updateTimeoutMs": 10000,
+    "updateAnswerMaxBytes": 65536,
+    "logFile": "mirno.log",
+    "logMaxBytes": 1048576,
+    "reportLogLines": 100
   },
   "limits": {
     "agent": { "timeoutMs": 10000, "maxRows": 1000, "maxBytes": 5242880 },
     "manual": { "timeoutMs": 60000, "maxRows": 50000, "maxBytes": 33554432 },
+    "follow": { "timeoutMs": 5000, "maxRows": 5, "maxBytes": 1048576 },
     "metadata": { "timeoutMs": 15000 },
     "shutdown": { "workMs": 4000, "totalMs": 5000 },
     "dialogs": {
@@ -31,9 +48,16 @@
     "agentResultMaxBytes": 65536,
     "agentHistoryMaxChars": 24000,
     "agentSummaryMaxChars": 8000,
+    "attachedSqlMaxChars": 8000,
     "searchResultTables": 25,
+    "searchResultRoutines": 50,
+    "mapTablesMax": 60,
+    "areaNames": { "nameMaxChars": 40, "keptMax": 256, "areasMax": 32, "tablesToldMax": 20 },
+    "definitionMaxBytes": 262144,
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,
+    "namesInTextMaxChars": 64,
+    "keysInTextMaxChars": 60,
     "exportNameMaxChars": 80,
     "chartTextMaxChars": 200,
     "sessions": {
@@ -47,6 +71,7 @@
     "resultPageOverheadBytes": 64,
     "resultRowOverheadBytes": 24
   },
+  "store": { "busyWaitMs": 5000, "memoryRetryMs": 50 },
   "simulator": { "chunkDelayMs": 40 },
   "memoryService": {
     "confirmDelayMs": 400,
@@ -92,21 +117,46 @@
     "stopGraceMs": 1500,
     "announceWaitMs": 1000,
     "messageMaxBytes": 16777216,
+    "effortNames": { "xhigh": "Extra high" },
     "claudeCode": {
       "id": "claude-code",
       "name": "Claude Code",
       "program": "claude",
       "minimumVersion": "2.1.248",
+      "setup": {
+        "install": "curl -fsSL https://claude.ai/install.sh | bash",
+        "signIn": ["auth", "login"],
+        "account": "Needs a paid Claude plan or an Anthropic Console account."
+      },
       "environment": ["CLAUDE_CONFIG_DIR"],
-      "models": ["default", "opus", "sonnet", "haiku"]
+      "capabilities": {
+        "resume": true,
+        "partialText": true,
+        "interrupt": true,
+        "isolated": true
+      },
+      "leavesDevice": true,
+      "disclosure": "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
     },
     "codex": {
       "id": "codex",
       "name": "Codex",
       "program": "codex",
       "minimumVersion": "0.180.0",
+      "setup": {
+        "install": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        "signIn": ["login"],
+        "account": "Needs a paid ChatGPT plan or an OpenAI API key."
+      },
       "environment": ["CODEX_HOME"],
-      "models": []
+      "capabilities": {
+        "resume": true,
+        "partialText": true,
+        "interrupt": true,
+        "isolated": true
+      },
+      "leavesDevice": true,
+      "disclosure": "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
     }
   },
   "link": {
@@ -148,6 +198,23 @@
     "pathMaxChars": 1024,
     "entryMaxChars": 1024,
     "restrictedColumnsMax": 200,
+    "sensitiveColumnNames": [
+      "password",
+      "passwd",
+      "passphrase",
+      "secret",
+      "token",
+      "api key",
+      "access key",
+      "private key",
+      "recovery code",
+      "backup code",
+      "salt",
+      "otp",
+      "cvv",
+      "ssn"
+    ],
+    "columnsListedMax": 60,
     "projectsMax": 100,
     "connectionsMax": 500,
     "checkDeadlineMs": 30000,
@@ -167,12 +234,23 @@
     "postgresReservedPrefix": "pg_",
     "scriptUser": "mirno_reader",
     "scriptChangeUser": "mirno_writer",
+    "accountSuffixChars": 8,
     "scriptPasswordPlaceholder": "<REPLACE_WITH_A_STRONG_PASSWORD>",
     "scriptHostPlaceholder": "<CLIENT_HOST>",
     "fileExtensions": {
       "sqlite": ["sqlite", "sqlite3", "db", "db3"],
       "certificateAuthority": ["pem", "crt", "cer"]
     }
+  },
+  "sample": {
+    "name": "Sample shop",
+    "projectName": "My databases",
+    "fileName": "sample-shop.sqlite",
+    "questions": [
+      "How did sales develop week by week?",
+      "Which products sell best?",
+      "Which customers have not ordered for 60 days?"
+    ]
   },
   "changes": {
     "previewSeconds": 300,
@@ -212,12 +290,90 @@
     "boundaryContrast": 3,
     "toneDifference": 0.1
   },
-  "composer": { "maxHeightPx": 160 },
-  "agentPane": { "stickToBottomPx": 48, "suggestedQuestions": 3 },
+  "codeFont": {
+    "sizePx": 13,
+    "sizesPx": [11, 12, 13, 14, 15, 16, 18],
+    "lineHeight": 1.6,
+    "fromSystem": [
+      "Menlo",
+      "Monaco",
+      "Cascadia Code",
+      "Cascadia Mono",
+      "Consolas",
+      "Ubuntu Mono",
+      "DejaVu Sans Mono",
+      "Noto Sans Mono"
+    ],
+    "fileMaxBytes": 16777216,
+    "nameMaxChars": 40
+  },
+  "composer": { "maxHeightPx": 160, "modelsShownMax": 4 },
+  "agentPane": {
+    "stickToBottomPx": 48,
+    "suggestedQuestions": 3,
+    "cardRows": 5,
+    "cardColumns": 4
+  },
+  "changeTab": { "rowsListed": 5 },
   "clock": { "tickMs": 1000 },
   "tooltip": { "delayMs": 400, "skipDelayMs": 200 },
   "threads": { "searchDelayMs": 200 },
-  "explorer": { "previewRows": 100 },
+  "explorer": { "previewRows": 500 },
+  "map": {
+    "boxWidthPx": 224,
+    "headerPx": 36,
+    "rowPx": 24,
+    "boxPaddingPx": 8,
+    "gapXPx": 96,
+    "gapYPx": 24,
+    "marginPx": 24,
+    "stackedMax": 7,
+    "loopPx": 40,
+    "dragPx": 4,
+    "zoomMin": 0.4,
+    "zoomReadable": 0.8,
+    "zoomMax": 1.5,
+    "zoomStep": 0.2,
+    "cardTablesMax": 8,
+    "cardHeightPx": 280,
+    "areas": {
+      "fromTables": 31,
+      "most": 16,
+      "cellWidthPx": 220,
+      "cellHeightPx": 120,
+      "smallest": 0.76,
+      "gapXPx": 36,
+      "gapYPx": 24,
+      "namesShown": 3,
+      "rowsMax": 4,
+      "compact": {
+        "cellWidthPx": 128,
+        "cellHeightPx": 92,
+        "gapXPx": 12,
+        "gapYPx": 16,
+        "smallest": 0.86
+      }
+    }
+  },
+  "row": {
+    "stepsMax": 12,
+    "tablesRead": 12,
+    "smallTableRows": 10000,
+    "previewValues": 2,
+    "valueMaxChars": 280,
+    "nameColumns": [
+      "name",
+      "display_name",
+      "full_name",
+      "title",
+      "label",
+      "subject",
+      "email",
+      "username",
+      "slug",
+      "code"
+    ]
+  },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
   "grid": {
     "rowHeightPx": 28,
@@ -235,11 +391,23 @@
     "resizeStepLargePx": 64,
     "fitSampleRows": 200,
     "editorMinPx": 320,
+    "choicesMinPx": 220,
     "editorMaxHeightPx": 160,
     "filterDelayMs": 150,
     "noticeMs": 4000
   },
-  "charts": { "maxRows": 10000 },
+  "charts": {
+    "maxRows": 10000,
+    "categoriesMax": 30,
+    "barSeriesMax": 3,
+    "stackSeriesMax": 4,
+    "lineSeriesMax": 6,
+    "scatterSeriesMax": 3,
+    "scatterPointsMax": 2000,
+    "histogramBins": 12,
+    "heatmapColumnsMax": 31,
+    "heatmapRowsMax": 30
+  },
   "lineChart": {
     "heightPx": 220,
     "topPx": 12,
@@ -262,7 +430,8 @@
   },
   "layout": {
     "railPx": 240,
-    "agentPx": 360,
+    "agentPx": 440,
+    "conversationMaxPx": 680,
     "topBarPx": 44,
     "statusBarPx": 24,
     "centerMinPx": 560,
@@ -271,13 +440,14 @@
     "railMinPx": 200,
     "railMaxPx": 420,
     "agentMinPx": 300,
-    "agentMaxPx": 600,
+    "agentMaxPx": 720,
     "editorMinPx": 96,
     "resultsMinPx": 300,
     "editorSplit": 0.34,
     "editorSplitMin": 0.15,
     "editorSplitMax": 0.8,
     "fallbackWidthPx": 1440,
+    "overlayMarginPx": 48,
     "splitStepPx": 16,
     "splitStepLargePx": 64
   },
@@ -285,11 +455,14 @@
     "commandPalette": "Mod-k",
     "runStatement": "Mod-Enter",
     "attachSelection": "Mod-l",
+    "chooseModel": "Mod-Shift-m",
+    "answerAccess": "Mod-Shift-a",
     "cancelQuery": "Escape",
     "toggleRail": "Mod-b",
     "toggleAgent": "Mod-j",
     "newThread": "Mod-n",
     "newTab": "Mod-t",
-    "closeTab": "Mod-w"
+    "closeTab": "Mod-w",
+    "reopenTab": "Mod-Shift-t"
   }
 }

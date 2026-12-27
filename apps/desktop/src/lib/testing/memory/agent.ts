@@ -4,10 +4,15 @@ import {
   type Cell,
   type Message,
   type MessagePart,
+  type Proposal,
   type ServiceError,
+  type Subject,
   type ToolActivity,
+  type ToolCall,
 } from "@mirno/contracts";
+import { stepsAbout, stepsToChange } from "./about";
 import type { AccessDesk } from "./access";
+import { chartOf } from "./chart";
 import { Failure, sleep } from "./failure";
 import type { QueryEngine } from "./queries";
 import { fillText, scenarioFor, type Scenario, type ScenarioStep, type ToolSpec } from "./scenario";
@@ -19,6 +24,20 @@ interface Turn {
 }
 
 type Outcome = "completed" | "stopped" | "failed";
+
+/** What a tool does while it runs, in the words of the service. */
+const DOING: Record<ToolCall["tool"], string> = {
+  list_targets: "Listing targets",
+  search_schema: "Searching table definitions",
+  describe_table: "Reading a table definition",
+  show_relationships: "Looking up how tables connect",
+  suggest_area_names: "Suggesting names",
+  run_read_query: "Running a query",
+  explain_query: "Explaining a query",
+  show_result: "Preparing a result",
+  open_workspace: "Opening a workspace tab",
+  propose_change: "Drafting a change proposal",
+};
 
 /** Plays a scenario as an agent turn: events in order, the message kept as it grows. */
 export class SimulatedAgent {
@@ -57,6 +76,8 @@ export class SimulatedAgent {
     providerId: string,
     question: Message,
     text: string,
+    attachments: readonly string[],
+    about: Subject | null = null,
   ): Promise<void> {
     const state = this.#state;
     const connection = state.connectionOf(connectionId);
@@ -110,12 +131,18 @@ export class SimulatedAgent {
       state.emit({ kind: "agent", event: { kind: "turnFinished", ...base, outcome, error } });
     };
     const showTool = (call: ToolSpec, callId: string, status: ToolActivity["state"]): void => {
-      const activity: ToolActivity = { callId, ...call, state: status };
+      const summary = status === "running" ? DOING[call.tool] : call.summary;
+      const activity: ToolActivity = { callId, ...call, summary, state: status };
       const number = change(() => {
         if (status === "running") parts.push({ kind: "tool", activity });
         else parts[parts.length - 1] = { kind: "tool", activity };
       });
       state.emit({ kind: "agent", event: { kind: "tool", ...base, change: number, activity } });
+    };
+
+    const show = (part: MessagePart): void => {
+      const number = change(() => parts.push(part));
+      state.emit({ kind: "agent", event: { kind: "part", ...base, change: number, part } });
     };
 
     const play = async (step: ScenarioStep): Promise<Outcome | null> => {
@@ -124,7 +151,10 @@ export class SimulatedAgent {
           await say(fillText(step.text, values));
           return null;
         case "requireAccess": {
-          if (!this.#access.needsGrant(connection) || this.#access.hasGrant(connection.id))
+          if (
+            !this.#access.needsGrant(connection, providerId) ||
+            this.#access.hasGrant(connection.id, threadId)
+          )
             return null;
           const { request, decision } = this.#access.request(
             connection,
@@ -132,6 +162,7 @@ export class SimulatedAgent {
             providerId,
             step,
           );
+          if (!this.#access.asksPerson(connection)) return null;
           change(() => parts.push({ kind: "access", request, decision: "pending" }));
           state.emit({ kind: "agent", event: { kind: "accessRequested", ...base, request } });
           const allowed = await Promise.race([
@@ -162,13 +193,36 @@ export class SimulatedAgent {
           showTool(step.call, callId, "succeeded");
           return null;
         }
+        case "map": {
+          const callId = state.id("call");
+          showTool(step.call, callId, "running");
+          await sleep(state.options.agentDelayMs);
+          showTool(step.call, callId, "succeeded");
+          const { asked, tables } = step;
+          show({ kind: "map", connectionId: connection.id, asked, tables });
+          return null;
+        }
+        case "areaNames": {
+          const callId = state.id("call");
+          showTool(step.call, callId, "running");
+          await sleep(state.options.agentDelayMs);
+          showTool(step.call, callId, "succeeded");
+          show({ kind: "areaNames", connectionId: connection.id, names: step.names });
+          return null;
+        }
         case "query": {
           const callId = state.id("call");
           showTool(step.call, callId, "running");
-          const artifact = state.createArtifact(connection.id, threadId, step.title, step.sql, []);
+          const artifact = state.createArtifact(
+            connection.id,
+            threadId,
+            step.title,
+            step.sql,
+            step.params ?? [],
+          );
           let ran: { queryId: string; version: number };
           try {
-            ran = await this.#queries.runQuery(artifact, step.sql, []);
+            ran = await this.#queries.runQuery(artifact, step.sql, step.params ?? []);
           } catch (error) {
             showTool(step.call, callId, "failed");
             failure = failureOf(error);
@@ -176,15 +230,61 @@ export class SimulatedAgent {
           }
           await this.#queries.untilEnded(ran.queryId);
           showTool(step.call, callId, "succeeded");
-          const part: MessagePart = {
+          show({
             kind: "artifact",
             artifactId: artifact.id,
             version: ran.version,
             title: step.title,
-          };
-          const number = change(() => parts.push(part));
-          state.emit({ kind: "agent", event: { kind: "part", ...base, change: number, part } });
+          });
           Object.assign(values, firstRow(artifact.id, ran.version, state));
+          return null;
+        }
+        case "propose": {
+          const callId = state.id("call");
+          showTool(step.call, callId, "running");
+          const { title, intent, sql } = step;
+          const proposal: Proposal = {
+            id: state.id("prp"),
+            threadId,
+            actor: { kind: "agent", providerId, threadId },
+            target: state.targetOf(connection),
+            title,
+            intent,
+            proposedSql: sql,
+            reverts: null,
+            testOf: null,
+            state: { kind: "draft" },
+            createdAt: new Date().toISOString(),
+          };
+          state.proposals = [...state.proposals, proposal];
+          state.emit({ kind: "proposal", proposal });
+          showTool(step.call, callId, "succeeded");
+          show({ kind: "proposal", proposalId: proposal.id, title });
+          return null;
+        }
+        case "chart": {
+          const from = attachments[0];
+          const made = from ? chartOf(state, from, text) : null;
+          if (!made) {
+            await say(step.nothing);
+            return "completed";
+          }
+          const ended = await play({ ...step.access, kind: "requireAccess", tables: made.tables });
+          if (ended) return ended;
+          const callId = state.id("call");
+          const call = { ...step.call, detail: made.sql };
+          showTool(call, callId, "running");
+          const { title, sql, params, chart } = made;
+          const artifact = state.createArtifact(connection.id, threadId, title, sql, params);
+          const ran = await this.#queries.runQuery(artifact, sql, params, made.data);
+          await this.#queries.untilEnded(ran.queryId);
+          const done = state.artifactOf(artifact.id);
+          state.putArtifact({
+            ...done,
+            versions: done.versions.map((v) => (v.version === ran.version ? { ...v, chart } : v)),
+          });
+          showTool(call, callId, "succeeded");
+          show({ kind: "artifact", artifactId: artifact.id, version: ran.version, title });
           return null;
         }
         default:
@@ -197,8 +297,13 @@ export class SimulatedAgent {
     this.#turns.set(threadId, turn);
     state.emit({ kind: "agent", event: { kind: "turnStarted", ...base, providerId, question } });
     await sleep(0);
-    const scenario = scenarioFor(text, this.#scenarios);
-    for (const step of scenario.steps) {
+    // A table that comes with a tab only says where the rows of the tab are from.
+    const steps =
+      about && attachments.length === 0
+        ? stepsAbout(state, about)
+        : (stepsToChange(state, connection, attachments[0], text) ??
+          scenarioFor(text, attachments.length > 0, this.#scenarios).steps);
+    for (const step of steps) {
       const ended = await play(step);
       if (ended === "failed") return finish("failed", failure);
       if (ended) return finish(ended);

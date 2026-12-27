@@ -1,13 +1,14 @@
 use crate::{
     ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError, Endpoint, Resolved,
-    WriteLimits,
+    Secret, WriteLimits, WriteRights,
 };
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use mirno_contracts::{
-    Capabilities, Capability, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
-    TruncationReason,
+    Capabilities, Capability, CatalogTable, Cell, DatabaseObjects, DefinedObject, Dialect,
+    ErrorCode, ExplainNode, QueryParam, ResultColumn, TableRef, TruncationReason,
 };
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
 /// Stable fingerprint of the server or file actually reached. Compared at every execution.
@@ -178,10 +179,42 @@ pub trait CancelHandle: Send + Sync {
     async fn cancel(&self) -> bool;
 }
 
+/// An account that can make other accounts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountMaker {
+    /// Where MySQL lets this account sign in from. An account made for the same computer gets the
+    /// same place. PostgreSQL has none.
+    pub host: Option<String>,
+}
+
+/// What has to be true after the statements about an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountGoal {
+    /// It can read these tables of the connection's schema. PostgreSQL only warns when a right was
+    /// not passed on, so the driver asks.
+    Reads(Vec<String>),
+    /// There is no such account, also when there was none before.
+    Gone,
+}
+
+/// Statements that make an account or take it away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountStatements {
+    pub account: String,
+    /// In order. One of them can hold a password, so none is ever printed.
+    pub sql: Vec<Secret>,
+    pub goal: AccountGoal,
+}
+
 #[async_trait]
 pub trait Session: Send {
     fn identity(&self) -> &ServerIdentity;
     fn capabilities(&self) -> Capabilities;
+    /// Whether this account can make others, as far as its rights say. Asked for a
+    /// [`SessionRole::Metadata`] session only. The server has the last word.
+    fn account_maker(&self) -> Option<AccountMaker> {
+        None
+    }
     fn cancel_handle(&self) -> Arc<dyn CancelHandle>;
     /// Re-reads the identity from the server or file. An open handle to a replaced file must fail.
     async fn verify_identity(&mut self) -> Result<(), DriverError>;
@@ -199,6 +232,15 @@ pub trait Session: Send {
         sink: mpsc::Sender<DriverEvent>,
     ) -> Result<QueryStats, DriverError>;
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError>;
+    /// Lists what the database defines besides tables and views.
+    async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError>;
+    /// The code of a view, a routine or a trigger as the engine gives it. `None` when it gives none
+    /// to this account. Nothing of it runs.
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError>;
     /// Plans the statement. Never executes it.
     async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError>;
     /// Finds the rows a change would touch, with their old and new values. Reads only.
@@ -248,21 +290,23 @@ pub async fn connect(
 ///
 /// # Errors
 /// Fails when the engine has no writer, the database is another one or cannot be written, or the
-/// account can do more than change rows.
+/// change or the account can do more than `rights` allows.
 pub async fn open_writer(
     endpoint: &Endpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
     set: ChangeSet,
     limits: WriteLimits,
 ) -> Result<Box<dyn ChangeWriter>, DriverError> {
+    rights.cover(set.action)?;
     match endpoint {
         Endpoint::Sqlite { path } => crate::sqlite::open_writer(path, expected, set, limits).await,
         Endpoint::Postgres(server) => {
-            crate::postgres::open_writer(server, credentials, expected, set, limits).await
+            crate::postgres::open_writer(server, credentials, expected, rights, set, limits).await
         }
         Endpoint::Mysql(server) => {
-            crate::mysql::open_writer(server, credentials, expected, set, limits).await
+            crate::mysql::open_writer(server, credentials, expected, rights, set, limits).await
         }
     }
 }
@@ -276,15 +320,67 @@ pub async fn check_writer(
     endpoint: &Endpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
 ) -> Result<(), DriverError> {
     match endpoint {
         // A file has no accounts.
         Endpoint::Sqlite { .. } => Ok(()),
         Endpoint::Postgres(server) => {
-            crate::postgres::check_writer(server, credentials, expected).await
+            crate::postgres::check_writer(server, credentials, expected, rights).await
         }
-        Endpoint::Mysql(server) => crate::mysql::check_writer(server, credentials, expected).await,
+        Endpoint::Mysql(server) => {
+            crate::mysql::check_writer(server, credentials, expected, rights).await
+        }
     }
+}
+
+/// What stands in the statement that creates an account with this password. PostgreSQL takes what it
+/// would store itself, so the password reaches neither its log nor its list of running statements.
+/// MySQL leaves passwords out of its log.
+#[must_use]
+pub fn password_to_send(dialect: Dialect, password: &Secret) -> Secret {
+    match dialect {
+        Dialect::Postgres => Secret::new(postgres_protocol::password::scram_sha_256(
+            password.expose().as_bytes(),
+        )),
+        Dialect::Mysql | Dialect::Sqlite => password.clone(),
+    }
+}
+
+/// Runs statements that make an account or take one away, signed in as somebody who may. It is the
+/// one thing Mirno writes to a server besides an approved change, and only the save of a connection
+/// asks for it.
+///
+/// # Errors
+/// Fails when another database than `expected` answers or the server refuses a statement.
+/// PostgreSQL has done nothing then. On MySQL each statement stands by itself, so the caller has to
+/// take the account away.
+pub async fn run_account_statements(
+    endpoint: &Endpoint,
+    credentials: &Credentials,
+    expected: &ServerIdentity,
+    statements: &AccountStatements,
+) -> Result<(), DriverError> {
+    let limit = Duration::from_millis(crate::limits::ACCOUNT_TIMEOUT_MS);
+    let work = async {
+        match endpoint {
+            Endpoint::Sqlite { .. } => Err(DriverError::new(
+                ErrorCode::CapabilityDisabled,
+                "A file has no accounts.",
+            )),
+            Endpoint::Postgres(server) => {
+                crate::postgres::run_account_statements(server, credentials, expected, statements)
+                    .await
+            }
+            Endpoint::Mysql(server) => {
+                crate::mysql::run_account_statements(server, credentials, expected, statements)
+                    .await
+            }
+        }
+    };
+    tokio::time::timeout(limit, work)
+        .await
+        .unwrap_or_else(|_| Err(crate::stop::timed_out()))
 }
 
 /// Lets the engine undo a write that a stopped program left half done, as it would for any program
@@ -298,4 +394,13 @@ pub async fn finish_interrupted_write(endpoint: &Endpoint) -> Result<(), DriverE
         // A server does this on its own.
         Endpoint::Postgres(_) | Endpoint::Mysql(_) => Ok(()),
     }
+}
+
+/// Writes the sample shop, a small SQLite database with made-up data. Its orders end the day before
+/// `today`. A file that is at `path` goes.
+///
+/// # Errors
+/// Fails when the file cannot be written. Nothing is left of it then.
+pub async fn write_sample(path: &Path, today: NaiveDate) -> Result<(), DriverError> {
+    crate::sqlite::write_sample(path, today).await
 }

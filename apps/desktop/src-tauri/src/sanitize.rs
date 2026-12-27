@@ -48,17 +48,6 @@ pub fn single_line(input: &str, max_chars: usize) -> String {
     }
 }
 
-/// The characters that Unicode calls ignorable: a font draws nothing for them. Some belong into
-/// ordinary text, so names keep them, but in a value they can hide a difference.
-fn is_invisible(c: char) -> bool {
-    matches!(c,
-        '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}'..='\u{1160}' | '\u{17B4}'..='\u{17B5}'
-        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-        | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'
-        | '\u{FFA0}' | '\u{FFF0}'..='\u{FFF8}' | '\u{1BCA0}'..='\u{1BCA3}'
-        | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
-}
-
 /// Text on one line with nothing dropped: what cannot be seen is written as an escape. Two texts
 /// that differ look different.
 pub fn escaped(input: &str) -> String {
@@ -71,9 +60,7 @@ pub fn escaped(input: &str) -> String {
             '\t' => out.push_str("\\t"),
             // A quotation mark would look like the end of the value.
             '\\' | '\u{201C}' | '\u{201D}' => out.extend(['\\', c]),
-            c if c.is_whitespace() || is_unsafe_char(c) || is_invisible(c) => {
-                out.extend(c.escape_unicode())
-            }
+            c if c.is_whitespace() || is_unsafe_char(c) => out.extend(c.escape_unicode()),
             c => out.push(c),
         }
     }

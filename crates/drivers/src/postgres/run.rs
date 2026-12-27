@@ -11,13 +11,17 @@ use super::{
     inspect::{self, Failure},
     limits,
     link::Sup,
+    objects,
     params::{self, Raw, RawParam},
     session::mismatch,
     value::{self, Decoded},
 };
 use crate::batching::{Batcher, result_column};
 use crate::{DriverError, DriverEvent, Plan, QueryStats, ReadQuery, ReadScope, RowBatch};
-use mirno_contracts::{CatalogTable, Cell, ErrorCode, QueryParam, ResultColumn, TruncationReason};
+use mirno_contracts::{
+    CatalogTable, Cell, DatabaseObjects, DefinedObject, ErrorCode, QueryParam, ResultColumn,
+    TruncationReason,
+};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
@@ -544,6 +548,23 @@ pub(super) async fn catalog(
 ) -> Result<Vec<CatalogTable>, DriverError> {
     let tx = env.open(client, Reads::Snapshot).await?;
     env.sup.run(catalog::load(&tx)).await
+}
+
+pub(super) async fn objects(
+    env: &Env<'_>,
+    client: &mut Client,
+) -> Result<DatabaseObjects, DriverError> {
+    let tx = env.open(client, Reads::Snapshot).await?;
+    env.sup.run(objects::load(&tx)).await
+}
+
+pub(super) async fn definition(
+    env: &Env<'_>,
+    client: &mut Client,
+    object: &DefinedObject,
+) -> Result<Option<String>, DriverError> {
+    let tx = env.open(client, Reads::Snapshot).await?;
+    env.sup.run(objects::definition(&tx, object)).await
 }
 
 /// Tests that need the fixture servers. They read `MIRNO_SERVERS` and fail without it.

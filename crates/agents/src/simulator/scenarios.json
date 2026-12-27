@@ -13,6 +13,10 @@
       "prompts": ["Disable the three test accounts."]
     },
     {
+      "id": "relationships",
+      "prompts": ["Show how the accounts table connects to the others."]
+    },
+    {
       "id": "slowCount",
       "prompts": ["Run a slow count over activity samples"]
     },
@@ -64,6 +68,11 @@
       "none": "I found no active test accounts. I drafted no change. Nothing has changed.",
       "partial": "I could read only {read} of {total} rows. I drafted no change. Nothing has changed."
     },
+    "relationships": {
+      "table": "accounts",
+      "answer": "{tables} {verb} at {table} through a foreign key.",
+      "none": "No foreign key points at {table}."
+    },
     "slowCount": {
       "lead": "Counting matching pairs of activity samples. This takes a while.",
       "queryTitle": "Slow count over activity samples",
@@ -77,6 +86,64 @@
       "queryNote": "Reads from a table that is not in the schema, to show an error.",
       "unexpected": "That query was expected to fail and did not. Nothing has changed.",
       "table": "mirno_missing_table"
+    },
+    "attachedChart": {
+      "lead": "Preparing a chart of the attached tab.",
+      "sumTitle": "{measure} by {by}",
+      "sumNote": "Adds up {measure} for each {by}. Rows without {by} are left out.",
+      "countTitle": "Rows by {by}",
+      "countMeasure": "Number of rows",
+      "countNote": "Counts the rows for each {by}. Rows without {by} are left out.",
+      "spreadTitle": "How {measure} spreads",
+      "spreadNote": "Shows how the values of {measure} spread. Rows without {measure} are left out.",
+      "byDay": "Days are as the database stores them.",
+      "most": "Shows at most {most} values, the largest first.",
+      "first": "{label} comes first with {value}.",
+      "empty": "The attached tab has no rows to draw.",
+      "nothing": "I found no number, date or category in the attached tab, so there is nothing to draw.",
+      "noQuery": "I cannot see the query behind the attached tab, so I cannot draw it. Run the tab first, or allow access to its table."
+    },
+    "attachedChange": {
+      "queryTitle": "Rows to change",
+      "queryNote": "Counts the rows the change would touch.",
+      "title": "Set {column} to {value} in {count} {noun}",
+      "intent": "Set {column} to {value}, as asked.",
+      "drafted": "I drafted a change of {count} {noun}. Nothing has changed. Check the old and new values, then decide.",
+      "none": "No row fits that, so I drafted no change.",
+      "unknown": "I do not know those columns in the attached tab, or its rows come from more than one table. I drafted no change.",
+      "noQuery": "I cannot see the query behind the attached tab, so I drafted no change."
+    },
+    "aboutStatement": {
+      "lead": "Looking for the names this statement uses.",
+      "change": "`{from}` to `{to}`",
+      "note": "I changed {changes}.",
+      "title": "Corrected query",
+      "runs": "The corrected query ran.",
+      "notFound": "I know every name in this statement, so I cannot say what is wrong with it. I ran nothing."
+    },
+    "aboutPlan": {
+      "steps": "The plan has {count} {noun}.",
+      "whole": "{steps} goes through all of a table. That takes longer the more rows there are. An index on the columns in `WHERE` or `JOIN` can help.",
+      "narrow": "No step goes through all of a table.",
+      "estimate": "This is what the database plans. I did not run the statement."
+    },
+    "aboutTable": {
+      "columns": "{table} has {count} {noun}.",
+      "key": "Its key is {key}.",
+      "points": "`{columns}` points at {other}.",
+      "alone": "It points at no other table."
+    },
+    "aboutChange": {
+      "updates": "This statement changes values in rows that exist.",
+      "deletes": "This statement deletes rows.",
+      "inserts": "This statement adds rows.",
+      "everyRow": "It has no `WHERE`, so it is about every row of the table.",
+      "rows": "Its preview has {count} {noun}. Check that these are the rows you mean, and that the new values are right.",
+      "noPreview": "It has no preview yet. The review shows which rows it is about.",
+      "decide": "I read only the statement. The decision is yours."
+    },
+    "aboutAreas": {
+      "answer": "I suggested names for {count} {noun}, from the names of the tables. You decide whether to use them."
     },
     "fallback": {
       "cannot": "I do not know that one.",
@@ -94,8 +161,13 @@
       "describeActivity": "read the activity samples table definition",
       "runQuery": "run that query",
       "showResult": "show the result",
+      "showRelationships": "read how the tables connect",
+      "suggestAreaNames": "suggest names",
       "proposeChange": "draft that change",
-      "listTargets": "list the targets"
+      "listTargets": "list the targets",
+      "searchSchema": "read the table definitions",
+      "describeTable": "read that table definition",
+      "explainQuery": "read the plan of that statement"
     }
   },
   "testAccounts": 3

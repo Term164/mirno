@@ -32,4 +32,9 @@ export class ThreadsState {
     this.list = new ThreadList(host, this.conversations);
     this.composer = new Composer(host, this.list, this.conversations);
   }
+
+  handleAgent(event: AgentEvent): void {
+    this.conversations.handleAgent(event);
+    if (event.kind === "turnFinished") this.composer.answered(event.threadId);
+  }
 }

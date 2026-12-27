@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, FilePurpose, ProposalId, ServiceError};
-use mirno_core::{SetupHost, SetupTarget};
+use mirno_core::{FileDialogs, HostWindows, SetupTarget};
 use rfd::{AsyncFileDialog, FileHandle};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::oneshot;
@@ -37,17 +37,17 @@ pub(crate) fn disabled(message: &str) -> ServiceError {
     ServiceError::new(ErrorCode::CapabilityDisabled, message)
 }
 
-pub struct NativeSetupHost<R: Runtime> {
+pub struct NativeHost<R: Runtime> {
     app: AppHandle<R>,
 }
 
-impl<R: Runtime> NativeSetupHost<R> {
+impl<R: Runtime> NativeHost<R> {
     pub fn new(app: AppHandle<R>) -> Self {
         Self { app }
     }
 }
 
-impl<R: Runtime> NativeSetupHost<R> {
+impl<R: Runtime> NativeHost<R> {
     /// Windows are created on the main thread.
     async fn on_main_thread(
         &self,
@@ -117,21 +117,24 @@ fn dialog_extensions(purpose: FilePurpose) -> Option<&'static [String]> {
 }
 
 #[async_trait]
-impl<R: Runtime> SetupHost for NativeSetupHost<R> {
-    async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError> {
+impl<R: Runtime> HostWindows for NativeHost<R> {
+    async fn open_setup(&self, target: SetupTarget) -> Result<(), ServiceError> {
         self.on_main_thread("The setup window could not be opened.", move |app| {
             open_or_focus(app, &target)
         })
         .await
     }
 
-    async fn open_review_window(&self, proposal: ProposalId) -> Result<(), ServiceError> {
+    async fn open_review(&self, proposal: ProposalId) -> Result<(), ServiceError> {
         self.on_main_thread(review::NOT_OPENED, move |app| {
             review::open_or_point(app, &proposal)
         })
         .await
     }
+}
 
+#[async_trait]
+impl<R: Runtime> FileDialogs for NativeHost<R> {
     async fn choose_file(&self, purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
         let prepared = move |dialog: AsyncFileDialog| {
             let dialog = dialog.set_title(dialog_title(purpose));

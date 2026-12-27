@@ -24,13 +24,16 @@
 //! # A restricted writer
 //!
 //! The account for approved changes is held to the same questions with a few more harmless answers:
-//! it may also update rows outside the system schemas. It may not insert or delete any, own
-//! anything, create anything or hold an administrative right. Functions it could call are not asked about, because it never runs a caller's SQL and
-//! [`super::change`] refuses tables whose changes run a function of the database's own.
+//! it may also update rows outside the system schemas. It may add and delete some, and use the
+//! sequences that number them, only where [`WriteRights`] says so. It may not own anything, create
+//! anything or hold an administrative right. Functions it could call are not asked about, because
+//! it never runs a caller's SQL and [`super::change`] refuses tables whose changes run a function of
+//! the database's own.
 
 use tokio_postgres::Client;
 
 use super::code_paths;
+use crate::WriteRights;
 use std::time::Duration;
 
 /// What the check found. A reason is a sentence for people.
@@ -55,7 +58,7 @@ enum Roles {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
     Read,
-    Change,
+    Change(WriteRights),
 }
 
 impl Purpose {
@@ -63,7 +66,16 @@ impl Purpose {
     const fn harmless_rights(self) -> &'static str {
         match self {
             Self::Read => "'SELECT'",
-            Self::Change => "'SELECT', 'UPDATE'",
+            Self::Change(WriteRights::UpdateRows) => "'SELECT', 'UPDATE'",
+            Self::Change(WriteRights::EveryRow) => "'SELECT', 'INSERT', 'UPDATE', 'DELETE'",
+        }
+    }
+
+    /// The same for sequences alone. The next number of one is taken with `USAGE`.
+    const fn harmless_for_sequences(self) -> &'static str {
+        match self {
+            Self::Change(WriteRights::EveryRow) => "'SELECT', 'USAGE'",
+            _ => "'SELECT'",
         }
     }
 }
@@ -106,10 +118,12 @@ struct Findings {
 
 fn scan_sql(version: i32, purpose: Purpose) -> String {
     let rights = purpose.harmless_rights();
+    let sequences = purpose.harmless_for_sequences();
     // In the system schemas only reading is harmless, whatever the purpose.
     let harmless = |relation: &str| {
         format!(
-            "(a.privilege_type IN ('SELECT') OR a.privilege_type IN ({rights}) AND {relation}.relnamespace \
+            "(a.privilege_type IN ('SELECT') OR (a.privilege_type IN ({rights}) \
+             OR {relation}.relkind = 'S' AND a.privilege_type IN ({sequences})) AND {relation}.relnamespace \
              NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace))"
         )
     };
@@ -201,9 +215,13 @@ fn reason(findings: &Findings, purpose: Purpose, borrowed: bool) -> Option<&'sta
                 "This account can change data.",
                 "A role this account belongs to can change data.",
             ),
-            Purpose::Change => pick(
+            Purpose::Change(WriteRights::UpdateRows) => pick(
                 "This account can do more than read and update rows.",
                 "A role this account belongs to can do more than read and update rows.",
+            ),
+            Purpose::Change(WriteRights::EveryRow) => pick(
+                "This account can do more than read and change rows.",
+                "A role this account belongs to can do more than read and change rows.",
             ),
         }
     } else if findings.owns {
@@ -211,7 +229,7 @@ fn reason(findings: &Findings, purpose: Purpose, borrowed: bool) -> Option<&'sta
             "This account owns objects in the database.",
             "A role this account belongs to owns objects in the database.",
         )
-    } else if purpose == Purpose::Change {
+    } else if purpose != Purpose::Read {
         None
     } else if findings.definer {
         pick(
@@ -243,8 +261,12 @@ pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdi
 }
 
 /// Whether the connected account may write approved changes, or why not.
-pub(super) async fn verify_writer(client: &Client, version: i32) -> Result<(), &'static str> {
-    match run(client, version, Purpose::Change).await {
+pub(super) async fn verify_writer(
+    client: &Client,
+    version: i32,
+    rights: WriteRights,
+) -> Result<(), &'static str> {
+    match run(client, version, Purpose::Change(rights)).await {
         Some(Roles::Restricted) => Ok(()),
         Some(Roles::Refused(reason)) => Err(reason),
         None => Err(UNCHECKED),
@@ -291,7 +313,7 @@ async fn run(client: &Client, version: i32, purpose: Purpose) -> Option<Roles> {
                 Purpose::Read => {
                     "This account belongs to a built-in role that reaches beyond reading tables."
                 }
-                Purpose::Change => {
+                Purpose::Change(_) => {
                     "This account belongs to a built-in role that reaches beyond changing rows."
                 }
             }));
@@ -325,7 +347,11 @@ mod tests {
 
     #[test]
     fn the_scan_knows_parameters_only_where_the_server_has_them() {
-        for purpose in [Purpose::Read, Purpose::Change] {
+        for purpose in [
+            Purpose::Read,
+            Purpose::Change(WriteRights::UpdateRows),
+            Purpose::Change(WriteRights::EveryRow),
+        ] {
             assert!(!scan_sql(140_000, purpose).contains("pg_parameter_acl"));
             assert!(!scan_sql(140_009, purpose).contains("pg_parameter_acl"));
             assert!(scan_sql(150_000, purpose).contains("pg_parameter_acl"));
@@ -339,9 +365,11 @@ mod tests {
         // Relations, columns, schemas, the database and large objects are all compared against an
         // allow list, so a privilege added by a later release is refused.
         assert!(
-            sql.contains("NOT (a.privilege_type IN ('SELECT') OR a.privilege_type IN ('SELECT') ")
+            sql.contains("NOT (a.privilege_type IN ('SELECT') OR (a.privilege_type IN ('SELECT') ")
         );
         assert!(!sql.contains("'INSERT'"));
+        let updates = scan_sql(180_000, Purpose::Change(WriteRights::UpdateRows));
+        assert!(!updates.contains("'INSERT'") && !updates.contains("'SELECT', 'USAGE'"));
         assert!(sql.contains("a.privilege_type <> 'USAGE'"));
         assert!(sql.contains("NOT IN ('CONNECT', 'TEMPORARY')"));
     }

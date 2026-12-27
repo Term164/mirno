@@ -11,11 +11,11 @@ mod common;
 
 use common::*;
 use mirno_contracts::*;
-use mirno_core::ConnectionSeed;
+use mirno_core::{ConnectionSeed, ReviewedIn};
 use rusqlite::Connection as Sqlite;
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering},
 };
 
 const DISABLE: &str = "UPDATE accounts SET status = 'inactive' WHERE id IN (104, 118, 203)";
@@ -304,8 +304,11 @@ async fn what_mirno_does_not_change_says_why_and_offers_no_approval() {
     let b = Bench::new().await;
     let before = b.rows(LOCAL);
     for (sql, part) in [
-        ("DELETE FROM accounts WHERE id = 104", "Only an UPDATE"),
-        ("DROP TABLE accounts", "Only an UPDATE"),
+        ("DELETE FROM accounts WHERE id = 104", "restricted column"),
+        (
+            "DROP TABLE accounts",
+            "Only an UPDATE, an INSERT or a DELETE",
+        ),
         ("UPDATE keyless SET a = 'y'", "no primary key"),
         (
             "UPDATE accounts SET recovery_code = 'x'",
@@ -573,17 +576,91 @@ async fn the_way_back_is_deleted_after_seven_days_or_when_a_person_says_so() {
     assert_eq!(left, 0);
 }
 
+/// A paused revert shows the values that stand in its way, and keeps them with its state.
+#[tokio::test]
+async fn a_paused_revert_does_not_outlive_the_old_values() {
+    let b = Bench::new().await;
+    let first = receipt(&b.apply(&b.draft(LOCAL, DISABLE).await).await);
+    b.sql(LOCAL, "UPDATE accounts SET note = 'mine' WHERE id = 118");
+    let back = b.revert(&first.id).await.unwrap();
+    b.preview(&back).await.unwrap();
+    assert!(matches!(
+        b.proposal(&back.id).await.state,
+        ProposalState::Conflict { .. }
+    ));
+    let forget = Request::ForgetRecovery {
+        receipt_id: first.id.clone(),
+    };
+    b.h.req(forget).await.unwrap();
+    let state = b.proposal(&back.id).await.state;
+    assert!(
+        matches!(state, ProposalState::Ineligible { .. }),
+        "{state:?}"
+    );
+}
+
+/// The rows of a conflict are values of a database too, so they are not kept for longer.
+#[tokio::test]
+async fn a_conflict_keeps_its_rows_no_longer_than_old_values_are_kept() {
+    let b = Bench::new().await;
+    let draft = b.draft(LOCAL, DISABLE).await;
+    let preview = preview_id(&b.preview(&draft).await.unwrap().proposal);
+    b.sql(LOCAL, "UPDATE accounts SET note = 'mine' WHERE id = 118");
+    b.approve(&draft.id, &preview).await.unwrap();
+    let ProposalState::Conflict { summary, rows } = b.proposal(&draft.id).await.state else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    let b = b.restart_later(6).await;
+    let ProposalState::Conflict { rows, .. } = b.proposal(&draft.id).await.state else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    let b = b.restart_later(2).await;
+    assert_eq!(
+        b.proposal(&draft.id).await.state,
+        ProposalState::Conflict {
+            summary,
+            rows: Vec::new()
+        }
+    );
+    // It can still be looked up again and made.
+    assert_eq!(receipt(&b.apply(&draft).await).rows, 3);
+}
+
+#[tokio::test]
+async fn a_revert_does_not_write_a_column_that_was_restricted_since() {
+    let b = Bench::new().await;
+    let first = receipt(&b.apply(&b.draft(LOCAL, DISABLE).await).await);
+    let changed = b.rows(LOCAL);
+    let restricted = ConnectionSeed {
+        restricted_columns: vec![("accounts".into(), "status".into())],
+        ..seed(LOCAL, Environment::Local, false)
+    };
+    b.h.service.update_connection(restricted).await.unwrap();
+    let back = b.revert(&first.id).await.unwrap();
+    let ProposalState::Ineligible { reason } = b.preview(&back).await.unwrap().proposal.state
+    else {
+        panic!()
+    };
+    assert_eq!(
+        reason,
+        "status is a restricted column. Mirno does not change it."
+    );
+    assert_eq!(b.rows(LOCAL), changed);
+}
+
 impl Bench {
     /// The clock of a test starts anew with the service, so the stored times are moved back.
     async fn restart_later(self, days: i64) -> Self {
-        Sqlite::open(self.h.dir.join("mirno.sqlite3"))
-            .unwrap()
-            .execute(
-                "UPDATE recoveries SET expires_at =
-                   strftime('%Y-%m-%dT%H:%M:%fZ', expires_at, ?1)",
-                [format!("-{days} days")],
-            )
-            .unwrap();
+        let raw = Sqlite::open(self.h.dir.join("mirno.sqlite3")).unwrap();
+        for (table, column) in [("recoveries", "expires_at"), ("proposals", "created_at")] {
+            let sql = format!(
+                "UPDATE {table} SET {column} = strftime('%Y-%m-%dT%H:%M:%fZ', {column}, ?1)"
+            );
+            raw.execute(&sql, [format!("-{days} days")]).unwrap();
+        }
+        drop(raw);
         self.restart().await
     }
 }
@@ -657,4 +734,109 @@ async fn an_agent_drafts_and_a_person_applies() {
     let draft = b.proposal(&proposal_id).await;
     assert!(matches!(draft.actor, Actor::Agent { .. }));
     assert_eq!(receipt(&b.apply(&draft).await).rows, 3);
+}
+
+async fn ask_review(b: &Bench, proposal: &Proposal) -> Result<bool, ServiceError> {
+    let request = Request::OpenReview {
+        proposal_id: proposal.id.clone(),
+    };
+    match b.h.req(request).await? {
+        Response::OpenReview { window } => Ok(window),
+        other => panic!("{other:?}"),
+    }
+}
+
+const DISABLE_ONE: &str = "UPDATE accounts SET status = 'inactive' WHERE id = 104";
+
+#[tokio::test]
+async fn only_production_is_reviewed_in_a_window_of_its_own() {
+    let b = Bench::new().await;
+    let live = b.draft(PROD, DISABLE_ONE).await;
+    assert!(ask_review(&b, &live).await.unwrap());
+    assert_eq!(b.proposal(&live.id).await.state, ProposalState::Draft);
+    assert_eq!(*b.h.setup_host.reviews.lock().unwrap(), [live.id]);
+    assert!(b.h.confirm.changes.lock().unwrap().is_empty());
+
+    for connection in [LOCAL, SANDBOX] {
+        let draft = b.draft(connection, DISABLE_ONE).await;
+        assert!(!ask_review(&b, &draft).await.unwrap());
+        assert!(matches!(
+            b.proposal(&draft.id).await.state,
+            ProposalState::Committed { .. }
+        ));
+        assert!(b.rows(connection)[0].contains("'inactive'"));
+    }
+    assert_eq!(b.h.setup_host.reviews.lock().unwrap().len(), 1);
+    assert_eq!(b.h.confirm.changes.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn without_a_window_the_dialog_still_decides_and_has_the_warnings() {
+    let b = Bench::new().await;
+    b.h.confirm.allow_changes.store(false, Ordering::SeqCst);
+    let before = b.rows(LOCAL);
+    let all = b
+        .draft(LOCAL, "UPDATE accounts SET status = 'inactive'")
+        .await;
+    assert!(!ask_review(&b, &all).await.unwrap());
+    assert_eq!(b.rows(LOCAL), before);
+    // What was read stays with the change, so its tab can show it.
+    let state = b.proposal(&all.id).await.state;
+    assert!(
+        matches!(state, ProposalState::Previewed { .. }),
+        "{state:?}"
+    );
+    let asked = b.h.confirm.changes.lock().unwrap().remove(0);
+    assert_eq!(asked.rows.len(), 3);
+    assert_eq!(asked.reviewed_in, ReviewedIn::MainWindow);
+    assert!(
+        asked.warnings[0].contains("every row"),
+        "{:?}",
+        asked.warnings
+    );
+
+    // A change that cannot be made never gets as far as a question.
+    let keyless = b.draft(LOCAL, "UPDATE keyless SET a = 'y'").await;
+    assert!(!ask_review(&b, &keyless).await.unwrap());
+    assert!(matches!(
+        b.proposal(&keyless.id).await.state,
+        ProposalState::Ineligible { .. }
+    ));
+    assert!(b.h.confirm.changes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_second_request_does_not_end_the_preview_an_open_dialog_is_about() {
+    let b = Bench::new().await;
+    let draft = b.draft(LOCAL, DISABLE_ONE).await;
+    let second = Arc::new(Mutex::new(None));
+    let (main, _events) = b.h.service.open_session();
+    let (id, seen) = (draft.id.clone(), Arc::clone(&second));
+    *b.h.confirm.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        Box::pin(async move {
+            let envelope = RequestEnvelope {
+                protocol: PROTOCOL_VERSION,
+                request_id: "r".into(),
+                request: Request::OpenReview { proposal_id: id },
+            };
+            if let Outcome::Error { error } = main.handle(envelope).await.outcome {
+                *seen.lock().unwrap() = Some(error.code);
+            }
+        })
+    }));
+    assert!(!ask_review(&b, &draft).await.unwrap());
+    assert_eq!(*second.lock().unwrap(), Some(ErrorCode::Busy));
+    assert!(b.rows(LOCAL)[0].contains("'inactive'"));
+}
+
+#[tokio::test]
+async fn a_host_whose_dialog_shows_nothing_keeps_the_window_everywhere() {
+    let b = Bench::new().await;
+    b.h.confirm.shows_changes.store(false, Ordering::SeqCst);
+    let before = b.rows(LOCAL);
+    let draft = b.draft(LOCAL, DISABLE_ONE).await;
+    assert!(ask_review(&b, &draft).await.unwrap());
+    assert_eq!(b.rows(LOCAL), before);
+    assert_eq!(b.proposal(&draft.id).await.state, ProposalState::Draft);
+    assert!(b.h.confirm.changes.lock().unwrap().is_empty());
 }

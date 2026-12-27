@@ -217,3 +217,35 @@ fn credentials_for_a_login_are_never_printed() {
     };
     assert!(!format!("{credentials:?}").contains("SENTINEL"));
 }
+
+#[tokio::test]
+async fn an_encryption_that_mirno_cannot_read_is_not_called_a_wrong_passphrase() {
+    let fixture = Fixture::start(&[Kind::Ed25519]).await;
+    let old = keys::generate(
+        fixture.dir.path(),
+        "old",
+        Kind::Ecdsa,
+        "correct horse",
+        Some("PEM"),
+    );
+    for passphrase in [None, Some("correct horse")] {
+        let error = login(&fixture, &old, passphrase).await.expect_err("old");
+        assert!(
+            error.message.contains("cannot read"),
+            "{passphrase:?}: {}",
+            error.message
+        );
+    }
+    // The one old way that can be read still asks for its passphrase.
+    let rsa = keys::generate(
+        fixture.dir.path(),
+        "rsa",
+        Kind::Rsa,
+        "correct horse",
+        Some("PEM"),
+    );
+    let wrong = login(&fixture, &rsa, Some("wrong"))
+        .await
+        .expect_err("wrong");
+    assert!(wrong.message.contains("wrong"), "{}", wrong.message);
+}

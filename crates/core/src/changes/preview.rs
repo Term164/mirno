@@ -2,12 +2,13 @@
 
 use super::{
     Preview,
+    allowed::{columns_stay, refusal},
     states::{Step, after, may},
     words,
 };
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     query::denied_columns,
     runtime::ConnRuntime,
     util::{not_found, stamp},
@@ -21,6 +22,10 @@ use mirno_drivers::{ChangeRequest, Compared, ReadScope, Resolved, Session, Sessi
 use mirno_policy::ChangeStatement;
 use mirno_store::Moved;
 use std::{sync::Arc, time::Instant};
+
+/// Why a change cannot be reverted once its way back is gone.
+pub(super) const NO_OLD_VALUES: &str =
+    "The old values are not kept any more, so Mirno cannot revert this change.";
 
 pub(super) fn acted_on() -> ServiceError {
     ServiceError::new(
@@ -37,10 +42,7 @@ fn ineligible(reason: impl Into<String>) -> Found {
 
 /// What looking up a proposal gave.
 enum Found {
-    Ready {
-        preview: Arc<Preview>,
-        warnings: Vec<String>,
-    },
+    Ready(Arc<Preview>),
     /// It cannot be approved, and this state says why.
     Not(Box<ProposalState>),
 }
@@ -94,10 +96,10 @@ impl Service {
         let found = self.look_up(&rt, &proposal).await?;
         let (next, preview) = match found {
             Found::Not(state) => (*state, None),
-            Found::Ready { preview, warnings } => {
+            Found::Ready(preview) => {
                 let state = ProposalState::Previewed {
                     preview_id: preview.id.clone(),
-                    plan: words::plan(&preview.set, warnings),
+                    plan: words::plan(&preview.set, preview.warnings.clone()),
                     recovery: RecoveryCoverage::Revert {
                         retention_days: self.changes.limits.retention_days,
                     },
@@ -137,7 +139,7 @@ impl Service {
             actor: &Actor::Person,
             rt: Some(&rt),
             request_id,
-            authorization: &format!("person:{id}"),
+            allowed_by: AllowedBy::PersonFor(id.to_string()),
             elapsed: started.elapsed(),
             rows: rows.and_then(|n| u32::try_from(n).ok()),
             outcome: Outcome::Previewed,
@@ -199,6 +201,7 @@ impl Service {
         proposal: &Proposal,
         session: &dyn Session,
         set: mirno_drivers::ChangeSet,
+        warnings: Vec<String>,
     ) -> Arc<Preview> {
         let lasts = Span::seconds(i64::from(self.changes.limits.preview_seconds));
         Arc::new(Preview {
@@ -206,6 +209,7 @@ impl Service {
             rt: Arc::clone(rt),
             identity: session.identity().clone(),
             set,
+            warnings,
             reverts: proposal.reverts.clone(),
             expires_at: self.clock.now() + lasts,
         })
@@ -222,14 +226,11 @@ impl Service {
             // The text cannot change any more, so this is what stays true of the proposal.
             Err(error) => return Ok(ineligible(error.message)),
         };
-        let restricted = statement
-            .assignments
-            .iter()
-            .find(|(column, _)| rt.restricted.contains(&statement.table.name, column));
-        if let Some((column, _)) = restricted {
-            return Ok(ineligible(format!(
-                "{column} is a restricted column. Mirno does not change it."
-            )));
+        if let Some(reason) = refusal(rt, statement.action(), &statement.table.name) {
+            return Ok(ineligible(reason));
+        }
+        if let Some(reason) = columns_stay(rt, &statement.table.name, statement.columns().iter()) {
+            return Ok(ineligible(reason));
         }
         let limits = &self.changes.limits;
         let request = ChangeRequest {
@@ -244,10 +245,10 @@ impl Service {
                 set,
                 unchanged,
                 notes,
-            }) => Found::Ready {
-                warnings: [warnings(&statement, unchanged), notes].concat(),
-                preview: self.preview_of(rt, proposal, session, set),
-            },
+            }) => {
+                let warnings = [warnings(&statement, unchanged), notes].concat();
+                Found::Ready(self.preview_of(rt, proposal, session, *set, warnings))
+            }
             Ok(Resolved::Refused { reason }) => ineligible(reason),
             // Nothing outside can change these two, so they are properties of the text.
             Err(error)
@@ -292,12 +293,16 @@ impl Service {
         session: &mut dyn Session,
     ) -> Result<Found, ServiceError> {
         let Some(way_back) = self.way_back(receipt).await? else {
-            return Ok(ineligible(
-                "The old values are not kept any more, so Mirno cannot revert this change.",
-            ));
+            return Ok(ineligible(NO_OLD_VALUES));
         };
         way_back.check_database(&session.identity().fingerprint, rt)?;
         let set = way_back.set.inverse();
+        let table = &set.table.name;
+        if let Some(reason) = refusal(rt, set.action, table)
+            .or_else(|| columns_stay(rt, table, set.changed_columns.iter()))
+        {
+            return Ok(ineligible(reason));
+        }
         let limits = &self.changes.limits;
         let compared = session
             .compare_change(
@@ -316,10 +321,7 @@ impl Service {
                     summary: found.summary,
                     rows: found.rows,
                 })),
-                None => Found::Ready {
-                    warnings: Vec::new(),
-                    preview: self.preview_of(rt, proposal, session, set),
-                },
+                None => Found::Ready(self.preview_of(rt, proposal, session, set, Vec::new())),
             },
         })
     }
@@ -327,7 +329,7 @@ impl Service {
 
 fn warnings(statement: &ChangeStatement, unchanged: u32) -> Vec<String> {
     let mut warnings = Vec::new();
-    if statement.condition.is_none() {
+    if statement.is_for_every_row() {
         warnings
             .push("The change has no condition, so it is for every row of the table.".to_owned());
     }

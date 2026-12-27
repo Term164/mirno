@@ -1,9 +1,10 @@
 //! A shell script stands in for Claude Code. It answers with lines like the ones recorded from
 //! version 2.1.356, and writes down how it was started.
 
-use super::super::testing::{Notes, is_running, prompt};
+use super::super::testing::{Notes, ends, is_running, prompt};
 use super::*;
-use mirno_contracts::ToolCall;
+use crate::AgentProvider;
+use mirno_contracts::{ErrorCode, ProviderModel, ToolCall};
 use mirno_link::{Client, Gateway};
 use serde_json::Value;
 use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
@@ -34,16 +35,32 @@ struct Fake {
 
 const SIGNED_IN: &str = r#"{"loggedIn":true,"email":"person@example.com"}"#;
 
+/// As version 2.1.358 answers, without most of what Mirno does not read.
+const MODELS: &str = r#"{"type":"control_response","response":{"subtype":"success","request_id":"1","response":{"account":{"email":"person@example.com"},"models":[
+{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","description":"Opus 5.6 · For complex work and everyday tasks","supportsEffort":true,"supportedEffortLevels":["low","high","max"]},
+{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus 5.6 · For complex work and everyday tasks","supportsEffort":true,"supportedEffortLevels":["low","high","max"]},
+{"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku","description":"Fastest"},
+{"value":"next","displayName":"Next"}]}}}"#;
+
 /// `session` is what the script does after it has read the question.
 async fn fake_with(version: &str, sign_in: &str, session: &str) -> Fake {
+    fake_listing(&MODELS.replace('\n', ""), version, sign_in, session).await
+}
+
+/// `models` is the line it answers when it is asked for its models.
+async fn fake_listing(models: &str, version: &str, sign_in: &str, session: &str) -> Fake {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("Some Programs");
     fs::create_dir(&bin).unwrap();
     let (program, tool_server) = (bin.join("claude"), bin.join("mirno-mcp"));
     let script = format!(
         "#!/bin/sh\nhere='{}'\ncase \"$1\" in\n--version) echo '{version}'; exit;;\nauth) echo '{sign_in}'; exit;;\nesac\n\
+         IFS= read -r question\n\
+         case \"$question\" in *'\"subtype\":\"initialize\"'*)\n\
+         for a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$here/asked\"\necho $$ > \"$here/asked-pid\"\n\
+         echo '{{\"type\":\"system\"}}'\necho '{models}'\nexit;;\nesac\n\
          for a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$here/arguments\"\nenv > \"$here/environment\"\npwd > \"$here/folder\"\necho $$ > \"$here/pid\"\n\
-         IFS= read -r question\nprintf '%s' \"$question\" > \"$here/question\"\necho 'diagnostics' >&2\n{session}\n",
+         printf '%s' \"$question\" > \"$here/question\"\necho 'diagnostics' >&2\n{session}\n",
         dir.path().display()
     );
     for file in [&program, &tool_server] {
@@ -104,6 +121,18 @@ async fn run(fake: &Fake, prompt: Prompt) -> Ran {
         text.push_str(&part);
     }
     Ran { outcome, text }
+}
+
+#[tokio::test]
+async fn setting_up_starts_with_the_install_command_and_goes_on_with_the_sign_in() {
+    let fake = fake_with("2.1.356", r#"{"loggedIn":false}"#, "").await;
+    let setup = fake.agent.discover().await.setup.unwrap();
+    assert_eq!(setup.install, defaults().agents.claude_code.setup.install);
+    let sign_in = setup.sign_in.unwrap();
+    assert!(sign_in.ends_with("claude' auth login"), "{sign_in}");
+    let empty = tempfile::tempdir().unwrap();
+    let agent = fake.agent.in_folders(vec![empty.path().to_path_buf()]);
+    assert_eq!(agent.discover().await.setup.unwrap().sign_in, None);
 }
 
 #[tokio::test]
@@ -211,12 +240,91 @@ async fn the_program_gets_no_tools_settings_or_secrets_of_the_person() {
 }
 
 #[tokio::test]
-async fn a_listed_model_is_passed_on() {
+async fn a_listed_model_and_level_are_passed_on() {
     let fake = fake(&format!("{}\n{}", prints(INIT), prints(DONE))).await;
+    fake.agent.discover().await;
     let mut asked = prompt();
-    asked.model = Some("opus".to_owned());
+    asked.model = Some("default".to_owned());
+    asked.effort = Some("high".to_owned());
     run(&fake, asked).await.outcome.unwrap();
-    assert!(fake.wrote("arguments").contains("--model\nopus\n"));
+    let arguments = fake.wrote("arguments");
+    assert!(arguments.contains("--model\ndefault\n"), "{arguments}");
+    assert!(arguments.contains("--effort\nhigh\n"), "{arguments}");
+}
+
+#[tokio::test]
+async fn it_lists_its_models_with_their_names_and_levels() {
+    let fake = fake("").await;
+    let models = fake.agent.discover().await.models;
+    let model = |id: &str, name: &str, description: Option<&str>, efforts: &[&str]| ProviderModel {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        description: description.map(str::to_owned),
+        efforts: efforts.iter().map(|&effort| effort.to_owned()).collect(),
+    };
+    // The one it calls Opus is the same as its own choice, so it is there once.
+    let expected = [
+        model(
+            "default",
+            "Opus 5.6",
+            Some("For complex work and everyday tasks"),
+            &["low", "high", "max"],
+        ),
+        model("haiku", "Haiku", Some("Fastest"), &[]),
+        model("next", "Next", None, &[]),
+    ];
+    assert_eq!(models, expected);
+    assert!(!is_running(&fake.wrote("asked-pid")));
+
+    // Asking gives it no more than a session gets, and no way to Mirno's tools.
+    let asked = fake.wrote("asked");
+    let lines: Vec<&str> = asked.lines().collect();
+    for flag in [
+        "--restricted",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+    ] {
+        assert!(lines.contains(&flag), "{flag}");
+    }
+    assert!(!asked.contains("--mcp-config"));
+}
+
+/// It can still answer, with the model it would choose itself.
+#[tokio::test]
+async fn it_is_ready_without_a_list_of_models() {
+    for odd in [
+        "not json",
+        r#"{"type":"control_response","response":{"subtype":"error"}}"#,
+    ] {
+        let session = format!("{}\n{}", prints(INIT), prints(DONE));
+        let fake = fake_listing(odd, "2.1.356", SIGNED_IN, &session).await;
+        let found = fake.agent.discover().await;
+        assert!(matches!(found.status, ProviderStatus::Ready { .. }));
+        assert_eq!(found.models, []);
+        run(&fake, prompt()).await.outcome.unwrap();
+        let arguments = fake.wrote("arguments");
+        assert!(!arguments.contains("--model") && !arguments.contains("--effort"));
+    }
+}
+
+/// Two models of one program can differ in how hard they think.
+#[tokio::test]
+async fn a_level_the_model_does_not_have_fails_before_anything_is_sent() {
+    let fake = fake(&format!("{}\n{}", prints(INIT), prints(DONE))).await;
+    fake.agent.discover().await;
+    for (model, effort) in [(Some("haiku"), "high"), (None, "--restricted")] {
+        let mut asked = prompt();
+        asked.model = model.map(str::to_owned);
+        asked.effort = Some(effort.to_owned());
+        let error = run(&fake, asked).await.outcome.unwrap_err();
+        assert_eq!(error.code, ErrorCode::ProviderUnavailable);
+        assert!(
+            error.message.contains("thinking level"),
+            "{}",
+            error.message
+        );
+        assert_eq!(fake.wrote("arguments"), "", "the program was not started");
+    }
 }
 
 /// The answer must not come from another model without a word, and nothing is sent first.
@@ -337,9 +445,8 @@ async fn stopping_ends_the_program_and_all_it_started() {
     assert!(is_running(&program) && is_running(&child));
     stop.send(true).unwrap();
     assert_eq!(asked.await.unwrap(), Ok(TurnOutcome::Stopped));
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!is_running(&program), "the program");
-    assert!(!is_running(&child), "what it started");
+    assert!(ends(&program).await, "the program");
+    assert!(ends(&child).await, "what it started");
 }
 
 /// The program leaves by itself at once, and what it started does not.
@@ -353,8 +460,7 @@ async fn a_finished_answer_leaves_nothing_running() {
     let fake = fake(&session).await;
     run(&fake, prompt()).await.outcome.unwrap();
     let child = fake.wait_for("child").await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!is_running(&child));
+    assert!(ends(&child).await);
 }
 
 /// Text that came from a database cannot pose as the person or end the block.
@@ -400,13 +506,7 @@ async fn a_dropped_answer_leaves_nothing_running() {
     asked.abort();
     let _ = asked.await;
     let program = fake.wait_for("pid").await;
-    for _ in 0..100 {
-        if !is_running(&program) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("still running");
+    assert!(ends(&program).await, "still running");
 }
 
 /// Patience is about order. It never stands in for trust.

@@ -3,7 +3,14 @@
   import { onMount, type Snippet } from "svelte";
   import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
-  import { approveLabel, recoverySentence, reviewHeading, reviewTone } from "../format/review";
+  import {
+    approveLabel,
+    filledInSentence,
+    recoverySentence,
+    reviewHeading,
+    reviewTone,
+    reviewWords,
+  } from "../format/review";
   import { environmentLabel, environmentTone, placeLabel } from "../format/target";
   import RowChanges from "./RowChanges.svelte";
   import SqlView from "./SqlView.svelte";
@@ -61,13 +68,14 @@
   const envText = $derived(environmentLabel(environment));
   const heading = $derived(reviewHeading(plan, placeLabel(environment, connectionName)));
   const tone = $derived(reviewTone(environment));
+  const filledIn = $derived(filledInSentence(plan));
   const locked = $derived(waiting || busy);
 
   // Default focus is Cancel. A shortcut for running a query never approves a change.
   onMount(() => cancelButton.focus());
 </script>
 
-<section class="card" aria-labelledby="review-heading" data-tone={tone}>
+<section class="card mirno-exact" aria-labelledby="review-heading">
   <header class="target">
     <p class="crumbs">
       <!-- The target reads here as it does everywhere else: its own icon and its own colour. -->
@@ -105,11 +113,9 @@
       </div>
     </dl>
 
-    <RowChanges
-      rows={plan.rows}
-      words={{ before: "Current", after: "Proposed" }}
-      label="Rows that would change"
-    />
+    <RowChanges rows={plan.rows} words={reviewWords(plan.action)} label="Rows that would change" />
+
+    {#if filledIn}<p>{filledIn}</p>{/if}
 
     {#if plan.warnings.length > 0}
       <div class="warnings">
@@ -127,10 +133,7 @@
     {#if sqlOpen}
       <div class="sql">
         <SqlView sql={plan.sql} {dialect} label="SQL that would run" />
-        <p>
-          Runs once for each row. The values are the proposed ones of that row, then its key, in the
-          order of the table above.
-        </p>
+        <p>Runs once for each row, with the values of that row.</p>
       </div>
     {/if}
 
@@ -151,22 +154,22 @@
       {/if}
     </p>
     <div class="actions">
-      <button bind:this={cancelButton} type="button" class="btn cancel" onclick={onCancel}>
+      <button bind:this={cancelButton} type="button" class="m-btn" onclick={onCancel}>
         Cancel
       </button>
       <span class="spacer"></span>
       {#each tests as test (test.label)}
-        <button type="button" class="btn test" disabled={locked} onclick={test.onclick}>
+        <button type="button" class="m-btn accent" disabled={locked} onclick={test.onclick}>
           {test.label}
         </button>
       {/each}
       <button
         type="button"
-        class="btn final"
+        class={["m-btn", tone === "production" ? "danger solid" : "primary"]}
         disabled={locked || secondsRemaining === 0}
         onclick={onAsk}
       >
-        {approveLabel(plan.rows.length)}
+        {approveLabel(plan)}
       </button>
     </div>
   </footer>
@@ -175,7 +178,6 @@
 <style>
   /* The target and the actions stay in sight while the rows scroll. */
   .card {
-    --tone: var(--mirno-accent);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -185,9 +187,6 @@
     font-family: var(--mirno-font-sans);
     font-size: var(--mirno-text-ui);
     line-height: var(--mirno-leading-ui);
-  }
-  .card[data-tone="production"] {
-    --tone: var(--mirno-production);
   }
   .card > * {
     padding: var(--mirno-space-4) var(--mirno-space-5);
@@ -320,44 +319,11 @@
     gap: var(--mirno-space-3);
     margin-top: var(--mirno-space-4);
   }
+  .actions .m-btn {
+    min-height: 32px;
+    padding-inline: var(--mirno-space-4);
+  }
   .spacer {
     flex: 1;
-  }
-  .btn {
-    min-height: 32px;
-    padding: 0 var(--mirno-space-4);
-    border: 1px solid transparent;
-    border-radius: var(--mirno-radius-control);
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-    transition: filter var(--mirno-duration-hover);
-  }
-  .btn:disabled {
-    cursor: not-allowed;
-    opacity: 0.55;
-  }
-  .btn:focus-visible {
-    outline: var(--mirno-ring) solid var(--mirno-focus);
-    outline-offset: 2px;
-  }
-  .cancel {
-    background: var(--mirno-selected);
-    color: var(--mirno-accent);
-  }
-  .test {
-    border-color: var(--mirno-edge);
-    background: var(--mirno-surface);
-    color: var(--mirno-accent);
-  }
-  .final {
-    background: var(--tone);
-    color: var(--mirno-on-accent);
-  }
-  .card[data-tone="production"] .final {
-    color: var(--mirno-on-production);
-  }
-  .btn:hover:not(:disabled) {
-    filter: brightness(0.96);
   }
 </style>

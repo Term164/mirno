@@ -3,7 +3,7 @@
 use super::{Db, json, unjson};
 use crate::StoreError;
 use mirno_contracts::{Actor, ConnectionId, Grant, GrantId, ProjectId};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Params, params};
 
 impl Db<'_> {
     pub fn insert_grant(&self, grant: &Grant) -> Result<(), StoreError> {
@@ -48,36 +48,39 @@ impl Db<'_> {
 
     /// Grants of one actor that have not been revoked.
     pub fn unrevoked_grants_of(&self, actor: &Actor) -> Result<Vec<Grant>, StoreError> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT json FROM grants WHERE revoked_at IS NULL ORDER BY id")?;
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut grants = Vec::new();
-        for row in rows {
-            let grant: Grant = unjson(&row)?;
-            if grant.actor == *actor {
-                grants.push(grant);
-            }
-        }
+        let mut grants = self.readable_grants("revoked_at IS NULL", [])?;
+        grants.retain(|grant| grant.actor == *actor);
         Ok(grants)
     }
 
     fn grants_where(&self, clause: &str, arg: &str) -> Result<Vec<Grant>, StoreError> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT json FROM grants WHERE {clause} ORDER BY id"
-        ))?;
-        let rows = stmt
-            .query_map([arg], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.iter().map(|t| unjson(t)).collect()
+        self.readable_grants(clause, [arg])
     }
 
-    /// Returns the updated grant, or `None` when it does not exist.
+    /// One that cannot be read allows nothing, so it is left out.
+    fn readable_grants(&self, clause: &str, params: impl Params) -> Result<Vec<Grant>, StoreError> {
+        self.query_readable(
+            "grants",
+            &format!("SELECT json FROM grants WHERE {clause} ORDER BY id"),
+            params,
+            |row| unjson(&row.get::<_, String>("json")?),
+        )
+    }
+
+    /// Returns the updated grant, or `None` when it does not exist or cannot be read. One that
+    /// cannot be read ends as well.
     pub fn revoke_grant(&self, id: &GrantId, at: &str) -> Result<Option<Grant>, StoreError> {
-        let Some(mut grant) = self.get_grant(id)? else {
-            return Ok(None);
+        let mut grant = match self.get_grant(id) {
+            Ok(Some(grant)) => grant,
+            Ok(None) => return Ok(None),
+            Err(StoreError::Unreadable) => {
+                self.conn.execute(
+                    "UPDATE grants SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+                    params![id.as_str(), at],
+                )?;
+                return Ok(None);
+            }
+            Err(other) => return Err(other),
         };
         if grant.revoked_at.is_none() {
             grant.revoked_at = Some(at.to_owned());

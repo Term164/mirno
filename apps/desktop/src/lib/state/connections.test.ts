@@ -37,11 +37,28 @@ const catalogOf = (indexedAt: string): Catalog => ({
   },
   indexedAt,
   tables: [],
+  objects: { routines: [], types: [], sequences: [], incomplete: null },
 });
 const connection = (): Connection => lumenConnections()[0]!;
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
 describe("catalog loading", () => {
+  it("reads once for the views that show it, and not again by itself after a failure", async () => {
+    const { state, asked } = held();
+    const one = connection();
+    state.ensureCatalog(one.id);
+    expect(asked).toHaveLength(0);
+    state.changed(one);
+    state.ensureCatalog(one.id);
+    state.ensureCatalog(one.id);
+    expect(asked).toHaveLength(1);
+    asked[0]!.fail(new Error("no answer"));
+    await expect.poll(() => state.catalogs.get(one.id)?.status).toBe("error");
+    state.ensureCatalog(one.id);
+    expect(asked).toHaveLength(1);
+    expect(state.catalogOf(one.id)).toBeNull();
+  });
+
   it("keeps the newest answer when an older one arrives last", async () => {
     const { state, asked } = held();
     const { id } = connection();

@@ -2,23 +2,27 @@
 
 use crate::{
     ChangeLogin, Service,
+    changes::write_rights,
+    engine::EngineRules,
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
-    runtime::default_schema,
     setup::{
+        accounts::creation_of,
+        found::found_tables,
         script::{Purpose, ScriptInput, access_script},
         secrets::resolve_secrets,
         validate::{ValidDraft, endpoint_changed, to_endpoint, transport_problem, validate_draft},
     },
-    util::Guard,
+    util::{Guard, invalid},
 };
 use mirno_contracts::{
-    AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep, CheckStepKind,
-    ConnectionDraft, DraftEndpoint, DraftSecrets, DraftServer, DraftSsh, DraftTls, ErrorCode,
-    HostKeyFinding, IdentityFinding, ServerFacts, ServiceError, StepStatus,
+    AccountCreation, AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep,
+    CheckStepKind, ConnectionDraft, DraftEndpoint, DraftSecrets, DraftServer, DraftSsh, DraftTls,
+    ErrorCode, HostKeyFinding, IdentityFinding, ServerFacts, ServiceError, StepStatus,
 };
 use mirno_drivers::{
     Credentials, DriverError, Endpoint, FailureCategory, ServerIdentity, Session, SessionRole,
+    WriteRights,
 };
 use std::{
     sync::{Arc, Mutex, PoisonError},
@@ -35,6 +39,7 @@ struct Progress {
     identity: IdentityFinding,
     identity_token: Option<String>,
     agent_access: AgentAccess,
+    account_creation: AccountCreation,
     catalog: Option<Vec<CatalogTable>>,
     outcome: CheckOutcome,
 }
@@ -49,6 +54,7 @@ impl Progress {
             identity: IdentityFinding::NotChecked,
             identity_token: None,
             agent_access: AgentAccess::NotChecked,
+            account_creation: AccountCreation::NotChecked,
             catalog: None,
             outcome: CheckOutcome::Failed,
         }
@@ -144,6 +150,11 @@ impl Service {
                 "This connection comes with Mirno and cannot be edited.",
             ));
         }
+        if rt.seed.dialect != valid.dialect() {
+            return Err(invalid(
+                "The engine of a connection cannot change. Add a new connection to use another engine.",
+            ));
+        }
         Ok(Some(rt))
     }
 
@@ -199,11 +210,8 @@ impl Service {
 
     fn report_from(&self, valid: &ValidDraft, found: Findings) -> CheckReport {
         let progress = found.0.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let schema = default_schema(
-            valid.dialect(),
-            valid.schema().as_deref(),
-            &valid.database(),
-        );
+        let schema = EngineRules::of(valid.dialect())
+            .default_schema(valid.schema().as_deref(), &valid.database());
         let known_users: Vec<&str> = valid
             .server()
             .into_iter()
@@ -223,8 +231,10 @@ impl Service {
                 limits: &self.setup.limits,
             })
         };
-        let (access_script, change_script) =
-            (script_for(Purpose::Read), script_for(Purpose::Change));
+        let (access_script, change_script) = (
+            script_for(Purpose::Read),
+            script_for(Purpose::Change(write_rights(valid.environment))),
+        );
         CheckReport {
             outcome: progress.outcome,
             steps: progress.steps,
@@ -233,6 +243,11 @@ impl Service {
             identity: progress.identity,
             identity_token: progress.identity_token,
             agent_access: progress.agent_access,
+            account_creation: progress.account_creation,
+            tables: progress
+                .catalog
+                .as_deref()
+                .map(|catalog| found_tables(catalog, &self.setup.limits.sensitive_column_names)),
             access_script,
             change_script,
         }
@@ -251,7 +266,10 @@ impl Service {
             DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => {
                 Self::check_transport(valid, server, found)
                     && match &server.ssh {
-                        Some(ssh) => self.check_host_key(ssh, existing, found).await,
+                        Some(ssh) => {
+                            let limit = self.connector.connect_limit(&endpoint);
+                            self.check_host_key(ssh, existing, limit, found).await
+                        }
                         None => true,
                     }
             }
@@ -260,7 +278,7 @@ impl Service {
             return;
         }
         found.begin(CheckStepKind::Connect);
-        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let timeout = self.connector.connect_limit(&endpoint);
         let connected = tokio::time::timeout(
             timeout,
             self.connector
@@ -289,6 +307,7 @@ impl Service {
                 &endpoint.for_user(&login.user),
                 &credentials,
                 session.identity(),
+                write_rights(valid.environment),
                 found,
             )
             .await;
@@ -302,13 +321,15 @@ impl Service {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
         found: &Findings,
     ) {
         found.begin(CheckStepKind::ChangeAccount);
-        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let timeout = self.connector.connect_limit(endpoint);
         let checked = tokio::time::timeout(
             timeout,
-            self.connector.check_writer(endpoint, credentials, expected),
+            self.connector
+                .check_writer(endpoint, credentials, expected, rights),
         )
         .await;
         let problem = match checked {
@@ -372,12 +393,20 @@ impl Service {
         &self,
         ssh: &DraftSsh,
         existing: Option<&ConnRuntime>,
+        limit: Duration,
         found: &Findings,
     ) -> bool {
         found.begin(CheckStepKind::SshHostKey);
+        // A draft without a key is not a first meeting when the saved connection has one.
+        let on_file = ssh
+            .host_key
+            .clone()
+            .or_else(|| saved_host_key(existing, &ssh.host, ssh.port));
         let probe = tokio::time::timeout(
-            Duration::from_millis(self.limits.metadata.timeout_ms),
-            self.setup.host_keys.probe(&ssh.host, ssh.port),
+            limit,
+            self.setup
+                .host_keys
+                .probe(&ssh.host, ssh.port, on_file.as_deref()),
         )
         .await;
         let seen = match probe {
@@ -402,11 +431,7 @@ impl Service {
                 );
                 true
             }
-            pinned => {
-                // A draft without a key is not a first meeting when the saved connection has one.
-                let on_file = pinned
-                    .clone()
-                    .or_else(|| saved_host_key(existing, &ssh.host, ssh.port));
+            _ => {
                 let same = on_file.as_ref() == Some(&seen.fingerprint);
                 let known = on_file.filter(|_| !same);
                 let message = if same {
@@ -467,6 +492,9 @@ impl Service {
         self.compare_identity(valid, existing, &identity.fingerprint, found);
         found.begin(CheckStepKind::AgentAccess);
         Self::check_agent_access(session, found);
+        if valid.server().is_some() {
+            found.learn(|progress| progress.account_creation = creation_of(session));
+        }
     }
 
     async fn read_catalog(&self, session: &mut dyn Session, found: &Findings) {

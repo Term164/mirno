@@ -69,6 +69,17 @@ pub(crate) enum PageLookup {
     OutOfRange,
 }
 
+/// A page as it is kept, before anything of it is copied.
+enum Read<'a> {
+    Page {
+        first_row: u32,
+        rows: &'a [Vec<Cell>],
+    },
+    Expired,
+    Unknown,
+    OutOfRange,
+}
+
 pub(crate) enum ValueLookup {
     Found(String),
     /// The cell is cut, and its whole text of this many bytes was not kept.
@@ -185,30 +196,17 @@ impl ResultStore {
     }
 
     pub(crate) fn get_page(&self, id: &ResultId, sequence: u32) -> PageLookup {
-        let mut inner = self.inner.guard();
-        let Some(meta) = inner.metas.get(id) else {
-            return PageLookup::Unknown;
-        };
-        let Some(page_meta) = meta.pages.get(&sequence) else {
-            return PageLookup::OutOfRange;
-        };
-        let first_row = page_meta.first_row;
-        let key = (id.clone(), sequence);
-        inner.tick += 1;
-        let tick = inner.tick;
-        let Some(stored) = inner.pages.get_mut(&key) else {
-            return PageLookup::Expired;
-        };
-        let old_tick = std::mem::replace(&mut stored.tick, tick);
-        let rows = stored.rows.as_ref().clone();
-        inner.lru.remove(&old_tick);
-        inner.lru.insert(tick, key);
-        PageLookup::Found(ResultPage {
-            result_id: id.clone(),
-            sequence,
-            first_row,
-            rows,
-        })
+        match self.inner.guard().read(id, sequence) {
+            Read::Page { first_row, rows } => PageLookup::Found(ResultPage {
+                result_id: id.clone(),
+                sequence,
+                first_row,
+                rows: rows.to_vec(),
+            }),
+            Read::Expired => PageLookup::Expired,
+            Read::Unknown => PageLookup::Unknown,
+            Read::OutOfRange => PageLookup::OutOfRange,
+        }
     }
 
     /// The whole text of a cell that is cut in its page. The row is counted over the whole result.
@@ -238,11 +236,12 @@ impl ResultStore {
 
     /// One row, counted over the whole result. `None` when it is not kept or never was.
     pub(crate) fn row(&self, id: &ResultId, index: u32) -> Option<Vec<Cell>> {
-        let (sequence, at) = self.inner.guard().locate(id, index)?;
-        let PageLookup::Found(page) = self.get_page(id, sequence) else {
+        let mut inner = self.inner.guard();
+        let (sequence, at) = inner.locate(id, index)?;
+        let Read::Page { rows, .. } = inner.read(id, sequence) else {
             return None;
         };
-        page.rows.into_iter().nth(at)
+        rows.get(at).cloned()
     }
 
     /// Every page in order. `None` when one of them is gone.
@@ -275,6 +274,28 @@ impl ResultStore {
 }
 
 impl Inner {
+    /// One page, which now counts as the last one that was used.
+    fn read(&mut self, id: &ResultId, sequence: u32) -> Read<'_> {
+        let Some(meta) = self.metas.get(id) else {
+            return Read::Unknown;
+        };
+        let Some(PageMeta { first_row }) = meta.pages.get(&sequence).cloned() else {
+            return Read::OutOfRange;
+        };
+        let key = (id.clone(), sequence);
+        let Some(stored) = self.pages.get_mut(&key) else {
+            return Read::Expired;
+        };
+        self.tick += 1;
+        self.lru
+            .remove(&std::mem::replace(&mut stored.tick, self.tick));
+        self.lru.insert(self.tick, key);
+        Read::Page {
+            first_row,
+            rows: &stored.rows,
+        }
+    }
+
     /// The page of a row that is counted over the whole result, and its place in that page.
     fn locate(&self, id: &ResultId, row: u32) -> Option<(u32, usize)> {
         let pages = &self.metas.get(id)?.pages;

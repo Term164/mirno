@@ -1,18 +1,20 @@
 //! Claude Code, through its documented print mode with JSON lines in both directions.
 
+mod models;
 mod stream;
 
 use super::{
-    Surroundings, briefing,
+    LiveProgram, Surroundings, briefing,
     gate::Gate,
-    installation::Installation,
+    installation::{Found, Installation, ModelChoice},
     process::Running,
     session::{Speech, conclude, say, until_stopped},
     trouble::failed,
+    unavailable,
 };
-use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
+use crate::{Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
-use mirno_contracts::{ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults};
+use mirno_contracts::{ProviderModel, ProviderStatus, ServiceError, TurnOutcome, defaults};
 use mirno_link::{KEY_VARIABLE, Pass, SOCKET_VARIABLE};
 use serde::Deserialize;
 use serde_json::json;
@@ -40,8 +42,15 @@ struct SignIn {
     logged_in: bool,
 }
 
+fn name() -> &'static str {
+    &defaults().agents.claude_code.name
+}
+
 fn unverified() -> ServiceError {
-    failed("Claude Code answered before it said which tools it has.")
+    failed(format!(
+        "{} answered before it said which tools it has.",
+        name()
+    ))
 }
 
 /// How long one tool call may take: a person may have to allow it, and then it runs. Questions
@@ -56,6 +65,30 @@ fn tool_timeout_ms() -> u64 {
     asking
         .saturating_add(limits.agent.timeout_ms)
         .saturating_add(limits.metadata.timeout_ms.saturating_mul(2))
+}
+
+/// Everything that makes a session Mirno's: no tools of its own, no settings, servers or skills of
+/// the person, nothing saved, and no question that nobody would answer.
+fn bare_session() -> Vec<OsString> {
+    [
+        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--tools",
+        "",
+        "--restricted",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--permission-mode",
+        "dontAsk",
+    ]
+    .map(OsString::from)
+    .to_vec()
 }
 
 impl ClaudeCode {
@@ -74,56 +107,28 @@ impl ClaudeCode {
         self
     }
 
-    async fn status(&self) -> ProviderStatus {
-        let ready = self.surroundings.ready().map(|(_, folder)| folder);
-        let (found, folder) = match self.installation.probe(ready).await {
-            Ok(probed) => probed,
-            Err(status) => return status,
-        };
-        let arguments = ["auth", "status", "--json"].map(OsString::from).to_vec();
-        let asking = self
+    /// Asks which models there are. It can answer without a list, with the model it would choose
+    /// itself, so there is no error.
+    async fn list_models(&self, found: &Found, folder: &Path) -> Vec<ProviderModel> {
+        let launch = self
             .installation
-            .launch(&found.program, folder, arguments)
-            .ask();
-        let version = found.version.clone();
-        match asking
-            .await
-            .map(|text| serde_json::from_str::<SignIn>(&text))
-        {
-            Ok(Ok(SignIn { logged_in: true })) => ProviderStatus::Ready { version },
-            Ok(Ok(SignIn { logged_in: false })) => ProviderStatus::NotAuthenticated { version },
-            _ => self.installation.unclear("whether you are signed in"),
+            .launch(&found.program, folder, bare_session());
+        let printed = launch.ask_with(&models::question()).await;
+        let models = printed.map(|text| models::read(&text)).unwrap_or_default();
+        if models.is_empty() {
+            tracing::warn!("Claude Code did not list its models");
         }
+        models
     }
 
-    /// Everything that makes the session Mirno's: no tools of its own, no settings, servers or
-    /// skills of the person, nothing saved, and no question that nobody would answer.
-    fn arguments(&self, prompt: &Prompt, model: Option<&str>) -> Vec<OsString> {
+    fn arguments(&self, prompt: &Prompt, model: &ModelChoice) -> Vec<OsString> {
         let servers = json!({ "mcpServers": { server(): {
             "type": "stdio",
             "command": self.surroundings.gateway.tool_server(),
             "args": [],
             "timeout": tool_timeout_ms(),
         }}});
-        let mut arguments: Vec<OsString> = [
-            "--print",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--include-partial-messages",
-            "--verbose",
-            "--tools",
-            "",
-            "--restricted",
-            "--strict-mcp-config",
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            "--permission-mode",
-            "dontAsk",
-        ]
-        .map(OsString::from)
-        .to_vec();
+        let mut arguments = bare_session();
         arguments.extend([
             "--mcp-config".into(),
             servers.to_string().into(),
@@ -132,8 +137,11 @@ impl ClaudeCode {
             "--system-prompt".into(),
             briefing::instructions(prompt).into(),
         ]);
-        if let Some(model) = model {
-            arguments.extend(["--model".into(), model.into()]);
+        let chosen = [("--model", &model.id), ("--effort", &model.effort)];
+        for (flag, value) in chosen {
+            if let Some(value) = value {
+                arguments.extend([flag.into(), value.into()]);
+            }
         }
         arguments
     }
@@ -141,7 +149,7 @@ impl ClaudeCode {
     fn start(
         &self,
         prompt: &Prompt,
-        model: Option<&str>,
+        model: &ModelChoice,
         folder: &Path,
         pass: &Pass,
     ) -> Result<Running, ServiceError> {
@@ -154,7 +162,7 @@ impl ClaudeCode {
         ];
         let running = launch.start().map_err(|error| {
             tracing::warn!(%error, "Claude Code did not start");
-            failed("Claude Code could not be started.")
+            failed(format!("{} could not be started.", name()))
         })?;
         if let Some(group) = running.group() {
             pass.hand_to(group);
@@ -176,14 +184,14 @@ async fn next_line(
     } else {
         tokio::time::timeout_at(deadline, running.hear())
             .await
-            .map_err(|_| failed("Claude Code did not start in time."))?
+            .map_err(|_| failed(format!("{} did not start in time.", name())))?
     };
     heard.map_err(broken)
 }
 
 fn broken(error: std::io::Error) -> ServiceError {
     tracing::warn!(%error, "the link to Claude Code broke");
-    failed("Claude Code stopped unexpectedly.")
+    failed(format!("{} stopped unexpectedly.", name()))
 }
 
 /// Asks the question and passes the answer on until the program is done or a person stops it.
@@ -209,9 +217,7 @@ async fn converse(
             }
             Heard::NotIsolated(error) => return Err(error),
             Heard::Finished(outcome) => {
-                return Ok(
-                    outcome.map_err(|trouble| trouble.explain(&defaults().agents.claude_code.name))
-                );
+                return Ok(outcome.map_err(|trouble| trouble.explain(name())));
             }
             Heard::ToolAnnounced if gate.is_trusted() => {
                 gate.announce();
@@ -230,39 +236,54 @@ async fn converse(
         }
         say(events, text).await?;
     }
-    Err(failed("Claude Code stopped before it was done."))
+    Err(failed(format!("{} stopped before it was done.", name())))
 }
 
 #[async_trait]
-impl AgentProvider for ClaudeCode {
-    fn at_start(&self) -> Option<Provider> {
-        Some(self.installation.described(ProviderStatus::Checking))
+impl LiveProgram for ClaudeCode {
+    fn installation(&self) -> &Installation {
+        &self.installation
     }
 
-    fn program_choice(&self) -> Option<&ProgramChoice> {
-        self.installation.choice()
+    async fn status(&self) -> ProviderStatus {
+        let ready = self.surroundings.ready().map(|(_, folder)| folder);
+        let (found, folder) = match self.installation.probe(ready).await {
+            Ok(probed) => probed,
+            Err(status) => return status,
+        };
+        let arguments = ["auth", "status", "--json"].map(OsString::from).to_vec();
+        let asking = self
+            .installation
+            .launch(&found.program, folder, arguments)
+            .ask();
+        let version = found.version.clone();
+        match asking
+            .await
+            .map(|text| serde_json::from_str::<SignIn>(&text))
+        {
+            Ok(Ok(SignIn { logged_in: true })) => {
+                let models = self.list_models(&found, folder).await;
+                self.installation.set_models(models);
+                ProviderStatus::Ready { version }
+            }
+            Ok(Ok(SignIn { logged_in: false })) => ProviderStatus::NotAuthenticated { version },
+            _ => self.installation.unclear("whether you are signed in"),
+        }
     }
 
-    async fn discover(&self) -> Provider {
-        self.installation.described(self.status().await)
-    }
-
-    async fn prompt(
+    async fn answer(
         &self,
         prompt: Prompt,
+        model: ModelChoice,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
-        let (link, folder) = self
-            .surroundings
-            .ready()
-            .map_err(|reason| ServiceError::new(ErrorCode::ProviderUnavailable, reason))?;
-        let model = self.installation.model_for(prompt.model.as_ref())?;
+        let (link, folder) = self.surroundings.ready().map_err(unavailable)?;
         let patience = Duration::from_millis(defaults().agents.announce_wait_ms);
         let gate = Arc::new(Gate::new(tools, patience));
         let pass = link.admit(gate.clone());
-        let mut running = self.start(&prompt, model.as_deref(), folder, &pass)?;
+        let mut running = self.start(&prompt, &model, folder, &pass)?;
         let end = until_stopped(stop, converse(&mut running, &prompt, &gate, &events)).await;
         // The key goes first, so nothing is read while the program takes its time to leave.
         pass.end().await;

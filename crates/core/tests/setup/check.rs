@@ -98,6 +98,34 @@ async fn a_slow_server_ends_the_check_with_the_steps_so_far() {
     );
 }
 
+/// An SSH host may take its time to let someone in. Reading a table list may not.
+#[tokio::test]
+async fn connecting_may_take_longer_than_a_question_about_the_database() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    h.connector.limit_ms.store(5_000, Ordering::SeqCst);
+    h.connector.delay_ms.store(600, Ordering::SeqCst);
+    let p = project(&h, "Mine").await;
+    let report = check(&h, draft(&p, "A"), keep()).await;
+    assert_eq!(report.outcome, CheckOutcome::Connected);
+}
+
+#[tokio::test]
+async fn the_ssh_host_is_asked_for_the_key_that_is_on_file() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let pinned = ssh_draft(&p, Some(TestProbe::FINGERPRINT));
+    check(&h, pinned.clone(), keep()).await;
+    let (c, _, _) = save(&h, pinned, keep()).await.unwrap();
+    check(&h, edit(&c, ssh_draft(&p, None)), keep()).await;
+    let on_file = Some(TestProbe::FINGERPRINT.to_owned());
+    assert_eq!(
+        *h.probe.pins.lock().unwrap(),
+        vec![on_file.clone(), on_file]
+    );
+}
+
 /// A file on a disk that does not answer. The runtime has one thread for file work and it is taken,
 /// so the question about the file never gets an answer.
 #[test]

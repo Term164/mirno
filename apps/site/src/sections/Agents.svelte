@@ -25,11 +25,13 @@
     <h2>Agents ask first.</h2>
     <p>
       Mirno starts the Claude Code or Codex you have installed and signed in to. It sells no tokens
-      and never reads your sign-in. No agent? The client works without one.
+      and never reads your sign-in. No agent? The client works without one. Codex is built in, but
+      has not answered a real question in Mirno yet.
     </p>
     <p>
       Before an agent reads, you see which tables it wants and whether rows go to a remote model.
-      You can hide columns, and take the access back.
+      You can hide columns, and take the access back. For a local database it asks once in a
+      conversation, or not at all if you say so.
     </p>
     <p>
       It reads through a connection that cannot write, one statement at a time, with at most {timeoutMs /
@@ -67,7 +69,7 @@
     <Shot
       name="access"
       drawn="352px"
-      alt="A simulated agent asks for access to Production, which is read only. It wants to read the definition of the table accounts and run read-only queries. The column recovery_code is always hidden, and other columns can be hidden with a checkbox. The buttons are Deny and Allow."
+      alt="A simulated agent asks for access to Production, which is read only. It wants to read the definition of the table accounts and run read-only queries. The column recovery_code is always hidden, and more columns can be chosen to hide. The buttons are Deny and Allow."
       caption="The question an agent has to ask first. This simulated one stays on your computer. For Claude Code and Codex it says that a remote model is used."
     />
   </div>

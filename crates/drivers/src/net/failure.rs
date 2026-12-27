@@ -127,6 +127,13 @@ pub(super) fn ssh_login_refused() -> DriverError {
     ssh_failed("The SSH host refused the login. Check the user name and the key.")
 }
 
+/// The agent holds more keys than a host lets anyone try.
+pub(super) fn ssh_login_refused_after(tried: usize, held: usize) -> DriverError {
+    ssh_failed(format!(
+        "The SSH host refused the login. Mirno tried the first {tried} of the {held} keys in the SSH agent. Choose a key file instead."
+    ))
+}
+
 pub(super) fn ssh_cannot_reach_server() -> DriverError {
     ssh_failed(
         "The SSH host could not reach the database. Check the host name and port as the SSH host sees them.",
@@ -139,6 +146,12 @@ pub(super) fn key_file_unreadable() -> DriverError {
 
 pub(super) fn key_file_unsupported() -> DriverError {
     ssh_failed("The SSH key file is not a private key that Mirno can use.")
+}
+
+pub(super) fn key_encryption_unsupported() -> DriverError {
+    ssh_failed(
+        "The SSH key file is encrypted in an old format that Mirno cannot read. Save the key again with ssh-keygen -p.",
+    )
 }
 
 pub(super) fn passphrase_needed() -> DriverError {
@@ -302,7 +315,9 @@ mod tests {
             ssh_login_refused(),
             ssh_cannot_reach_server(),
             key_file_unreadable(),
+            ssh_login_refused_after(5, 7),
             key_file_unsupported(),
+            key_encryption_unsupported(),
             passphrase_needed(),
             passphrase_wrong(),
             agent_not_running(),

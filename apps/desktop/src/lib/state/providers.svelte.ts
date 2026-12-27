@@ -1,4 +1,4 @@
-import type { MirnoClient, Provider } from "@mirno/contracts";
+import type { MirnoClient, Provider, ProviderModel } from "@mirno/contracts";
 import { prefs } from "../prefs.svelte";
 import type { StateHost } from "./host";
 
@@ -29,12 +29,15 @@ export class ProvidersState {
     return this.list.find((p) => p.status.kind === "ready") ?? this.list[0] ?? null;
   }
 
-  get model(): string | null {
-    const provider = this.selected;
-    if (!provider) return null;
-    return prefs.model && provider.models.includes(prefs.model)
-      ? prefs.model
-      : (provider.models[0] ?? null);
+  /** The model the person chose, else the one the program would choose. Null when it lists none. */
+  get model(): ProviderModel | null {
+    const models = this.selected?.models ?? [];
+    return models.find((model) => model.id === prefs.model) ?? models[0] ?? null;
+  }
+
+  /** The level the person chose, if the model has it. Null leaves it to the program. */
+  get effort(): string | null {
+    return prefs.effort && this.model?.efforts.includes(prefs.effort) ? prefs.effort : null;
   }
 
   /** Takes in a provider as the service now describes it. */

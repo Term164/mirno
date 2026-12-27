@@ -4,23 +4,37 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { createServer, defineConfig, type Plugin, type ViteDevServer } from "vite";
+import defaults from "../../config/defaults.json" with { type: "json" };
 import settings from "../../config/site.json" with { type: "json" };
+import installer from "../desktop/src-tauri/tauri.bundle.conf.json" with { type: "json" };
+import own from "./package.json" with { type: "json" };
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 /**
- * What the pages know about where they are. `MIRNO_SITE_REPOSITORY=public` or `private` shows the
- * other state without a change to the settings.
+ * What the pages know about where they are. `private`: nothing links to the repository. `public`:
+ * it can be read and built. `released`: a version can be downloaded. `MIRNO_SITE_STATE` shows
+ * another state without a change to the settings.
  */
-const wanted = process.env["MIRNO_SITE_REPOSITORY"];
-if (wanted !== undefined && wanted !== "public" && wanted !== "private")
-  throw new Error(`MIRNO_SITE_REPOSITORY is public or private, not ${wanted}`);
+const STATES = ["private", "public", "released"];
+const { name, repository } = defaults.product;
+const released = settings.released as string | null;
+const settled = released !== null ? "released" : repository.public ? "public" : "private";
+const state = process.env["MIRNO_SITE_STATE"] ?? settled;
+if (!STATES.includes(state))
+  throw new Error(`MIRNO_SITE_STATE is one of ${STATES.join(", ")}, not ${state}`);
+const version = released ?? own.version;
 const site = {
   address: settings.address,
-  repository: {
-    ...settings.repository,
-    public: wanted === undefined ? settings.repository.public : wanted === "public",
-  },
+  repository: { ...repository, public: state !== "private" },
+  download:
+    state === "released"
+      ? {
+          version,
+          url: `${repository.url}/releases/download/v${version}/${name}_${version}_aarch64.dmg`,
+          system: `macOS ${parseInt(installer.bundle.macOS.minimumSystemVersion, 10)} or later`,
+        }
+      : null,
 };
 const define = { __SITE__: JSON.stringify(site) };
 /** The packages of the workspace are source, which Node cannot load by itself. */

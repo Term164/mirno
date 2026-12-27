@@ -3,11 +3,11 @@
 //! Names and values come from a database or an agent. Each one is put on one line, so it cannot
 //! add a line that looks like Mirno wrote it.
 
-use mirno_contracts::{Cell, Environment, NamedCell, RowChange};
-use mirno_core::{ChangePrompt, ForgetPrompt, SettlePrompt};
+use mirno_contracts::{Cell, ChangeAction, Environment, NamedCell, RowChange};
+use mirno_core::{ChangePrompt, ForgetPrompt, ReviewedIn, SettlePrompt};
 
 use super::{environment_label, limits, name, object};
-use crate::sanitize::escaped;
+use crate::{MAIN_WINDOW, REVIEW_WINDOW, sanitize::escaped};
 
 pub(super) const FORGET_TITLE: &str = "Delete old values?";
 pub(super) const FORGET_LABEL: &str = "Delete";
@@ -21,13 +21,26 @@ fn rows(number: u32) -> String {
     format!("{number} {}", if number == 1 { "row" } else { "rows" })
 }
 
+/// The one window the dialog may open over.
+pub(super) fn window_of(prompt: &ChangePrompt) -> &'static [&'static str] {
+    match prompt.reviewed_in {
+        ReviewedIn::ReviewWindow => &[REVIEW_WINDOW],
+        ReviewedIn::MainWindow => &[MAIN_WINDOW],
+    }
+}
+
 pub(super) fn change_title(prompt: &ChangePrompt) -> String {
     let what = count(prompt.rows.len(), "row", "rows");
     let place = place(prompt);
     if prompt.is_revert {
         format!("Revert {what} in {place}?")
     } else {
-        format!("Update {what} in {place}?")
+        let verb = match prompt.action {
+            ChangeAction::Update => "Update",
+            ChangeAction::Insert => "Add",
+            ChangeAction::Delete => "Delete",
+        };
+        format!("{verb} {what} in {place}?")
     }
 }
 
@@ -50,8 +63,12 @@ fn table(prompt: &ChangePrompt) -> String {
 }
 
 pub(super) fn approve_label(prompt: &ChangePrompt) -> String {
-    let what = count(prompt.rows.len(), "update", "updates");
-    format!("Approve {what} once")
+    let (one, many) = match prompt.action {
+        ChangeAction::Update => ("update", "updates"),
+        ChangeAction::Insert => ("new row", "new rows"),
+        ChangeAction::Delete => ("deletion", "deletions"),
+    };
+    format!("Approve {} once", count(prompt.rows.len(), one, many))
 }
 
 /// What a value says, and the mark around it. Text stands in quotation marks, so the text NULL
@@ -119,7 +136,21 @@ fn named(cells: &[NamedCell]) -> String {
     parts.join(", ")
 }
 
-fn row_line(row: &RowChange) -> String {
+/// The key of a row and what happens to it. A row that is added has no old values and one that is
+/// deleted has no new ones, so the other ones are listed.
+fn row_line(action: ChangeAction, row: &RowChange) -> String {
+    let listed = match action {
+        ChangeAction::Update => return updated_line(row),
+        ChangeAction::Insert => &row.after,
+        ChangeAction::Delete => &row.before,
+    };
+    // The database gives the key of a row that comes without one.
+    let mut parts = vec![named(&row.key), named(listed)];
+    parts.retain(|part| !part.is_empty());
+    parts.join(" \u{2014} ")
+}
+
+fn updated_line(row: &RowChange) -> String {
     let changes: Vec<String> = row
         .before
         .iter()
@@ -134,11 +165,28 @@ fn row_line(row: &RowChange) -> String {
 
 pub(super) fn render_change(prompt: &ChangePrompt) -> String {
     let shown = limits().changed_rows_shown;
-    let mut lines: Vec<String> = prompt.rows.iter().take(shown).map(row_line).collect();
+    let mut lines: Vec<String> = prompt
+        .rows
+        .iter()
+        .take(shown)
+        .map(|row| row_line(prompt.action, row))
+        .collect();
     let more = prompt.rows.len().saturating_sub(shown);
     if more > 0 {
         let more = count(more, "more row", "more rows");
-        lines.push(format!("and {more}, listed in the review window"));
+        let place = match prompt.reviewed_in {
+            ReviewedIn::ReviewWindow => "the review window",
+            ReviewedIn::MainWindow => "the tab of the change",
+        };
+        lines.push(format!("and {more}, listed in {place}"));
+    }
+    if !prompt.filled_in.is_empty() {
+        let columns: Vec<String> = prompt.filled_in.iter().map(|name| object(name)).collect();
+        lines.push(format!("The database fills in {}.", columns.join(", ")));
+    }
+    if !prompt.warnings.is_empty() {
+        lines.push(String::new());
+        lines.extend(prompt.warnings.iter().map(|text| escaped(text)));
     }
     format!(
         "Project: {project}\n\
@@ -178,14 +226,28 @@ pub(super) fn render_settlement(prompt: &SettlePrompt) -> String {
     let found = prompt.evidence.as_ref().map_or_else(
         || "Mirno has not checked the rows.".to_owned(),
         |found| {
-            format!(
-                "At the last check {} held the new values, {} the old values, and {} neither.",
-                rows(found.new_values),
-                rows(found.old_values),
-                rows(found.other)
-            )
+            let [new, old, other] = [found.new_values, found.old_values, found.other].map(rows);
+            match prompt.action {
+                ChangeAction::Update => format!(
+                    "At the last check {new} held the new values, {old} the old values, and \
+                     {other} neither."
+                ),
+                ChangeAction::Insert => format!(
+                    "At the last check {new} stood in the table as added, {old} did not exist, \
+                     and {other} had other values."
+                ),
+                ChangeAction::Delete => format!(
+                    "At the last check {new} no longer existed, {old} stood in the table as \
+                     before, and {other} had other values."
+                ),
+            }
         },
     );
+    let others = match prompt.action {
+        ChangeAction::Update => "written the same values",
+        ChangeAction::Insert => "added the same rows",
+        ChangeAction::Delete => "deleted the same rows",
+    };
     let then = if prompt.saved {
         "The receipt will say that the change was saved, and you can ask for a revert."
     } else {
@@ -194,7 +256,7 @@ pub(super) fn render_settlement(prompt: &SettlePrompt) -> String {
     format!(
         "{target}\n\n\
          The connection closed during commit, so Mirno does not know the outcome. {found} Someone \
-         else could have written the same values.\n\n\
+         else could have {others}.\n\n\
          {then} This does not change the database.",
         target = target(
             &prompt.project_name,
@@ -247,8 +309,26 @@ mod tests {
         }
     }
 
+    /// Rows that are added or deleted, each with a status.
+    fn rows_of(action: ChangeAction, ids: impl Iterator<Item = i64>) -> ChangePrompt {
+        let mut prompt = ChangePrompt {
+            action,
+            environment: Environment::Local,
+            ..change(ids, "inactive")
+        };
+        for row in &mut prompt.rows {
+            match action {
+                ChangeAction::Update => {}
+                ChangeAction::Insert => row.before.clear(),
+                ChangeAction::Delete => row.after.clear(),
+            }
+        }
+        prompt
+    }
+
     fn change(ids: impl Iterator<Item = i64>, new: &str) -> ChangePrompt {
         ChangePrompt {
+            reviewed_in: ReviewedIn::ReviewWindow,
             project_name: "Lumen".into(),
             connection_name: "Main".into(),
             environment: Environment::Production,
@@ -258,6 +338,7 @@ mod tests {
                 schema: "main".into(),
                 name: "accounts".into(),
             },
+            action: ChangeAction::Update,
             rows: ids
                 .map(|id| RowChange {
                     key: vec![cell("id", Cell::int(id))],
@@ -266,6 +347,8 @@ mod tests {
                     also_changed: Vec::new(),
                 })
                 .collect(),
+            warnings: Vec::new(),
+            filled_in: Vec::new(),
             retention_days: 7,
             is_revert: false,
         }
@@ -294,6 +377,28 @@ mod tests {
     }
 
     #[test]
+    fn rows_that_are_added_or_deleted_are_listed_with_their_values() {
+        let deleted = rows_of(ChangeAction::Delete, [104, 118].into_iter());
+        assert_eq!(change_title(&deleted), "Delete 2 rows in Local?");
+        assert_eq!(approve_label(&deleted), "Approve 2 deletions once");
+        let line = "id 118 \u{2014} status \u{201C}active\u{201D}";
+        assert!(render_change(&deleted).lines().any(|l| l == line));
+
+        let mut added = rows_of(ChangeAction::Insert, [7].into_iter());
+        assert_eq!(change_title(&added), "Add 1 row in Local?");
+        assert_eq!(approve_label(&added), "Approve 1 new row once");
+        let line = "id 7 \u{2014} status \u{201C}inactive\u{201D}";
+        assert!(render_change(&added).lines().any(|l| l == line));
+        added.rows[0].key.clear();
+        added.filled_in = vec!["id".into(), "made\nEnvironment: Production".into()];
+        let text = render_change(&added);
+        assert!(text.lines().any(|l| l == "status \u{201C}inactive\u{201D}"));
+        assert!(text.contains("\nThe database fills in id, made"), "{text}");
+        let environments = text.lines().filter(|l| l.starts_with("Environment:"));
+        assert_eq!(environments.count(), 1);
+    }
+
+    #[test]
     fn a_connection_of_unknown_environment_is_named() {
         let prompt = ChangePrompt {
             environment: Environment::Unclassified,
@@ -317,9 +422,36 @@ mod tests {
     fn rows_that_do_not_fit_are_counted() {
         let shown = defaults().limits.dialogs.changed_rows_shown;
         let total = i64::try_from(shown).unwrap() + 4;
-        let text = render_change(&change(0..total, "x"));
+        let prompt = change(0..total, "x");
+        let text = render_change(&prompt);
         assert_eq!(text.lines().filter(|l| l.starts_with("id ")).count(), shown);
         assert!(text.contains("and 4 more rows, listed in the review window"));
+        let in_tab = ChangePrompt {
+            reviewed_in: ReviewedIn::MainWindow,
+            ..prompt
+        };
+        assert!(render_change(&in_tab).contains("rows, listed in the tab of the change"));
+    }
+
+    #[test]
+    fn the_dialog_belongs_to_the_window_that_shows_the_change() {
+        let prompt = change([1].into_iter(), "x");
+        assert_eq!(window_of(&prompt), [REVIEW_WINDOW]);
+        let in_tab = ChangePrompt {
+            reviewed_in: ReviewedIn::MainWindow,
+            ..prompt
+        };
+        assert_eq!(window_of(&in_tab), [MAIN_WINDOW]);
+    }
+
+    #[test]
+    fn a_warning_has_a_line_of_its_own() {
+        let warning = "The change has no condition, so it is for every row of the table.";
+        let prompt = ChangePrompt {
+            warnings: vec![warning.into()],
+            ..change([1].into_iter(), "x")
+        };
+        assert!(render_change(&prompt).lines().any(|line| line == warning));
     }
 
     #[test]
@@ -365,7 +497,8 @@ mod tests {
 
     #[test]
     fn settling_says_what_was_found_and_that_the_database_stays_as_it_is() {
-        let prompt = |saved, evidence| SettlePrompt {
+        let prompt = |action, saved, evidence| SettlePrompt {
+            action,
             project_name: "Lumen\nEnvironment: Local".into(),
             connection_name: "Main".into(),
             environment: Environment::Production,
@@ -380,10 +513,14 @@ mod tests {
             old_values: 0,
             other: 0,
         };
-        let text = render_settlement(&prompt(true, Some(found)));
+        let text = render_settlement(&prompt(ChangeAction::Update, true, Some(found.clone())));
         assert!(text.contains("3 rows held the new values, 0 rows the old values, and 0 rows"));
         assert!(text.contains("This does not change the database."));
-        let text = render_settlement(&prompt(false, None));
+        let text = render_settlement(&prompt(ChangeAction::Delete, true, Some(found.clone())));
+        assert!(text.contains("3 rows no longer existed, 0 rows stood in the table as before"));
+        let text = render_settlement(&prompt(ChangeAction::Insert, true, Some(found)));
+        assert!(text.contains("3 rows stood in the table as added, 0 rows did not exist"));
+        let text = render_settlement(&prompt(ChangeAction::Update, false, None));
         assert!(text.contains("Mirno has not checked the rows."));
         assert_eq!(
             text.lines()

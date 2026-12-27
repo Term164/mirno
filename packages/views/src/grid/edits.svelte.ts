@@ -4,6 +4,7 @@ import { copyText } from "../format/cell";
 import {
   BINARY,
   CHECKING_EDITING,
+  EDITS_BEFORE_DELETING,
   MIXED_LINE_BREAKS,
   NOT_LOADED,
   NOT_SHOWN_IN_FULL,
@@ -23,6 +24,8 @@ export interface GridEditing {
   /** What the service says about this result. `null` until it answered. */
   rules: ResultEditing | null;
   edits: CellEdits;
+  /** Asks for the deletion of rows, counted from zero over the whole result. It is reviewed first. */
+  onDelete?: ((rows: readonly number[]) => void) | undefined;
 }
 
 const LINE_BREAK = /\r\n|\r|\n/g;
@@ -106,6 +109,14 @@ export class CellEdits {
         source.rowAt(index)?.map((cell, col) => this.shown(index, col, cell) ?? cell),
     };
   }
+}
+
+/** Why rows cannot be deleted, or `null` when they can. */
+export function whyNotDeleted({ rules, edits }: GridEditing): string | null {
+  if (!rules) return CHECKING_EDITING;
+  if (rules.kind === "readOnly") return rules.reason;
+  if (rules.rows.kind === "refused") return rules.rows.reason;
+  return edits.count > 0 ? EDITS_BEFORE_DELETING : null;
 }
 
 /** Why a cell cannot be edited, or `null` when it can. */

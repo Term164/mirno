@@ -7,17 +7,18 @@ mod calls;
 mod wire;
 
 use super::{
-    Surroundings, briefing,
-    installation::Installation,
+    LiveProgram, Surroundings, briefing,
+    installation::{Installation, ModelChoice},
     process::Running,
     session::{Speech, conclude, say, until_stopped},
     trouble::failed,
+    unavailable,
 };
-use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
+use crate::{Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
 use calls::Calls;
 use mirno_contracts::{
-    ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults, tool_definitions,
+    ErrorCode, ProviderModel, ProviderStatus, ServiceError, TurnOutcome, defaults, tool_definitions,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -53,7 +54,30 @@ struct Models {
 #[serde(rename_all = "camelCase")]
 struct Model {
     model: String,
+    display_name: String,
+    #[serde(default)]
+    description: String,
     is_default: bool,
+    #[serde(default)]
+    supported_reasoning_efforts: Vec<Effort>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Effort {
+    reasoning_effort: String,
+}
+
+impl From<Model> for ProviderModel {
+    fn from(model: Model) -> Self {
+        let efforts = model.supported_reasoning_efforts.into_iter();
+        Self {
+            id: model.model,
+            name: model.display_name,
+            description: Some(model.description).filter(|text| !text.is_empty()),
+            efforts: efforts.map(|effort| effort.reasoning_effort).collect(),
+        }
+    }
 }
 
 /// How a session began. What a version does not tell counts as not isolated.
@@ -215,13 +239,15 @@ impl Session {
     async fn converse(
         &mut self,
         prompt: &Prompt,
-        thread: &str,
+        (thread, effort): (&str, Option<String>),
         calls: &mut Calls,
         events: &mpsc::Sender<ProviderEvent>,
     ) -> Result<(), ServiceError> {
         let question = json!({
             "threadId": thread,
             "input": [{ "type": "text", "text": briefing::message(prompt) }],
+            // Without one, the choice is that of Codex.
+            "effort": effort,
         });
         let asked = self.request("turn/start", question).await?;
         let mut speech = Speech::default();
@@ -288,6 +314,19 @@ impl Codex {
             requests: 0,
         })
     }
+}
+
+/// The models, with the one Codex would choose first.
+fn in_order(mut models: Models) -> Vec<ProviderModel> {
+    models.data.sort_by_key(|model| !model.is_default);
+    models.data.into_iter().map(ProviderModel::from).collect()
+}
+
+#[async_trait]
+impl LiveProgram for Codex {
+    fn installation(&self) -> &Installation {
+        &self.installation
+    }
 
     async fn status(&self) -> ProviderStatus {
         let folder = self.surroundings.folder();
@@ -328,50 +367,25 @@ impl Codex {
         session.running.finish().await;
         status
     }
-}
 
-/// The names, with the one Codex would choose first.
-fn in_order(mut models: Models) -> Vec<String> {
-    models.data.sort_by_key(|model| !model.is_default);
-    models.data.into_iter().map(|model| model.model).collect()
-}
-
-#[async_trait]
-impl AgentProvider for Codex {
-    fn at_start(&self) -> Option<Provider> {
-        Some(self.installation.described(ProviderStatus::Checking))
-    }
-
-    fn program_choice(&self) -> Option<&ProgramChoice> {
-        self.installation.choice()
-    }
-
-    async fn discover(&self) -> Provider {
-        let status = self.status().await;
-        self.installation.described(status)
-    }
-
-    async fn prompt(
+    async fn answer(
         &self,
         prompt: Prompt,
+        model: ModelChoice,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
-        let folder = self
-            .surroundings
-            .folder()
-            .map_err(|reason| ServiceError::new(ErrorCode::ProviderUnavailable, reason))?;
-        let model = self.installation.model_for(prompt.model.as_ref())?;
+        let folder = self.surroundings.folder().map_err(unavailable)?;
         let mut session = self.open(&self.installation.program()?, folder)?;
         let mut calls = Calls::new(tools);
         let limit = Duration::from_millis(defaults().agents.start_timeout_ms);
         let end = until_stopped(stop, async {
-            let thread = tokio::time::timeout(limit, session.begin(&prompt, model))
+            let thread = tokio::time::timeout(limit, session.begin(&prompt, model.id))
                 .await
                 .map_err(|_| failed(format!("{} did not start in time.", name())))??;
             session
-                .converse(&prompt, &thread, &mut calls, &events)
+                .converse(&prompt, (&thread, model.effort), &mut calls, &events)
                 .await
                 .map(Ok)
         })

@@ -3,17 +3,19 @@
 use super::{
     account, change, error, limits,
     link::{Abandon, Link, Shared, Sup},
-    run, shadow,
+    new_account, run, shadow,
     transport::Dial,
 };
 use crate::stop::{self, closed};
 use crate::{
-    CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError, DriverEvent,
-    ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope, Resolved, ServerEndpoint,
+    AccountMaker, CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError,
+    DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope, Resolved, ServerEndpoint,
     ServerIdentity, Session, SessionRole, StatementNames, session_capabilities,
 };
 use async_trait::async_trait;
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
+use mirno_contracts::{
+    Capabilities, Capability, CatalogTable, DatabaseObjects, DefinedObject, ErrorCode,
+};
 use std::{
     sync::{Arc, atomic::AtomicBool, atomic::Ordering},
     time::Duration,
@@ -151,7 +153,7 @@ impl SignedIn {
     /// Why no change can be applied on this database, whatever the account.
     pub(super) fn cannot_change(&self) -> Option<&'static str> {
         if !changes_tested(self.version) {
-            Some(limits::CHANGE_VERSION_UNTESTED)
+            Some(&limits::CHANGE_VERSION_UNTESTED)
         } else if !self.is_utf8 {
             Some("This database does not store text as UTF8, so Mirno does not change its data.")
         } else if crate::fingerprint::is_standby(&self.identity.fingerprint) {
@@ -278,6 +280,8 @@ pub(crate) async fn connect(
             Capability::disabled(reason)
         }
     };
+    let maker = (role == SessionRole::Metadata && new_account::may_create(&main.client).await)
+        .then(AccountMaker::default);
     let shared = Shared::new(
         main.client.cancel_token(),
         Arc::clone(&dial),
@@ -290,6 +294,7 @@ pub(crate) async fn connect(
             database: identity.database,
         },
         capabilities: session_capabilities(safe_reads, changes),
+        maker,
         role,
         dial,
         shared,
@@ -304,6 +309,7 @@ pub(crate) async fn connect(
 struct PgSession {
     identity: ServerIdentity,
     capabilities: Capabilities,
+    maker: Option<AccountMaker>,
     role: SessionRole,
     dial: Arc<Dial>,
     shared: Arc<Shared>,
@@ -534,6 +540,10 @@ impl Session for PgSession {
         self.capabilities.clone()
     }
 
+    fn account_maker(&self) -> Option<AccountMaker> {
+        self.maker.clone()
+    }
+
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
         Arc::new(PgCancel {
             shared: Arc::clone(&self.shared),
@@ -585,6 +595,35 @@ impl Session for PgSession {
             kind: Kind::Own,
         };
         self.operate(job, run::catalog).await
+    }
+
+    async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError> {
+        let scope = ReadScope::default();
+        let job = Job {
+            scope: &scope,
+            timeout,
+            sink: None,
+            kind: Kind::Own,
+        };
+        self.operate(job, run::objects).await
+    }
+
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        let scope = ReadScope::default();
+        let job = Job {
+            scope: &scope,
+            timeout,
+            sink: None,
+            kind: Kind::Own,
+        };
+        self.operate(job, async |env, client| {
+            run::definition(env, client, &object).await
+        })
+        .await
     }
 
     async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError> {

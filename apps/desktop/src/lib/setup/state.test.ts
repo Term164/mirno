@@ -19,6 +19,52 @@ describe("loading", () => {
   });
 });
 
+describe("a connection URL", () => {
+  it("does not take typed passwords along to another server", async () => {
+    const { state } = await open();
+    fill(state);
+    state.typeSecret("password", SECRET);
+    state.typeSecret("changePassword", SECRET);
+    expect(state.takeUrl("postgres://reader@other.example.test/shop")).toBe(true);
+    expect(state.values.host).toBe("other.example.test");
+    expect(state.secrets.inputs.password).toEqual({ change: "keep", text: "" });
+    expect(state.secrets.inputs.changePassword).toEqual({ change: "keep", text: "" });
+  });
+
+  it("changes nothing when it cannot be read", async () => {
+    const { state } = await open();
+    fill(state);
+    state.typeSecret("password", SECRET);
+    const { host } = state.values;
+    expect(state.takeUrl("postgres://reader:p@s/x@other.example.test/shop")).toBe(true);
+    expect(state.values.host).toBe(host);
+    expect(state.secrets.inputs.password.text).toBe(SECRET);
+  });
+});
+
+describe("a connection URL that does not fit", () => {
+  it("is refused for another engine than the saved connection has", async () => {
+    const { state } = await open({ draft: existing() });
+    expect(state.takeUrl(`mysql://root:${SECRET}@other.example.test/shop`)).toBe(true);
+    expect(state.values.engine).toBe("postgres");
+    expect(state.values.host).toBe("db.example.test");
+    expect(state.fields.of("host")).toMatch(/engine cannot change/);
+    expect(state.unsaved).toBe(false);
+    expect(state.takeUrl("postgres://reader@other.example.test/shop")).toBe(true);
+    expect(state.values.host).toBe("other.example.test");
+  });
+
+  it("does not hold up a file after the engine was switched", async () => {
+    const { state, transport } = await open();
+    state.values.name = "Billing";
+    state.takeUrl("redis://db.example.test");
+    state.setEngine("sqlite");
+    state.values.sqlitePath = "/data/shop.db";
+    await state.check();
+    expect(sent(transport.requests, "checkDraft")).toHaveLength(1);
+  });
+});
+
 describe("errors", () => {
   it("keeps every input after a failed save", async () => {
     const { state } = await open({
@@ -27,7 +73,7 @@ describe("errors", () => {
     fill(state);
     state.typeSecret("password", SECRET);
     await state.save();
-    expect(state.saveError?.message).toBe("It was not saved.");
+    expect(state.failed?.error.message).toBe("It was not saved.");
     expect(state.values.name).toBe("Billing");
     expect(state.secrets.inputs.password).toEqual({ change: "set", text: SECRET });
     await state.save();
@@ -43,11 +89,11 @@ describe("errors", () => {
     });
     state.values.name = "Renamed";
     await state.save();
-    expect(state.saveError?.code).toBe("CONFLICT");
+    expect(state.failed?.error.code).toBe("CONFLICT");
     expect(state.values.name).toBe("Renamed");
     await state.reload();
     expect(state.values.name).toBe("Billing");
-    expect(state.saveError).toBeNull();
+    expect(state.failed).toBeNull();
   });
 
   it("tells a taken name from a changed connection", async () => {
@@ -59,13 +105,30 @@ describe("errors", () => {
     });
     state.values.name = "Other";
     await state.save();
-    expect(state.saveError?.code).toBe("NAME_TAKEN");
-    expect(state.problem("name")).toMatch(/already has a connection/);
-    expect(focusAsked(state.focusProblem)).toBe(true);
+    expect(state.failed?.error.code).toBe("NAME_TAKEN");
+    expect(state.fields.of("name")).toMatch(/already has a connection/);
+    expect(focusAsked(state.fields.focusFirst)).toBe(true);
     expect(state.reloadOffered).toBe(false);
     // Another name is the fix, and it does not stay blocked.
-    state.clearProblem("name");
+    state.fields.clear("name");
     state.values.name = "Third";
+    await state.save();
+    expect(state.saved).not.toBeNull();
+  });
+
+  it("forgets a taken name when another project is chosen", async () => {
+    const { state } = await open({
+      saveErrors: [
+        { code: "NAME_TAKEN", message: "This project already has a connection called Billing." },
+      ],
+    });
+    fill(state);
+    await state.save();
+    expect(state.fields.of("name")).toMatch(/already has/);
+    state.chooseProject("prj_other");
+    expect(state.values.projectId).toBe("prj_other");
+    expect(state.fields.of("name")).toBeNull();
+    expect(state.failed).toBeNull();
     await state.save();
     expect(state.saved).not.toBeNull();
   });
@@ -90,7 +153,7 @@ describe("errors", () => {
         ? { kind: "error", error: { code: "CAPABILITY_DISABLED", message: "No dialog." } }
         : original(request);
     await state.chooseFile("sqliteFile");
-    expect(state.problem("sqlitePath")).toBe("No dialog.");
+    expect(state.fields.of("sqlitePath")).toBe("No dialog.");
   });
 
   it("marks the service gone when a request finds it so", async () => {
@@ -123,9 +186,9 @@ describe("a field problem that is no longer in use", () => {
         ? { kind: "error", error: { code: "CAPABILITY_DISABLED", message: "No dialog." } }
         : transportSend(request);
     await state.chooseFile("sshKeyFile");
-    expect(state.errors["sshKeyPath"]).toBe("No dialog.");
+    expect(state.fields.all["sshKeyPath"]).toBe("No dialog.");
     state.values.sshAuth = "agent";
-    expect(state.errors["sshKeyPath"]).toBeUndefined();
+    expect(state.fields.all["sshKeyPath"]).toBeUndefined();
     state.values.ssh = false;
     await state.check();
     expect(sent(transport.requests, "checkDraft")).toHaveLength(1);
@@ -141,7 +204,7 @@ describe("a field problem that is no longer in use", () => {
         : send(request);
     await state.chooseFile("sqliteFile");
     state.setEngine("sqlite");
-    expect(state.errors["sqlitePath"]).toBe("No dialog.");
+    expect(state.fields.all["sqlitePath"]).toBe("No dialog.");
   });
 });
 
@@ -170,7 +233,43 @@ describe("waiting for the host's dialog", () => {
     });
     await state.remove();
     expect(state.removed).toBeNull();
-    expect(state.saveError?.message).toBe("The removal was not confirmed.");
+    expect(state.failed?.error.message).toBe("The removal was not confirmed.");
+  });
+});
+
+describe("what a save and a failure say", () => {
+  it("tells a failed removal from a failed save", async () => {
+    const removal = await open({
+      draft: existing(),
+      removeError: { code: "PERMISSION_DENIED", message: "The removal was not confirmed." },
+    });
+    await removal.state.remove();
+    expect(removal.state.failed?.step).toBe("removal");
+    const save = await open({ saveErrors: [{ code: "DATABASE_ERROR", message: "No." }] });
+    fill(save.state);
+    await save.state.save();
+    expect(save.state.failed?.step).toBe("save");
+  });
+
+  it("knows a new name from a save that changed nothing", async () => {
+    const { state } = await open({ draft: existing() });
+    await state.save();
+    expect(state.saved?.renamed).toBe(false);
+    state.values.name = "Invoices";
+    await state.save();
+    expect(state.saved?.renamed).toBe(true);
+  });
+
+  it("names a stored secret that goes with the save", async () => {
+    const { state } = await open({
+      draft: existing(),
+      secrets: { password: "stored", changePassword: "stored", sshPassphrase: "stored" },
+    });
+    expect(state.dropsSecret("password")).toBe(false);
+    expect(state.dropsSecret("changePassword")).toBe(true);
+    expect(state.dropsSecret("sshPassphrase")).toBe(true);
+    state.values.changeUser = "writer";
+    expect(state.dropsSecret("changePassword")).toBe(false);
   });
 });
 
@@ -184,7 +283,7 @@ describe("projects", () => {
     state.projectEditor.begin("create");
     state.projectEditor.form!.name = "Ops";
     await state.projectEditor.submit();
-    expect(state.problem("projectName")).toMatch(/exists/);
+    expect(state.fields.of("projectName")).toMatch(/exists/);
     expect(state.projectEditor.form).not.toBeNull();
   });
 });
@@ -192,13 +291,13 @@ describe("projects", () => {
 describe("leaving a field", () => {
   it("shows its problem at once, or when the pointer that left it is up", async () => {
     const { state } = await open();
-    state.touch("host");
-    expect(state.problem("host")).not.toBeNull();
-    state.pressed();
-    state.touch("name");
-    expect(state.problem("name")).toBeNull();
-    state.released();
-    expect(state.problem("name")).not.toBeNull();
+    state.fields.leave("host");
+    expect(state.fields.of("host")).not.toBeNull();
+    state.fields.pressed();
+    state.fields.leave("name");
+    expect(state.fields.of("name")).toBeNull();
+    state.fields.released();
+    expect(state.fields.of("name")).not.toBeNull();
   });
 });
 
@@ -221,6 +320,17 @@ describe("closing", () => {
     expect(state.secrets.inputs.password.text).toBe(SECRET);
     state.dispose();
     expect(state.secrets.inputs.password.text).toBe("");
+  });
+
+  it("closes while the connection loads, and when it could not be opened", async () => {
+    const failed = await open({ loadError: { code: "NOT_FOUND", message: "It is gone." } });
+    expect(failed.state.unsaved).toBe(false);
+    expect(failed.state.requestClose()).toBe(true);
+    expect(failed.state.closeAsk).toBe(false);
+    const loading = failed.state.load();
+    expect(failed.state.phase).toBe("loading");
+    expect(failed.state.requestClose()).toBe(true);
+    await loading;
   });
 
   it("closes without asking after a removal or when nothing is typed", async () => {

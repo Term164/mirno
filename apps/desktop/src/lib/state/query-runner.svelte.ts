@@ -6,7 +6,9 @@ import {
   type QueryId,
   type QueryParam,
   type SavedFile,
+  type ServiceError,
 } from "@mirno/contracts";
+import { pluralRows } from "@mirno/views/plain";
 import { announcer } from "../announce.svelte";
 import { bindingsFor } from "../params";
 import { runBlock, type RunBlock } from "../rules/run";
@@ -27,6 +29,11 @@ interface RunRequest {
   sql: string;
   params: QueryParam[];
 }
+
+const EDITS_FIRST: ServiceError = {
+  code: "INVALID_REQUEST",
+  message: "Review or discard the edited cells first. Then Mirno can show other rows.",
+};
 
 /** Starts, stops and explains queries for tabs, and keeps their results. */
 export class QueryRunner {
@@ -80,14 +87,17 @@ export class QueryRunner {
       if (kind === "started" && binding.version !== null && tab.runningQueryId === null) {
         tab.activeVersion = binding.version;
       }
-      if (kind !== "started") tab.advanceRun({ kind: "ended", queryId });
+      if (kind !== "started") {
+        tab.advanceRun({ kind: "ended", queryId });
+        // Before the answer to the run itself, its version is not known yet. That comes back here.
+        if (!tab.busy) tab.settleReplacing();
+      }
     }
     // News about a query nobody can see is not read out.
     if (!tab || !this.#host.workspace.tabs.find(tab.id)) return;
     if (kind === "finished" && run.summary) {
-      const rows = run.summary.rows;
       announcer.say(
-        `Query finished. ${rows} ${rows === 1 ? "row" : "rows"} in ${Math.round(run.summary.elapsedMs)} milliseconds.`,
+        `Query finished. ${pluralRows(run.summary.rows)} in ${Math.round(run.summary.elapsedMs)} milliseconds.`,
       );
     } else if (kind === "failed" && run.error) {
       announcer.say(`Query failed. ${run.error.message}`, "assertive");
@@ -115,6 +125,7 @@ export class QueryRunner {
     // Set before the first await, so a second press does not start a second run.
     tab.advanceRun({ kind: "begin" });
     tab.runError = null;
+    tab.asks.forgetRun();
     try {
       const request =
         override === undefined
@@ -157,12 +168,30 @@ export class QueryRunner {
   }
 
   /**
+   * Shows other rows of the table a tab is on. The rows before stay in view until the new ones are
+   * here. When they do not come the tab goes back to them, with the reason above. Edited cells
+   * would go out of view with their rows, so they are settled first.
+   */
+  async replaceRows(tab: QueryTab, statement: RunRequest): Promise<void> {
+    if (tab.busy) return;
+    const { activeResult } = tab;
+    if (activeResult && activeResult.cells.edits.count > 0) {
+      activeResult.cells.error = EDITS_FIRST;
+      return;
+    }
+    tab.beginReplacing(statement.sql, statement.params);
+    await this.run(tab, statement);
+    tab.settleReplacing();
+  }
+
+  /**
    * What Run or Explain sends: the text, caret and values as they are at this moment. Null after
    * telling the person what is missing.
    */
   async #prepare(tab: QueryTab): Promise<RunRequest | null> {
     // Read before anything is awaited, so typing on does not change what was asked for.
-    const { sql: text, params: values, caret } = tab;
+    const { sql: text, params: values } = tab;
+    const { caret } = tab.sqlView;
     const numbered = this.#host.connection(tab.connectionId)?.dialect === "postgres";
     const statementsOf = (sql: string): Promise<readonly LocatedStatement[]> =>
       sql.trim() === "" ? Promise.resolve([]) : tab.editor.statementsOf(sql);
@@ -194,6 +223,15 @@ export class QueryRunner {
     if (missing < 0) return true;
     announcer.say(`Parameter ${missing + 1} needs a value before this can run.`, "assertive");
     return false;
+  }
+
+  /** The statement that Run would send now, also when values are missing. Null without one. */
+  async statementAtCaret(tab: QueryTab): Promise<RunRequest | null> {
+    const { sql: text, params } = tab;
+    const chosen = await chooseStatement(text, tab.sqlView.caret, (sql) =>
+      tab.editor.statementsOf(sql),
+    );
+    return chosen && { sql: chosen.sql, params: bindingsFor(params, chosen.parameters) };
   }
 
   /* ---------- stopping ---------- */
@@ -265,14 +303,12 @@ export class QueryRunner {
   /* ---------- results ---------- */
 
   selectVersion(tab: QueryTab, version: number): void {
-    tab.activeVersion = version;
-    tab.runError = null;
+    tab.showVersion(version);
     this.ensureResult(tab);
   }
 
-  /** Makes sure the active version's rows are loading, or marks them expired. */
-  ensureResult(tab: QueryTab): void {
-    const version = tab.active;
+  /** Makes sure the rows of a version are loading, or marks them expired. */
+  ensureResult(tab: QueryTab, version = tab.active): void {
     if (!version || tab.results.has(version.version)) return;
     if (!version.result) return;
     const result = new ResultSet();

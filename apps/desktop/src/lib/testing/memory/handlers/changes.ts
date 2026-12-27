@@ -1,7 +1,8 @@
 import type { Proposal, Receipt } from "@mirno/contracts";
 import { analyze } from "../analyze";
-import { changeOf, editingOf } from "../edits";
+import { changeOf, deletionOf, editingOf, newRowOf } from "../edits";
 import { Failure, notFound, sleep } from "../failure";
+import { rowsOf } from "../follow";
 import type { MemoryService } from "../../memory-transport";
 import type { Handlers } from "./types";
 
@@ -73,12 +74,25 @@ export const changeHandlers = {
   getEditing: (service, request) => ({
     kind: "getEditing",
     editing: editingOf(service, request.resultId),
+    rowsOf: rowsOf(service, request.resultId),
   }),
   draftEdits: (service, request) => {
     const { connection, title, intent, sql } = changeOf(service, request.resultId, request.edits);
     const target = service.targetOf(connection);
     const proposal = draft(service, { target, title, intent, proposedSql: sql });
     return { kind: "draftEdits", proposal };
+  },
+  draftNewRow: (service, request) => {
+    const { connection, title, intent, sql } = newRowOf(service, request.resultId, request.values);
+    const target = service.targetOf(connection);
+    const proposal = draft(service, { target, title, intent, proposedSql: sql });
+    return { kind: "draftNewRow", proposal };
+  },
+  draftDeletion: (service, request) => {
+    const { connection, title, intent, sql } = deletionOf(service, request.resultId, request.rows);
+    const target = service.targetOf(connection);
+    const proposal = draft(service, { target, title, intent, proposedSql: sql });
+    return { kind: "draftDeletion", proposal };
   },
   revertReceipt: (service, request) => {
     const receipt = receiptOf(service, request.receiptId);

@@ -1,7 +1,7 @@
 //! What the tests of every live agent share.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use crate::{Prompt, Said, Speaker, ToolHost};
+use crate::{Attached, Prompt, Said, Speaker, ToolHost};
 use async_trait::async_trait;
 use mirno_contracts::{
     Capabilities, Capability, Connection, ServiceError, ThreadId, ToolCall, ToolOutput,
@@ -29,6 +29,7 @@ pub(super) fn prompt() -> Prompt {
         thread_id: ThreadId::from("thr_test"),
         text: "Which country grew?".to_owned(),
         model: None,
+        effort: None,
         connection: connection(),
         history: vec![
             Said {
@@ -40,7 +41,11 @@ pub(super) fn prompt() -> Prompt {
                 text: "Hi there".to_owned(),
             },
         ],
-        context: vec!["Attached tab \"Signups\".".to_owned()],
+        attached: vec![Attached {
+            line: "Attached tab \"Signups\".".to_owned(),
+            query: None,
+        }],
+        about: None,
         now: "2026-12-22T22:37:00Z".parse().unwrap(),
     }
 }
@@ -69,6 +74,17 @@ impl ToolHost for Notes {
             ticket: None,
         })
     }
+}
+
+/// Whether a program ends soon. The system takes a moment to clear one away.
+pub(super) async fn ends(pid: &str) -> bool {
+    for _ in 0..500 {
+        if !is_running(pid) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
 }
 
 pub(super) fn is_running(pid: &str) -> bool {

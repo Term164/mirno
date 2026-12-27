@@ -1,12 +1,13 @@
 <script lang="ts">
   import { RefreshCw } from "@lucide/svelte";
-  import { StateNotice, formatCount, inert } from "@mirno/views";
+  import { StateNotice, inert } from "@mirno/views";
   import { useApp } from "../context";
   import { relativeTime } from "../lib/dates";
-  import { openPreview } from "../lib/preview-tab";
-  import { tableKey } from "../lib/sql";
-  import CatalogError from "./CatalogError.svelte";
+  import { entryGroups } from "../lib/explorer/entries";
   import type { SchemaTab } from "../lib/state/tabs.svelte";
+  import CatalogError from "./CatalogError.svelte";
+  import ObjectDetails from "./ObjectDetails.svelte";
+  import TableDefinition from "./TableDefinition.svelte";
 
   interface Props {
     tab: SchemaTab;
@@ -18,38 +19,51 @@
   const connection = $derived(app.connection(tab.connectionId));
   const cat = $derived(app.connections.catalogs.get(tab.connectionId));
   const catalog = $derived(cat?.catalog ?? null);
-  const selected = $derived(
-    catalog?.tables.find((t) => tableKey(t) === tab.selectedTable) ?? catalog?.tables[0] ?? null,
-  );
+  const groups = $derived(entryGroups(catalog));
+  const selected = $derived.by(() => {
+    const entries = groups.flatMap((group) => group.entries);
+    return entries.find((entry) => entry.id === tab.selected) ?? entries[0] ?? null;
+  });
 
   $effect(() => {
-    if (!app.connections.catalogs.has(tab.connectionId))
-      void app.connections.loadCatalog(tab.connectionId);
+    tab.shownTable = selected?.kind === "table" ? selected.id : null;
+  });
+
+  let list = $state<HTMLElement>();
+  $effect(() => {
+    // An entry picked in the Explorer can be far down the list.
+    if (selected) list?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  });
+
+  $effect(() => {
+    app.connections.ensureCatalog(tab.connectionId);
   });
 </script>
 
 <div class="schema">
-  <aside class="list" aria-label="Tables">
-    {#if catalog}
+  <aside class="list" aria-label="What the database holds" bind:this={list}>
+    {#each groups as group (group.label)}
+      <h2>{group.label}</h2>
       <ul>
-        {#each catalog.tables as table (tableKey(table))}
+        {#each group.entries as entry (entry.id)}
           <li>
             <button
               type="button"
-              aria-current={selected === table ? "true" : undefined}
-              class={selected === table ? "active" : undefined}
-              onclick={() => (tab.selectedTable = tableKey(table))}
+              aria-current={selected === entry ? "true" : undefined}
+              class={selected === entry ? "active" : undefined}
+              title={inert(entry.name)}
+              onclick={() => (tab.selected = entry.id)}
             >
-              {inert(tableKey(table))}
-              <span class="kind">{table.kind}</span>
+              {inert(entry.name)}
             </button>
           </li>
         {/each}
       </ul>
-    {/if}
+    {/each}
+    {#if catalog?.objects.incomplete}<p class="note">{catalog.objects.incomplete}</p>{/if}
   </aside>
 
-  <section class="detail" aria-label="Table definition">
+  <section class="detail" aria-label="Definition">
     {#if cat?.status === "loading" && !catalog}
       <p role="status">Reading the schema.</p>
     {:else if cat?.status === "error"}
@@ -57,106 +71,38 @@
         message={cat.error?.message}
         onRetry={() => void app.connections.loadCatalog(tab.connectionId, true)}
       />
-    {:else if !catalog || !selected}
+    {:else if !catalog || !selected || !connection}
       <StateNotice
         tone="neutral"
-        title="No tables"
-        body="This connection has no tables the app may show."
+        title="Nothing to show"
+        body="This account sees no tables, views or functions here."
       />
     {:else}
-      <header>
-        <h2>{inert(tableKey(selected))}</h2>
-        <p class="meta">
-          {selected.kind}{selected.approximateRows !== null
-            ? ` · about ${formatCount(selected.approximateRows)} rows`
-            : ""} · indexed {relativeTime(catalog.indexedAt, app.clock.now)}
+      <div class="page">
+        {#key selected.id}
+          {#if selected.kind === "table"}
+            <TableDefinition
+              table={selected.table}
+              {catalog}
+              {connection}
+              ask={tab.askAbout(selected.id)}
+              onSelect={(id) => (tab.selected = id)}
+            />
+          {:else}
+            <ObjectDetails object={selected} {connection} />
+          {/if}
+        {/key}
+        <p class="note">
+          Indexed {relativeTime(catalog.indexedAt, app.clock.now)}
           <button
             type="button"
-            class="m-btn small refresh"
+            class="m-btn small"
             onclick={() => void app.connections.loadCatalog(tab.connectionId, true)}
           >
             <RefreshCw size={12} aria-hidden="true" /> Refresh
           </button>
         </p>
-        {#if selected.comment}<p
-            class="comment"
-            title="Comment stored in the database. Shown as text only."
-          >
-            {inert(selected.comment)}
-          </p>{/if}
-        {#if connection}
-          <button
-            type="button"
-            class="m-btn small open"
-            onclick={() => void openPreview(app, connection, selected)}
-          >
-            Show rows of {inert(selected.name)}
-          </button>
-        {/if}
-      </header>
-
-      <table>
-        <caption>Columns</caption>
-        <thead>
-          <tr>
-            <th scope="col">Name</th><th scope="col">Type</th><th scope="col">Null</th><th
-              scope="col"
-            >
-              Key
-            </th><th scope="col">Notes</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each selected.columns as column (column.name)}
-            <tr>
-              <th scope="row">{inert(column.name)}</th>
-              <td class="mono">{inert(column.databaseType)}</td>
-              <td>{column.nullable ? "yes" : "no"}</td>
-              <td>
-                {column.primaryKeyPosition !== null ? `primary ${column.primaryKeyPosition}` : ""}
-              </td>
-              <td>
-                {#if column.restricted}<strong>Restricted: hidden from agents and programs.</strong>
-                {/if}
-                {#if column.generated}Generated.
-                {/if}
-                {inert(column.comment ?? "")}
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-
-      {#if selected.indexes.length > 0}
-        <h3>Indexes</h3>
-        <ul class="plain">
-          {#each selected.indexes as index (index.name)}
-            <li>
-              <span class="mono">{inert(index.name)}</span> ({inert(
-                index.columns.join(", "),
-              )}){index.unique ? " · unique" : ""}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      {#if selected.foreignKeys.length > 0}
-        <h3>Foreign keys</h3>
-        <ul class="plain">
-          {#each selected.foreignKeys as fk (fk.columns.join(","))}
-            <li>
-              <span class="mono">{fk.columns.join(", ")}</span> → {fk.referencedTable} ({fk.referencedColumns.join(
-                ", ",
-              )})
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      {#if selected.triggers.length > 0}
-        <h3>Triggers</h3>
-        <ul class="plain">
-          {#each selected.triggers as t (t)}<li class="mono">{t}</li>{/each}
-        </ul>
-      {/if}
+      </div>
     {/if}
   </section>
 </div>
@@ -174,23 +120,33 @@
     padding: 8px;
     border-right: 1px solid var(--mirno-rule);
   }
+  .list h2 {
+    margin: 0;
+    padding: 12px 8px 4px;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    font-weight: 600;
+  }
+  .list h2:first-child {
+    padding-top: 4px;
+  }
   ul {
     margin: 0;
     padding: 0;
     list-style: none;
   }
   .list button {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
+    display: block;
     width: 100%;
     min-height: var(--mirno-row-height);
-    align-items: center;
     padding: 0 8px;
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;
+    overflow: hidden;
     text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .list button:hover {
     background: var(--mirno-hover);
@@ -199,61 +155,26 @@
     background: var(--mirno-selected);
     font-weight: 600;
   }
-  .kind {
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-  }
   .detail {
     flex: 1;
     min-width: 0;
     overflow: auto;
-    padding: 16px 20px;
+    padding: 24px;
   }
-  h2 {
-    font-size: var(--mirno-text-heading);
-    line-height: var(--mirno-leading-heading);
+  .page {
+    max-width: 760px;
   }
-  h3 {
-    margin-top: 16px;
-    font-size: var(--mirno-text-chat);
-  }
-  .meta,
-  .comment {
-    color: var(--mirno-muted);
-  }
-  .refresh {
-    margin-left: 8px;
-  }
-  .open {
-    margin-top: 8px;
-  }
-  table {
-    width: 100%;
-    margin-top: 12px;
-    border-collapse: collapse;
-  }
-  caption {
-    text-align: left;
-    font-weight: 600;
-    padding-bottom: 4px;
-  }
-  th,
-  td {
-    padding: 4px 8px;
-    text-align: left;
-    border-bottom: 1px solid var(--mirno-rule);
-    vertical-align: top;
-  }
-  thead th {
+  .note {
+    margin: 24px 0 0;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
-    background: var(--mirno-header-fill);
   }
-  .mono {
-    font-family: var(--mirno-font-mono);
-    font-size: var(--mirno-text-code);
+  .list .note {
+    margin-top: 12px;
+    padding: 0 8px;
+    line-height: var(--mirno-leading-meta);
   }
-  .plain li {
-    padding: 2px 0;
+  .note .m-btn {
+    margin-left: 8px;
   }
 </style>

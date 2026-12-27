@@ -4,6 +4,9 @@
   import { StateNotice, TargetBadge, isComposing } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
+  import { providerStatusText } from "../lib/rules/provider";
+  import ModelPicker from "./ModelPicker.svelte";
+  import ProviderDisclosure from "./ProviderDisclosure.svelte";
   import SummaryOffer from "./SummaryOffer.svelte";
 
   const app = useApp();
@@ -11,6 +14,7 @@
 
   let area: HTMLTextAreaElement;
   const provider = $derived(app.providers.selected);
+  const statusText = $derived(providerStatusText(provider?.status));
   const ready = $derived(provider?.status.kind === "ready");
   const target = $derived(app.promptConnection);
   const conversation = $derived(app.threads.conversations.active);
@@ -25,6 +29,7 @@
   const canSend = $derived(
     ready &&
       target !== null &&
+      target.agentReads !== "never" &&
       app.threads.composer.text.trim() !== "" &&
       !app.threads.composer.sending &&
       !busy,
@@ -35,6 +40,8 @@
     if (!target) return "This project has no connection.";
     return null;
   });
+
+  const closed = $derived(target?.agentReads === "never" ? target : null);
 
   $effect(() => ui.composerFocus.consume(() => area?.focus()));
 
@@ -50,7 +57,16 @@
     if (event.key === "Enter" && !event.shiftKey && !isComposing(event)) {
       event.preventDefault();
       if (canSend) void app.threads.composer.send();
+      return;
     }
+    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || isComposing(event))
+      return;
+    // From the first line up, and from the last line down. Between them the caret moves.
+    const { value, selectionStart, selectionEnd } = area;
+    const before = event.key === "ArrowUp" && !value.slice(0, selectionStart).includes("\n");
+    const after = event.key === "ArrowDown" && !value.slice(selectionEnd).includes("\n");
+    if ((before || after) && app.threads.composer.recall(before ? "before" : "after"))
+      event.preventDefault();
   }
 </script>
 
@@ -74,6 +90,22 @@
   {#if conversation?.loaded && !busy && !app.threads.composer.sending && provider && ready}
     <SummaryOffer threadId={conversation.threadId} {provider} />
   {/if}
+  {#if closed}
+    <StateNotice
+      tone="neutral"
+      compact
+      title="Agents cannot use {closed.name}."
+      body="You decided that for this connection."
+      actions={closed.userDefined
+        ? [
+            {
+              label: "Connection settings",
+              onclick: () => void app.openConnectionSettings(closed),
+            },
+          ]
+        : []}
+    />
+  {/if}
   {#if attached.length > 0}
     <ul class="chips" aria-label="Attached context">
       {#each attached as chip (chip.id)}
@@ -95,7 +127,7 @@
     bind:this={area}
     rows="2"
     aria-label="Message the agent"
-    placeholder="Ask about your data"
+    placeholder="Write a question"
     bind:value={app.threads.composer.text}
     onkeydown={onKey}></textarea>
   <div class="row">
@@ -126,6 +158,7 @@
         class="m-btn primary"
         disabled={!canSend}
         aria-describedby={reason ? "composer-reason" : undefined}
+        title="Enter sends, Shift+Enter adds a line."
         onclick={() => void app.threads.composer.send()}
       >
         <ArrowUp size={14} aria-hidden="true" /> Send
@@ -135,9 +168,17 @@
   {#if reason && app.threads.composer.text.trim() !== ""}<p id="composer-reason" class="reason">
       {reason}
     </p>{/if}
-  <p class="hint">
-    Reads run on {target?.name ?? "no connection"}. Enter sends, Shift+Enter adds a line.
-  </p>
+  <div class="via">
+    {#if provider}
+      <p class="disclosure">
+        <ProviderDisclosure {provider} />
+      </p>
+    {/if}
+    <div class="who">
+      {#if !ready}<span class="status">{statusText}</span>{/if}
+      <ModelPicker />
+    </div>
+  </div>
 </div>
 
 <style>
@@ -146,7 +187,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     padding: 8px 12px 12px;
-    border-top: 1px solid var(--mirno-rule);
   }
   textarea {
     resize: none;
@@ -203,16 +243,33 @@
   .chips button:hover {
     background: var(--mirno-active);
   }
+  .via {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+  }
+  .disclosure {
+    flex: 1 1 24ch;
+    margin: 0;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .status {
+    color: var(--mirno-review);
+    font-weight: 600;
+  }
   .reason {
     margin: 0;
     color: var(--mirno-review);
     font-weight: 600;
-    font-size: var(--mirno-text-meta);
-  }
-  .hint {
-    margin: 0;
-    overflow-wrap: anywhere;
-    color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
   }
 </style>

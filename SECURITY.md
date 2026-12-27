@@ -1,6 +1,6 @@
 # Security
 
-Mirno is pre-release software. There are no official builds. It opens the databases you add, and it was only tested on disposable ones with made-up data. Read [what works and what does not](docs/capabilities.md) before you connect it to anything that matters, and have a backup of that database.
+Mirno is in early development. The only official builds are on the [releases page](https://github.com/Term164/mirno/releases) of this repository. Fixes go into the newest version. Mirno opens the databases you add, and it was only tested on disposable ones with made-up data. Read [what works and what does not](docs/capabilities.md) before you connect it to anything that matters, and have a backup of that database.
 
 ## Reporting a problem
 

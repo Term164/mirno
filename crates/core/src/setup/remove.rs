@@ -2,7 +2,7 @@
 
 use super::denied;
 use crate::{
-    Service,
+    Question, Service,
     audit::Outcome,
     config::RemovalPrompt,
     util::{stamp, store_error},
@@ -30,11 +30,10 @@ impl Service {
             connection_name: rt.name(),
             environment: rt.seed.environment,
             endpoint_label: rt.seed.endpoint_label.clone(),
+            deletes_file: self.is_last_on_sample(&rt),
         };
-        if !self
-            .confirm(self.confirmation.confirm_removal(prompt))
-            .await
-        {
+        let deletes_file = prompt.deletes_file;
+        if !self.confirm(Question::Removal(prompt)).await {
             return Err(denied(
                 "The removal was not confirmed. Nothing was removed.",
             ));
@@ -46,6 +45,9 @@ impl Service {
             .filter_map(|(kind, home)| (*home == SecretHome::Keychain).then_some(kind))
             .collect();
         let undo = self.take_secrets(&id, &kinds).await?;
+        // One that was let go while the store was locked. It never holds up the removal: what
+        // stays now goes at the next start.
+        self.sweep_secrets(&id, &user.homes).await;
         let at = stamp(self.clock.now());
         let (connection, project_id, was_default) = (
             id.clone(),
@@ -84,6 +86,9 @@ impl Service {
         }
         self.setup.mark_removed(&id);
         self.remove_runtime(&id).await;
+        if deletes_file {
+            self.delete_sample_file().await;
+        }
         self.record_connection(request_id, &rt, Outcome::ConnectionRemoved)
             .await;
         self.hub

@@ -1,0 +1,229 @@
+{
+  "actor": [
+    {
+      "kind": "person"
+    },
+    {
+      "kind": "agent",
+      "providerId": "claude",
+      "threadId": "thr_a"
+    },
+    {
+      "kind": "externalClient",
+      "clientId": "cli_a",
+      "sessionId": "ses_a",
+      "name": "Editor"
+    }
+  ],
+  "chart": [
+    {
+      "chart": "bar",
+      "xColumnId": "c0",
+      "yColumnId": "c1",
+      "title": "t",
+      "measure": "m"
+    },
+    {
+      "chart": "heatmap",
+      "xColumnId": "c0",
+      "yColumnId": "c1",
+      "seriesColumnId": "c2",
+      "title": "t",
+      "measure": "m"
+    },
+    {
+      "chart": "number",
+      "yColumnId": "c1",
+      "title": "t",
+      "measure": "m"
+    }
+  ],
+  "endpoint": [
+    {
+      "kind": "sqlite",
+      "path": "/tmp/a.db"
+    },
+    {
+      "kind": "postgres",
+      "server": {
+        "host": "db.test",
+        "port": 5432,
+        "database": "app",
+        "schema": null,
+        "user": "reader",
+        "changeUser": "writer",
+        "tls": {
+          "kind": "verify",
+          "caFile": null
+        },
+        "ssh": {
+          "host": "jump.test",
+          "port": 22,
+          "user": "u",
+          "hostKey": "SHA256:x",
+          "auth": {
+            "kind": "keyFile",
+            "path": "/k"
+          }
+        }
+      }
+    },
+    {
+      "kind": "mysql",
+      "server": {
+        "host": "db.test",
+        "port": 5432,
+        "database": "app",
+        "schema": null,
+        "user": "reader",
+        "changeUser": null,
+        "tls": {
+          "kind": "loopbackOnly"
+        },
+        "ssh": null
+      }
+    }
+  ],
+  "grant": [
+    {
+      "id": "grn_a",
+      "actor": {
+        "kind": "agent",
+        "providerId": "claude",
+        "threadId": "thr_a"
+      },
+      "projectId": "prj_a",
+      "connectionId": "con_a",
+      "revision": 1,
+      "actions": ["readMetadata", "runQuery", "shareWithProvider", "showInHost"],
+      "tables": [
+        {
+          "schema": "main",
+          "name": "t"
+        }
+      ],
+      "deniedColumns": ["secret"],
+      "createdAt": "2026-12-23T09:00:00.000Z",
+      "expiresAt": "2026-12-23T10:00:00.000Z",
+      "revokedAt": null
+    }
+  ],
+  "messageParts": [
+    [
+      {
+        "kind": "text",
+        "text": "t"
+      },
+      {
+        "kind": "summary",
+        "text": "t"
+      },
+      {
+        "kind": "tool",
+        "activity": {
+          "callId": "c",
+          "tool": "run_query",
+          "summary": "Ran 1 query",
+          "detail": null,
+          "state": "succeeded"
+        }
+      },
+      {
+        "kind": "artifact",
+        "artifactId": "art_a",
+        "version": 1,
+        "title": "t"
+      },
+      {
+        "kind": "proposal",
+        "proposalId": "prp_a",
+        "title": "t"
+      },
+      {
+        "kind": "map",
+        "connectionId": "con_a",
+        "asked": [],
+        "tables": [
+          {
+            "schema": "main",
+            "name": "t"
+          }
+        ]
+      },
+      {
+        "kind": "access",
+        "request": {
+          "id": "req_a",
+          "actor": {
+            "kind": "person"
+          },
+          "target": {
+            "projectId": "prj_a",
+            "connectionId": "con_a",
+            "revision": 1,
+            "database": "main"
+          },
+          "actions": ["runQuery"],
+          "tables": [],
+          "reason": "r",
+          "providerName": null,
+          "leavesDevice": true
+        },
+        "decision": "allowed"
+      },
+      {
+        "kind": "notice",
+        "text": "t"
+      }
+    ]
+  ],
+  "params": [
+    [
+      {
+        "label": "a",
+        "type": "int",
+        "value": {
+          "t": "int",
+          "v": "1"
+        }
+      },
+      {
+        "label": "b",
+        "type": "text",
+        "value": null
+      }
+    ]
+  ],
+  "result": [
+    {
+      "resultId": "res_a",
+      "target": {
+        "projectId": "prj_a",
+        "connectionId": "con_a",
+        "revision": 1,
+        "database": "main"
+      },
+      "columns": [
+        {
+          "id": "c0",
+          "name": "n",
+          "type": "int",
+          "databaseType": "INTEGER"
+        }
+      ],
+      "rows": 1,
+      "pages": 1,
+      "elapsedMs": 3,
+      "truncated": "rowLimit",
+      "executedAt": "2026-12-23T09:00:00.000Z"
+    }
+  ],
+  "target": [
+    {
+      "projectId": "prj_a",
+      "connectionId": "con_a",
+      "revision": 1,
+      "database": "main"
+    }
+  ]
+}

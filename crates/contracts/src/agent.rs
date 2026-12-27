@@ -34,6 +34,34 @@ contract! {
 }
 
 contract! {
+    /// What a person can do outside Mirno to get a provider ready. Mirno runs none of it.
+    #[derive(Eq)]
+    pub struct ProviderSetup {
+        /// A command for a terminal.
+        pub install: String,
+        /// The same, to sign in. `None` while the program is not there.
+        pub sign_in: Option<String>,
+        /// Which account the provider needs.
+        pub account: String,
+    }
+}
+
+contract! {
+    /// A model as its program describes it.
+    #[derive(Eq)]
+    pub struct ProviderModel {
+        /// What the program calls it.
+        pub id: String,
+        /// What a person reads.
+        pub name: String,
+        /// What it is good for. `None` when the program does not say.
+        pub description: Option<String>,
+        /// How hard it can think, from the least to the most. Empty when there is nothing to choose.
+        pub efforts: Vec<String>,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct Provider {
         pub id: String,
@@ -42,9 +70,13 @@ contract! {
         pub capabilities: ProviderCapabilities,
         /// `None` for a provider without a program a person could pick.
         pub program: Option<AgentProgram>,
+        /// `None` for a provider that needs none, or that cannot work on this system.
+        pub setup: Option<ProviderSetup>,
         /// True when prompts and shared rows are sent to a remote service.
         pub leaves_device: bool,
-        pub models: Vec<String>,
+        /// What the program lists. The first one is its own choice. Empty when it lists none, or
+        /// Mirno has not asked yet.
+        pub models: Vec<ProviderModel>,
         /// Explains any isolation the provider cannot offer.
         pub disclosure: Option<String>,
         /// The questions a provider with fixed answers is made for. Empty for one that takes any.

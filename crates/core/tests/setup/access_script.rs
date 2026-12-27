@@ -6,6 +6,7 @@ use mirno_contracts::*;
 
 fn catalog_table(name: &str, kind: RelationKind, columns: &[(&str, bool)]) -> CatalogTable {
     CatalogTable {
+        has_restricted_columns: false,
         schema: "public".into(),
         name: name.into(),
         kind,
@@ -19,6 +20,7 @@ fn catalog_table(name: &str, kind: RelationKind, columns: &[(&str, bool)]) -> Ca
         indexes: vec![],
         foreign_keys: vec![],
         triggers: vec![],
+        checks: Vec::new(),
         approximate_rows: None,
         comment: None,
     }
@@ -67,6 +69,7 @@ async fn the_postgres_script_quotes_hostile_names_and_leaves_out_restricted_colu
         .iter()
         .cloned()
         .map(|t| CatalogTable {
+            has_restricted_columns: false,
             schema: "pub\"lic".into(),
             ..t
         })
@@ -148,6 +151,7 @@ async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
         catalog_table("open", RelationKind::Table, &[("a", false)]),
     ]
     .map(|table| CatalogTable {
+        has_restricted_columns: false,
         schema: "ap_p%".into(),
         ..table
     })
@@ -279,7 +283,7 @@ async fn a_sqlite_file_needs_no_script() {
 }
 
 #[tokio::test]
-async fn the_script_for_changes_adds_the_right_to_update_and_nothing_else() {
+async fn the_script_for_changes_adds_the_right_to_update_and_on_local_the_rest_for_rows() {
     let h = Harness::new().await;
     let db = add_server(&h, "db.test:5432");
     *db.catalog.lock().unwrap() = vec![
@@ -292,6 +296,7 @@ async fn the_script_for_changes_adds_the_right_to_update_and_nothing_else() {
     ];
     let p = project(&h, "Mine").await;
     let mut d = draft(&p, "A");
+    d.environment = Environment::Production;
     let (sql, notes) = sql_of(&check(&h, d.clone(), keep()).await.change_script);
     assert!(sql.contains("CREATE ROLE \"mirno_writer\" LOGIN"), "{sql}");
     assert!(
@@ -308,7 +313,7 @@ async fn the_script_for_changes_adds_the_right_to_update_and_nothing_else() {
         server.user = "mirno_writer_2".into();
         server.change_user = Some("mirno_writer".into());
     }
-    let report = check(&h, d, keep()).await;
+    let report = check(&h, d.clone(), keep()).await;
     let (sql, _) = sql_of(&report.change_script);
     assert!(sql.contains("CREATE ROLE \"mirno_writer_3\""), "{sql}");
     assert!(
@@ -319,6 +324,29 @@ async fn the_script_for_changes_adds_the_right_to_update_and_nothing_else() {
     );
     assert!(sql.contains("GRANT SELECT, UPDATE ON TABLE \"public\".\"teams\""));
     assert!(!sql.contains("email"), "{sql}");
+    // Rows are added and deleted on Local only, and not where a column is restricted.
+    let mut local = d.clone();
+    local.environment = Environment::Local;
+    let (sql, _) = sql_of(&check(&h, local.clone(), keep()).await.change_script);
+    assert!(
+        sql.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE \"public\".\"teams\""),
+        "{sql}"
+    );
+    assert!(sql.contains("UPDATE (\"id\", \"name\") ON TABLE \"public\".\"people\""));
+    assert!(
+        !sql.contains("INSERT (") && !sql.contains("DELETE ("),
+        "{sql}"
+    );
+    local.restricted_columns.clear();
+    let (sql, _) = sql_of(&check(&h, local, keep()).await.change_script);
+    assert!(
+        sql.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("GRANT USAGE ON ALL SEQUENCES IN SCHEMA \"public\""),
+        "{sql}"
+    );
     // The script for reading gives no more than before.
     assert!(!script_of(&report).0.contains("UPDATE"));
 }

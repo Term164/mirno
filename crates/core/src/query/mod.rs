@@ -8,7 +8,7 @@ mod run;
 
 pub(crate) use pages::rows_gone;
 pub(crate) use prepare::{Prepared, ReadRequest, denied_columns};
-pub(crate) use run::{Launch, Terminal};
+pub(crate) use run::Launch;
 
 use crate::{
     Service,
@@ -93,7 +93,7 @@ impl Service {
                 cancel: cancel_tx,
                 thread,
                 session: actor.session_id().cloned(),
-                grants: prepared.auth.grant_ids.clone(),
+                grants: prepared.auth.grant_ids().to_vec(),
                 acks: Arc::clone(&acks),
             },
         );
@@ -108,7 +108,7 @@ impl Service {
             return Err(Recheck::Outdated);
         }
         if !matches!(actor, Actor::Person) {
-            self.grants_still_live(&prepared.auth.grant_ids, prepared.target.revision)
+            self.grants_still_live(prepared.auth.grant_ids(), prepared.target.revision)
                 .await
                 .map_err(Recheck::Refused)?;
         }

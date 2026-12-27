@@ -248,6 +248,23 @@
         "kind",
         "providers"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "menu"
+        },
+        "action": {
+          "$ref": "#/$defs/MenuAction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action"
+      ]
     }
   ],
   "$defs": {
@@ -1055,6 +1072,63 @@
           ]
         },
         {
+          "description": "A map of how tables connect. `asked` is where it starts, and is among `tables`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "map"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "asked": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              }
+            },
+            "tables": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "asked",
+            "tables"
+          ]
+        },
+        {
+          "description": "Names an agent suggests for areas of the map. A person decides whether to use them.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "areaNames"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AreaName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "names"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {
@@ -1133,6 +1207,39 @@
         "denied",
         "failed",
         "cancelled"
+      ]
+    },
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
+    "AreaName": {
+      "description": "What a person calls an area of the map. `table` is one of the tables in it.",
+      "type": "object",
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "name"
       ]
     },
     "AccessRequest": {
@@ -1267,22 +1374,6 @@
         "showInHost"
       ]
     },
-    "TableRef": {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "schema",
-        "name"
-      ]
-    },
     "AccessDecision": {
       "type": "string",
       "enum": [
@@ -1346,6 +1437,10 @@
         "permission": {
           "$ref": "#/$defs/Permission"
         },
+        "agentReads": {
+          "$ref": "#/$defs/AgentReads",
+          "default": "ask"
+        },
         "userDefined": {
           "description": "True for a connection the person added. Only those can be edited or removed.",
           "type": "boolean",
@@ -1399,6 +1494,26 @@
         "readOnly",
         "reviewChanges",
         "restricted"
+      ]
+    },
+    "AgentReads": {
+      "description": "What agents may do on a connection. The person decides it for each one.",
+      "oneOf": [
+        {
+          "description": "Agents in Mirno read every table without a question. Only for a local database, and\nonly after a yes outside the window. Paired programs still ask.",
+          "type": "string",
+          "const": "withoutAsking"
+        },
+        {
+          "description": "The person is asked before an agent or program reads anything.",
+          "type": "string",
+          "const": "ask"
+        },
+        {
+          "description": "No agent or program can use the connection.",
+          "type": "string",
+          "const": "never"
+        }
       ]
     },
     "ConnectionStatus": {
@@ -1949,15 +2064,22 @@
       "type": "object",
       "properties": {
         "chart": {
+          "description": "`line`: a course over time. `area`: the same, filled, or parts that add up over time.\n`bar`: compare categories. `stacked`: bars made of parts. `share`: the parts as shares of\n100 percent. `scatter`: how two numbers go together, one dot for each row. `histogram`:\nhow often values of each size occur, from the single values. `heatmap`: a shade for each\npair of two columns, such as weekday and hour. `number`: the one value of a single row.",
           "$ref": "#/$defs/ChartType"
         },
         "xColumnId": {
-          "type": "string"
+          "description": "The horizontal axis, or what is compared. Not used by `histogram` and `number`, required\nby all others.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "yColumnId": {
+          "description": "The numbers.",
           "type": "string"
         },
         "seriesColumnId": {
+          "description": "One line, part or group of dots for each value of this column. The rows of a `heatmap`.\nRequired by `stacked`, `share` and `heatmap`.",
           "type": [
             "string",
             "null"
@@ -1974,7 +2096,6 @@
       "additionalProperties": false,
       "required": [
         "chart",
-        "xColumnId",
         "yColumnId",
         "title",
         "measure"
@@ -1984,7 +2105,14 @@
       "type": "string",
       "enum": [
         "line",
-        "bar"
+        "area",
+        "bar",
+        "stacked",
+        "share",
+        "scatter",
+        "histogram",
+        "heatmap",
+        "number"
       ]
     },
     "ThreadSummary": {
@@ -2424,6 +2552,10 @@
       "description": "Typed plan produced by the engine. Model text never reaches the writer.",
       "type": "object",
       "properties": {
+        "action": {
+          "$ref": "#/$defs/ChangeAction",
+          "default": "update"
+        },
         "table": {
           "$ref": "#/$defs/TableRef"
         },
@@ -2445,8 +2577,16 @@
             "$ref": "#/$defs/RowChange"
           }
         },
+        "filledIn": {
+          "description": "Columns that the database fills in when it adds the rows, such as the next number of a\nkey. The rows leave them out.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "sql": {
-          "description": "Runs once for each row. Its values are the new ones of that row, then its key.",
+          "description": "Runs once for each row.",
           "type": "string"
         },
         "warnings": {
@@ -2464,6 +2604,27 @@
         "rows",
         "sql",
         "warnings"
+      ]
+    },
+    "ChangeAction": {
+      "description": "What a change does to its rows. One change does one of them.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "update"
+          ]
+        },
+        {
+          "description": "The rows have no values before.",
+          "type": "string",
+          "const": "insert"
+        },
+        {
+          "description": "The rows have no values after.",
+          "type": "string",
+          "const": "delete"
+        }
       ]
     },
     "RowChange": {
@@ -2574,6 +2735,10 @@
         },
         "title": {
           "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/ChangeAction",
+          "default": "update"
         },
         "rows": {
           "type": "integer",
@@ -2729,14 +2894,26 @@
             }
           ]
         },
+        "setup": {
+          "description": "`None` for a provider that needs none, or that cannot work on this system.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "leavesDevice": {
           "description": "True when prompts and shared rows are sent to a remote service.",
           "type": "boolean"
         },
         "models": {
+          "description": "What the program lists. The first one is its own choice. Empty when it lists none, or\nMirno has not asked yet.",
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/ProviderModel"
           }
         },
         "disclosure": {
@@ -2911,6 +3088,75 @@
       "additionalProperties": false,
       "required": [
         "chosen"
+      ]
+    },
+    "ProviderSetup": {
+      "description": "What a person can do outside Mirno to get a provider ready. Mirno runs none of it.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "A command for a terminal.",
+          "type": "string"
+        },
+        "signIn": {
+          "description": "The same, to sign in. `None` while the program is not there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "account": {
+          "description": "Which account the provider needs.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "install",
+        "account"
+      ]
+    },
+    "ProviderModel": {
+      "description": "A model as its program describes it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "What the program calls it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What a person reads.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it is good for. `None` when the program does not say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "efforts": {
+          "description": "How hard it can think, from the least to the most. Empty when there is nothing to choose.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "efforts"
+      ]
+    },
+    "MenuAction": {
+      "description": "What a person picked in the menu bar of the system. The window does it.",
+      "type": "string",
+      "enum": [
+        "checkForUpdate",
+        "reportProblem",
+        "showShortcuts"
       ]
     }
   }

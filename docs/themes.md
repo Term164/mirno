@@ -1,6 +1,6 @@
 # Themes
 
-How Mirno's colours are chosen, which themes come with it, and how to add one of your own.
+How Mirno's colours and its code font are chosen, which themes come with it, and how to add one of your own.
 
 ## Choosing
 
@@ -15,6 +15,19 @@ With "Match system", Mirno changes between your two themes when the system does.
 Mirno comes with six themes: Mirno Light and Mirno Dark, and the four flavours of [Catppuccin](https://github.com/catppuccin/palette): Latte, which is light, and Frappé, Macchiato and Mocha, which are dark.
 
 The choice is kept on this device. A saved theme that is no longer there falls back to Mirno's own.
+
+## The code font
+
+SQL, names, values and timings are drawn in [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), which comes with Mirno. **Code font** in the same place has these choices:
+
+- **The font**: JetBrains Mono, the font of the system, or a code font that the system has, such as Menlo or Consolas.
+- **Add a font…**: a TTF, OTF, WOFF or WOFF2 file of up to 16 MB. Mirno keeps a copy, and one font at a time. A collection (TTC) cannot be read.
+- **Size**: for SQL. Tables keep their size, which **Density** sets.
+- **Join symbols**: draws != and >= as one symbol where you write SQL, if the font can. It is off at first. Everywhere else you see each character as it is.
+
+A font that you installed only for yourself is not in the list, because the Mac does not show it to Mirno's window. Add its file instead. On a Mac it is in `~/Library/Fonts`. Choose the regular weight. Mirno draws bold and slanted text from it.
+
+Two rules apply to a font from a file. All its letters need the same width, or plans would not line up. And Mirno keeps JetBrains Mono where you compare letter by letter: a change to review, a receipt, a request for access, and the whole connection window with the fingerprint of a server. A font can draw any letter as any other.
 
 ## Your own theme
 
@@ -125,4 +138,5 @@ Colour is never the only sign in Mirno. Production also has its name, a lock and
 - Every other theme is set as properties on the root element by `prefs.apply()` in `apps/desktop/src/lib/prefs.svelte.ts`. `apps/desktop/public/theme-boot.js` does the same before the first frame, from a copy that `prefs` keeps for it.
 - `themeProblems` in `check.ts` holds every pair. A new place where a colour stands on a new ground needs its pair there. The numbers are in `config/defaults.json` under `themes`.
 - Where a Catppuccin colour fails a pair, its value is changed in lightness only, and the comment beside it gives the palette's value and the reason.
+- The code font is `--mirno-font-mono`, and `codeFont` in `apps/desktop/src/lib/code-font.svelte.ts` sets it. The fonts of a system that are offered and the sizes are in `config/defaults.json` under `codeFont`.
 - The view for other programs in `packages/mcp-view` follows its host and keeps Mirno's colours.

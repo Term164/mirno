@@ -5,10 +5,10 @@
 
 use super::{
     ChangeSet, ChangedRow, ColumnMarks, CommitOutcome, NotApplied, Resolved, RowDigest, RowNow,
-    RowPrint, RowState, StoredValue, hex,
+    RowPrint, RowState, StoredValue, WriteRights, hex,
 };
 use crate::{DriverError, messages::change as say};
-use mirno_contracts::{Cell, ErrorCode, TableRef};
+use mirno_contracts::{Cell, ChangeAction, ErrorCode, TableRef};
 use sha2::{Digest, Sha256};
 use std::{future::Future, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
@@ -26,14 +26,21 @@ impl From<Unfit> for Resolved {
 /// What a set says about its table, before it has rows. The only place where a [`ChangeSet`] is
 /// made, so a new field of it is filled in once.
 pub(crate) struct Facts {
+    pub action: ChangeAction,
     pub table: TableRef,
     pub key_columns: Vec<String>,
     pub changed_columns: Vec<String>,
+    /// See [`ChangeSet::filled_in`].
+    pub filled_in: Vec<String>,
     /// What the writer runs once for each row.
     pub sql: String,
+    /// See [`ChangeSet::inverse_sql`].
+    pub inverse_sql: Option<String>,
     pub definition: String,
     /// Empty when the digests stand for every column.
     pub compared_columns: Vec<String>,
+    /// See [`ChangeSet::booleans`].
+    pub booleans: Vec<String>,
 }
 
 impl Facts {
@@ -44,7 +51,10 @@ impl Facts {
             return Resolved::refused(say::NOTHING_NEW);
         }
         Resolved::Ready {
-            set: ChangeSet {
+            set: Box::new(ChangeSet {
+                action: self.action,
+                filled_in: self.filled_in,
+                inverse_sql: self.inverse_sql,
                 table: self.table,
                 key_columns: self.key_columns,
                 changed_columns: self.changed_columns,
@@ -52,7 +62,8 @@ impl Facts {
                 sql: self.sql,
                 definition: self.definition,
                 compared_columns: self.compared_columns,
-            },
+                booleans: self.booleans,
+            }),
             unchanged,
             notes,
         }
@@ -215,7 +226,8 @@ pub(crate) fn changed_rows(
     Ok((changed, unchanged))
 }
 
-/// How a row stands to a change, with its changed columns as cells. `None` for a row that is gone.
+/// How a row stands to a change, with its changed columns as cells. `None` for no row, which is what
+/// a change that adds or deletes rows expects before or after it.
 /// `compared` names the columns that stand in the print.
 pub(crate) fn row_now(
     wanted: &ChangedRow,
@@ -223,8 +235,15 @@ pub(crate) fn row_now(
     found: Option<(RowPrint, Vec<Cell>)>,
 ) -> RowNow {
     let Some((RowPrint { digest, columns }, values)) = found else {
+        let gone = RowDigest::gone();
         return RowNow {
-            state: RowState::Other,
+            state: if wanted.digest_before == gone {
+                RowState::Before
+            } else if wanted.digest_after == gone {
+                RowState::After
+            } else {
+                RowState::Other
+            },
             values: None,
             changed: Vec::new(),
         };
@@ -265,10 +284,14 @@ pub(crate) fn not_as_reviewed() -> DriverError {
 }
 
 /// Why an account cannot be used for changes.
-pub(crate) fn unfit_account(reason: &str) -> DriverError {
+pub(crate) fn unfit_account(reason: &str, rights: WriteRights) -> DriverError {
+    let needed = match rights {
+        WriteRights::UpdateRows => "read and update rows",
+        WriteRights::EveryRow => "read, add, update and delete rows",
+    };
     DriverError::new(
         ErrorCode::CapabilityDisabled,
-        format!("{reason} Changes need an account that can only read and update rows."),
+        format!("{reason} Changes need an account that can only {needed}."),
     )
 }
 
@@ -450,6 +473,9 @@ mod tests {
     #[test]
     fn a_change_of_no_row_that_differs_is_refused_and_any_other_is_ready() {
         let facts = || Facts {
+            action: ChangeAction::Update,
+            filled_in: Vec::new(),
+            inverse_sql: None,
             table: TableRef {
                 schema: "s".to_owned(),
                 name: "t".to_owned(),
@@ -459,6 +485,7 @@ mod tests {
             sql: "UPDATE".to_owned(),
             definition: "d".to_owned(),
             compared_columns: Vec::new(),
+            booleans: Vec::new(),
         };
         assert_eq!(
             facts().resolve(Vec::new(), 3, Vec::new()),

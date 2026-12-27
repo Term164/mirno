@@ -2,12 +2,15 @@
 
 use super::{
     column::{Column, Misfit, bound},
-    shape::{Chosen, Shape},
+    shape::{Chosen, Leading, Shape},
 };
 use crate::{
-    ChangeSet, RowNow, StoredValue,
+    ChangeSet, ChangedRow, RowNow, StoredValue,
     cells::{self, NotUtf8},
-    change::common::{Marks, Matched, RowLock, Standing, Unfit, keys_of, row_now},
+    change::{
+        common::{Marks, Matched, RowLock, Standing, Unfit, keys_of, row_now},
+        table::Referrer,
+    },
     messages::{change as say, label},
     mysql::{
         engine,
@@ -81,14 +84,13 @@ impl RowReader<'_> {
         }
     }
 
-    /// The matched rows as they are now, with old values that can be put back.
+    /// The rows with these keys as they are now, with old values that can be put back.
     pub(in crate::mysql) async fn standing(
         &self,
         conn: &mut Conn,
-        matched: &[Matched],
+        keys: &[&[StoredValue]],
     ) -> Result<Vec<Option<Standing>>, Error> {
-        let keys: Vec<&[StoredValue]> = matched.iter().map(|row| row.key.as_slice()).collect();
-        let found = self.read(conn, &keys).await?;
+        let found = self.read(conn, keys).await?;
         Ok(found
             .into_iter()
             .map(|row| {
@@ -158,10 +160,28 @@ impl RowReader<'_> {
     }
 }
 
+/// Whether a row of the table with the foreign key refers to `row`. With a held lock the answer is
+/// about the rows as every other session left them, and it stays true.
+pub(in crate::mysql) async fn refers(
+    conn: &mut Conn,
+    referrer: &Referrer,
+    row: &ChangedRow,
+    lock: RowLock,
+) -> Result<bool, Error> {
+    let sql = match lock {
+        RowLock::Free => referrer.sql.clone(),
+        RowLock::Held => format!("{} FOR SHARE", referrer.sql),
+    };
+    let key: Vec<Value> = row.key.iter().map(bound).collect();
+    let rows = ask(conn, &sql, Params::Positional(key)).await?;
+    Ok(!rows.is_empty())
+}
+
 /// Takes apart one row of [`Shape::matched_rows`], where the statement sets the first `asked` of
 /// the chosen columns.
 pub(in crate::mysql) fn read_matched(
     row: &Row,
+    leading: Leading,
     shape: &Shape,
     chosen: &Chosen,
     asked: usize,
@@ -169,7 +189,7 @@ pub(in crate::mysql) fn read_matched(
 ) -> Result<Matched, Unfit> {
     let mut at = 0;
     let mut key = Vec::new();
-    for column in shape.keys() {
+    for column in shape.keys().filter(|_| leading == Leading::Key) {
         match column.value(opt_text(row, at).as_deref(), bytes_max) {
             Ok(value) if value != StoredValue::Null => key.push(value),
             _ => {
@@ -184,7 +204,7 @@ pub(in crate::mysql) fn read_matched(
         let text = opt_text(row, at);
         if text.is_none() && place >= asked {
             return Err(Unfit(format!(
-                "The table sets {shown} on every change, and the server did not say to what time."
+                "The table sets {shown} on its own, and the server did not say to what time."
             )));
         }
         if text.is_none() && !column.nullable {

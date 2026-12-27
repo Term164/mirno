@@ -5,19 +5,18 @@
   import { announcer } from "../../lib/announce.svelte";
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
-  import { takesChangeAccount } from "../../lib/setup/form";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
-  import { asksToClose } from "../../lib/shortcuts";
+  import { createdAccountsText } from "../../lib/setup/text";
+  import { SETUP_STEPS, type SetupStep } from "../../lib/setup/wizard.svelte";
+  import { asksToClose, goesOn } from "../../lib/shortcuts";
   import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
-  import ChangeAccountSection from "./ChangeAccountSection.svelte";
-  import CheckSection from "./CheckSection.svelte";
-  import ConnectionSection from "./ConnectionSection.svelte";
-  import DatabaseSection from "./DatabaseSection.svelte";
-  import PasswordSection from "./PasswordSection.svelte";
-  import RestrictedSection from "./RestrictedSection.svelte";
+  import AgentsStep from "./AgentsStep.svelte";
+  import ConnectStep from "./ConnectStep.svelte";
+  import EditActions from "./EditActions.svelte";
+  import EditForm from "./EditForm.svelte";
+  import PurposeStep from "./PurposeStep.svelte";
   import SetupFooter from "./SetupFooter.svelte";
-  import SshSection from "./SshSection.svelte";
-  import TlsSection from "./TlsSection.svelte";
+  import StepActions from "./StepActions.svelte";
   import "./setup.css";
 
   interface Props {
@@ -34,18 +33,28 @@
 
   let body = $state<HTMLElement | undefined>();
 
-  const title = $derived(setup?.editing ? "Edit connection" : "Add a connection");
+  /** Whether the page asks the questions about a new connection. */
+  const guided = $derived(setup?.phase === "ready" && setup.guided);
+  const title = $derived(
+    setup?.editing && !setup.finished ? "Edit connection" : "Add a connection",
+  );
+  const STEPS: Record<SetupStep, typeof ConnectStep> = {
+    connect: ConnectStep,
+    purpose: PurposeStep,
+    agents: AgentsStep,
+  };
 
   $effect(() => {
     document.title = `${title} · ${defaults.product.name}`;
   });
 
   $effect(() =>
-    setup?.focusProblem.consume(() => {
+    setup?.fields.focusFirst.consume(() => {
       void tick().then(() => {
         const first = body?.querySelector<HTMLElement>("[aria-invalid='true']");
         first?.scrollIntoView({ block: "center" });
-        first?.focus();
+        // A group of choices takes no focus itself. The choice that was made does.
+        (first?.querySelector<HTMLElement>("input:checked") ?? first)?.focus();
       });
     }),
   );
@@ -59,9 +68,22 @@
   $effect(() => {
     if (setup?.phase === "ready" && !loaded) {
       loaded = true;
-      void tick().then(() => document.getElementById("setup-name")?.focus());
+      if (guided) focusStep();
+      else void tick().then(() => document.getElementById("setup-name")?.focus());
     }
   });
+
+  /** A step starts at its question, on the answer that is chosen or the first one. */
+  function focusStep(): void {
+    void tick().then(() => {
+      body?.scrollTo({ top: 0 });
+      const first =
+        body?.querySelector<HTMLElement>("input:checked") ??
+        body?.querySelector<HTMLElement>("input");
+      first?.focus();
+    });
+  }
+  $effect(() => setup?.wizard.focusStep.consume(focusStep));
 
   /**
    * Ends the window. Only the host can do that, so this asks it to. What was typed is dropped
@@ -79,7 +101,23 @@
     if (setup.requestClose()) closeWindow();
   }
 
+  /** Enter presses the main button of a step, and Close once the connection is added. */
+  function onEnter(event: KeyboardEvent): void {
+    if (!setup || setup.phase !== "ready" || setup.closeAsk) return;
+    if (setup.finished) {
+      event.preventDefault();
+      closeWindow();
+    } else if (setup.guided) {
+      event.preventDefault();
+      void setup.wizard.next();
+    }
+  }
+
   function onKeyDown(event: KeyboardEvent): void {
+    if (goesOn(event)) {
+      onEnter(event);
+      return;
+    }
     if (!asksToClose(event) || event.defaultPrevented || !setup) return;
     if (setup.phase !== "ready" || setup.busy) return;
     if (setup.closeAsk) {
@@ -92,7 +130,7 @@
 
   /** The click comes after the release, and is decided by where things are at that moment. */
   function onReleased(): void {
-    setTimeout(() => setup?.released());
+    setTimeout(() => setup?.fields.released());
   }
 
   onMount(() => {
@@ -101,7 +139,7 @@
     // here. With unsaved input the page answers "stay" and asks the person itself.
     return watchWindowClose({
       beforeClose: async () => setup?.requestClose() ?? true,
-      unsaved: () => Boolean(setup?.dirty && !setup.removed),
+      unsaved: () => setup?.unsaved ?? false,
     });
   });
 
@@ -111,7 +149,7 @@
 <svelte:window
   onkeydown={onKeyDown}
   onpagehide={() => setup?.dispose()}
-  onpointerdown={() => setup?.pressed()}
+  onpointerdown={() => setup?.fields.pressed()}
   onpointerup={onReleased}
   onpointercancel={onReleased}
 />
@@ -119,7 +157,12 @@
 <div class="mirno-view setup" style:--form-max="{defaults.setupWindow.formMaxPx}px">
   <header class="top" style:height="{defaults.layout.topBarPx}px">
     <Mark size={20} />
-    <h1>{title}</h1>
+    {#if guided && setup}
+      <p class="title">{title}</p>
+      <p class="count">Step {setup.wizard.number} of {SETUP_STEPS.length}</p>
+    {:else}
+      <h1>{title}</h1>
+    {/if}
   </header>
 
   {#if !setup}
@@ -164,6 +207,24 @@
         <p class="hint">Close this window with its own close button.</p>
       {/if}
     </main>
+  {:else if setup.finished && setup.saved}
+    <main class="center">
+      <StateNotice
+        tone="success"
+        title="Added {setup.saved.connection.name}"
+        body="It is in {setup.project?.name ??
+          'the project'} now. You can change your answers with Edit connection."
+        live="status"
+        actions={[{ label: "Close", onclick: closeWindow }]}
+      >
+        {#if setup.saved.accounts}
+          <p class="hint accounts">{createdAccountsText(setup.saved.accounts)}</p>
+        {/if}
+      </StateNotice>
+      {#if setup.closeHint}
+        <p class="hint">Close this window with its own close button.</p>
+      {/if}
+    </main>
   {:else}
     <div class="scroll" bind:this={body}>
       <main class="body">
@@ -172,7 +233,7 @@
             tone="production"
             compact
             title="No connection to Mirno's service"
-            body="Your input is still here. Checking and saving wait until the link is back."
+            body="Your input is still here. Testing and saving wait until the link is back."
             live="alert"
           />
         {:else if setup.serviceGone}
@@ -189,25 +250,25 @@
           <StateNotice
             tone="success"
             compact
-            title={setup.saved.created
-              ? `Added ${setup.saved.connection.name}`
-              : `Saved ${setup.saved.connection.name}`}
+            title="Saved {setup.saved.connection.name}"
             live="status"
           >
             <p class="hint">
-              {#if setup.saved.created}
-                It is in {setup.project?.name ?? "the project"} now. No password or passphrase stays in
-                this window.
-              {:else if setup.saved.revisionChanged}
+              {#if setup.saved.revisionChanged}
                 The connection moved to a new revision. Its earlier access grants ended, its
                 sessions closed and its running queries stopped.
-              {:else}
+              {:else if setup.saved.renamed}
                 Only the name changed. Nothing was interrupted.
+              {:else}
+                The settings are the same as before. Nothing was interrupted.
               {/if}
             </p>
+            {#if setup.saved.accounts}
+              <p class="hint accounts">{createdAccountsText(setup.saved.accounts)}</p>
+            {/if}
             {#if setup.saved.identity === "willBeLearned" && !setup.saved.created}
               <p class="hint">
-                Mirno will remember the database it finds at the new address and tell you if another
+                Mirno will remember the database it finds at this address and tell you if another
                 one answers later.
               </p>
             {/if}
@@ -218,22 +279,18 @@
         {/if}
 
         <div class="sections">
-          <ConnectionSection />
-          <DatabaseSection />
-          {#if setup.values.engine !== "sqlite"}
-            <PasswordSection />
-            {#if takesChangeAccount(setup.values)}
-              <ChangeAccountSection />
-            {/if}
-            <TlsSection />
-            <SshSection />
+          {#if setup.guided}
+            {const Step = $derived(STEPS[setup.wizard.step])}
+            <Step />
+          {:else}
+            <EditForm />
           {/if}
-          <RestrictedSection />
-          <CheckSection />
         </div>
       </main>
     </div>
-    <SetupFooter {onClose} onDiscard={closeWindow} />
+    <SetupFooter onDiscard={closeWindow}>
+      {#if setup.guided}<StepActions {onClose} />{:else}<EditActions {onClose} />{/if}
+    </SetupFooter>
   {/if}
 
   <div class="mirno-sr-only" role="status" aria-live="polite">{announcer.polite}</div>
@@ -256,10 +313,18 @@
     border-bottom: 1px solid var(--mirno-rule);
     background: var(--mirno-canvas);
   }
-  h1 {
+  h1,
+  .title {
     font-size: var(--mirno-text-heading);
     line-height: var(--mirno-leading-heading);
     font-weight: 700;
+  }
+  .count {
+    margin-left: auto;
+    color: var(--mirno-muted);
+  }
+  .accounts {
+    overflow-wrap: anywhere;
   }
   .scroll {
     flex: 1;
@@ -286,6 +351,11 @@
   .sections > :global(section:first-child) {
     padding-top: 0;
     border-top: 0;
+  }
+  .body :global(h1) {
+    font-size: var(--mirno-text-heading);
+    line-height: var(--mirno-leading-heading);
+    font-weight: 700;
   }
   .body :global(h2) {
     font-size: var(--mirno-text-chat);

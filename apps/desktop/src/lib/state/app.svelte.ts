@@ -7,31 +7,51 @@ import {
   type Connection,
   type ConnectionId,
   type ContentStorage,
+  type MenuAction,
   type Project,
   type ProjectId,
   type ServiceError,
   type ServiceEvent,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
-import { FocusSignal } from "../focus.svelte";
+import { prefs } from "../prefs.svelte";
 import { TAB_BLOCKED, openSurfacePage } from "../surface-page";
 import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
+import { AreaNamesState } from "./area-names.svelte";
 import { Clock } from "./clock.svelte";
 import { ConnectionsState } from "./connections.svelte";
 import type { ErrorPlace, StateHost } from "./host";
+import { HelpState } from "./help.svelte";
 import { AgentProgramsState } from "./agent-programs.svelte";
 import { ProgramsState } from "./programs.svelte";
 import { ProvidersState } from "./providers.svelte";
 import { ProposalsState } from "./proposals.svelte";
 import { QueryRunner } from "./query-runner.svelte";
 import { QueryTabs } from "./query-tabs.svelte";
+import { RowFollower } from "./row-follower";
+import { TableRows } from "./table-rows";
 import type { Tab, TabLookup, TabSet } from "./tabs.svelte";
 import { ThreadsState } from "./threads.svelte";
 import { WorkspaceRegistry } from "./workspaces.svelte";
+import { WelcomeState } from "./welcome.svelte";
 import { Workspace, upsertById } from "./workspace.svelte";
 
 export type Phase = "starting" | "ready" | "failed";
+
+/** What the setup window opens with: a project to add to, or a connection to edit. */
+interface SetupAddress {
+  projectId: ProjectId | null;
+  connectionId: ConnectionId | null;
+}
+
+/** What the service can ask of the window itself. */
+export interface WindowActions {
+  /** Something was opened, and the person should see it without a pane over it. */
+  showWork(): void;
+  /** The person picked this in the menu bar of the system. */
+  menu(action: MenuAction): void;
+}
 
 /**
  * What the window shows. It starts up, follows the link to the service, sends each event to the
@@ -48,8 +68,6 @@ export class AppState implements StateHost {
   /** What happens to conversations and SQL when Mirno closes. */
   contentStorage = $state.raw<ContentStorage>({ kind: "kept" });
   projects = $state.raw<Project[]>([]);
-  /** Asks for the work itself to be seen, without a pane over it. */
-  readonly workFocus = new FocusSignal();
   /** Problem from an action in the project pane, such as renaming a thread, shown inline. */
   railError = $state.raw<ServiceError | null>(null);
 
@@ -57,13 +75,18 @@ export class AppState implements StateHost {
   readonly clock = new Clock();
   readonly registry: WorkspaceRegistry;
   readonly connections: ConnectionsState;
+  readonly areaNames: AreaNamesState;
   readonly threads: ThreadsState;
   readonly queries: QueryTabs;
   readonly runner: QueryRunner;
+  readonly tables: TableRows;
+  readonly rows: RowFollower;
   readonly access: AccessState;
   readonly programs: ProgramsState;
   readonly agentPrograms: AgentProgramsState;
   readonly proposals: ProposalsState;
+  readonly help: HelpState;
+  readonly welcome: WelcomeState;
   /** What a tab asks of the window to describe itself. */
   readonly tabLookup: TabLookup = {
     connection: (id) => this.connection(id),
@@ -73,19 +96,38 @@ export class AppState implements StateHost {
   pageOpener: typeof openSurfacePage = openSurfacePage;
   #unsubscribe: (() => void) | null = null;
   #linkLost = false;
+  #window: WindowActions | null = null;
+  /** Picked in the menu bar before the window was there to do it. */
+  #picked: MenuAction | null = null;
 
   constructor(client: MirnoClient) {
     this.client = client;
     this.registry = new WorkspaceRegistry((id) => this.connection(id)?.projectId);
     this.providers = new ProvidersState(this);
     this.connections = new ConnectionsState(this);
+    this.areaNames = new AreaNamesState(this);
     this.access = new AccessState(this);
     this.programs = new ProgramsState(this);
     this.agentPrograms = new AgentProgramsState(this, (provider) => this.providers.patch(provider));
     this.proposals = new ProposalsState(this);
+    this.help = new HelpState(this);
+    this.welcome = new WelcomeState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
+    this.tables = new TableRows(this);
+    this.rows = new RowFollower(this);
     this.threads = new ThreadsState(this);
+  }
+
+  /** The window is there now. Returns what to call when it goes. */
+  attachWindow(window: WindowActions): () => void {
+    this.#window = window;
+    const picked = this.#picked;
+    this.#picked = null;
+    if (picked) window.menu(picked);
+    return () => {
+      if (this.#window === window) this.#window = null;
+    };
   }
 
   /* ---------- the project in front ---------- */
@@ -120,6 +162,11 @@ export class AppState implements StateHost {
   get addTarget(): ProjectId | null {
     const project = this.project;
     return project && !project.sampleData ? project.id : null;
+  }
+
+  /** The connection whose tables the Explorer lists. Each project keeps its own. */
+  get exploredConnection(): Connection | null {
+    return this.connection(this.workspace.exploredId) ?? this.defaultConnection;
   }
 
   connection(id: ConnectionId | null | undefined): Connection | null {
@@ -231,6 +278,7 @@ export class AppState implements StateHost {
       this.#unsubscribe = await this.client.subscribe((event) => this.handle(event));
       const boot = await this.client.request({ kind: "bootstrap" });
       this.appVersion = boot.appVersion;
+      this.help.publicPages = boot.publicPages;
       this.contentStorage = boot.contentStorage;
       this.projects = boot.projects;
       this.connections.list = boot.connections;
@@ -239,8 +287,10 @@ export class AppState implements StateHost {
       const projectId = known ? this.projectId : (this.projects[0]?.id ?? null);
       if (projectId) this.workspace = this.workspaceFor(projectId);
       this.access.programsAsk(boot.accessRequests);
+      this.welcome.started();
       this.phase = "ready";
       this.clock.start();
+      if (boot.publicPages && prefs.checkForUpdates) void this.help.check({ quietly: true });
       if (projectId) await this.#load(this.workspace, { connect: true });
     } catch (error) {
       this.failure = toServiceError(error);
@@ -339,13 +389,15 @@ export class AppState implements StateHost {
         this.runner.runs.handle(event.event);
         break;
       case "agent":
-        this.threads.conversations.handleAgent(event.event);
+        this.threads.handleAgent(event.event);
         break;
       case "connection":
-        this.#connectionChanged(event.connection);
+        this.connectionChanged(event.connection);
         break;
       case "project":
         this.projects = upsertById(this.projects, event.project);
+        // A window that had none to show takes the first one.
+        if (!this.projectId) void this.selectProject(event.project.id);
         break;
       case "providers":
         this.providers.list = event.providers;
@@ -377,6 +429,10 @@ export class AppState implements StateHost {
       case "receipt":
         this.proposals.receiptChanged(event.receipt);
         break;
+      case "menu":
+        if (this.#window) this.#window.menu(event.action);
+        else this.#picked = event.action;
+        break;
       default:
         assertNever(event, "service event");
     }
@@ -391,13 +447,15 @@ export class AppState implements StateHost {
     if (!projectId) return;
     void this.selectProject(projectId);
     this.queries.openArtifact(this.workspace, artifact, true);
-    this.workFocus.request();
+    this.#window?.showWork();
     announcer.say(`Another program opened ${artifact.title}.`);
   }
 
   /** A connection was added, edited or reconnected. A new local one connects like the others do. */
-  #connectionChanged(connection: Connection): void {
+  connectionChanged(connection: Connection): void {
+    const known = this.connection(connection.id) !== null;
     const { fresh } = this.connections.changed(connection);
+    if (!known) this.welcome.connected(connection);
     if (
       fresh &&
       connection.projectId === this.projectId &&
@@ -425,10 +483,22 @@ export class AppState implements StateHost {
     );
   }
 
-  /** Asks the service to open the setup window. On the desktop the host opens it. */
-  async openSetup(
-    target: { projectId?: ProjectId | null; connectionId?: ConnectionId | null } = {},
-  ): Promise<void> {
+  /** Opens the settings of a connection the person added. The samples have none. */
+  openConnectionSettings({ id, projectId }: Connection): Promise<void> {
+    return this.openSetup({ projectId, connectionId: id });
+  }
+
+  /** Opens the setup window, and says in the project pane when that does not work. */
+  async openSetup(target: Partial<SetupAddress> = {}): Promise<void> {
+    const problem = await this.trySetup(target);
+    if (problem) this.report(problem);
+  }
+
+  /**
+   * Asks the service to open the setup window. On the desktop the host opens it. Returns what was
+   * in the way.
+   */
+  async trySetup(target: Partial<SetupAddress> = {}): Promise<ServiceError | null> {
     const address = {
       projectId: target.projectId ?? null,
       connectionId: target.connectionId ?? null,
@@ -436,9 +506,8 @@ export class AppState implements StateHost {
     try {
       await this.client.request({ kind: "openSetup", ...address });
     } catch (error) {
-      this.report(error);
-      return;
+      return toServiceError(error);
     }
-    if (!this.pageOpener("setup", address)) this.report(TAB_BLOCKED);
+    return this.pageOpener("setup", address) ? null : TAB_BLOCKED;
   }
 }

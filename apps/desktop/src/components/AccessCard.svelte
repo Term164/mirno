@@ -1,14 +1,30 @@
 <script lang="ts">
   import { ShieldQuestion } from "@lucide/svelte";
-  import { TargetBadge, inert } from "@mirno/views";
-  import { useApp } from "../context";
-  import { actionLabel, hideableColumns, tablesText } from "../lib/rules/grants";
+  import { defaults } from "@mirno/contracts";
+  import { TargetBadge, counted, inert } from "@mirno/views";
+  import { untrack } from "svelte";
+  import { useApp, useUi } from "../context";
+  import {
+    actionLabel,
+    coversConversation,
+    hideableColumns,
+    tablesText,
+  } from "../lib/rules/grants";
+  import { appear } from "../lib/motion";
   import { tableKey } from "../lib/sql";
+  import { shortcutLabel } from "../lib/shortcuts";
   import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/access.svelte";
 
   let { card }: { card: AccessCardState } = $props();
   const app = useApp();
+  const ui = useUi();
+
+  let section: HTMLElement;
+  let deny = $state<HTMLButtonElement>();
+  let allow = $state<HTMLButtonElement>();
+  /** Where the person was when they came here with the keyboard. They go back there afterwards. */
+  let cameFrom: HTMLElement | null = null;
 
   const request = $derived(card.request);
   const connection = $derived(app.connection(request.target.connectionId));
@@ -16,13 +32,6 @@
   const catalog = $derived(loaded?.catalog ?? null);
 
   const program = $derived(request.actor.kind === "externalClient" ? request.actor.name : null);
-  /** The agent by the name the person chose it by, when the window knows it. */
-  const agent = $derived.by(() => {
-    const { actor } = request;
-    if (actor.kind !== "agent") return null;
-    const known = app.providers.list.find((provider) => provider.id === actor.providerId);
-    return known?.name ?? request.providerName ?? null;
-  });
   const project = $derived(app.projects.find((p) => p.id === request.target.projectId));
 
   const allColumns = $derived(hideableColumns(catalog, request.tables));
@@ -31,7 +40,48 @@
   const alwaysHidden = $derived(allColumns.filter((column) => column.restricted));
 
   let denied = $state(new Set<string>());
+  /** Whether the list of columns is open. */
+  let choosing = $state(false);
+  const numberOf = (count: number) => counted(count, "column", "columns");
   const pending = $derived(card.decision === "pending");
+  const minutes = Math.ceil(defaults.grants.defaultTtlSeconds / 60);
+
+  // A question never takes the focus by itself: the next key would answer it. The person comes here.
+  $effect(() => {
+    if (ui.answering !== request.id || !deny) return;
+    const button = deny;
+    untrack(() => {
+      ui.answering = null;
+      const { activeElement } = document;
+      if (activeElement instanceof HTMLElement && !section.contains(activeElement))
+        cameFrom = activeElement;
+      section.scrollIntoView({ block: "nearest" });
+      button.focus({ preventScroll: true });
+    });
+  });
+
+  $effect(() => {
+    if (!pending) goBack();
+  });
+
+  /** Unless the person went somewhere else meanwhile. */
+  function goBack(): void {
+    const { activeElement } = document;
+    const here = activeElement === document.body || section.contains(activeElement);
+    if (here && cameFrom?.isConnected) cameFrom.focus();
+    cameFrom = null;
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === "Escape" && cameFrom) {
+      event.preventDefault();
+      goBack();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const next = event.key === "ArrowLeft" ? deny : allow;
+      event.preventDefault();
+      next?.focus();
+    }
+  }
 
   function toggleColumn(name: string): void {
     const next = new Set(denied);
@@ -41,10 +91,15 @@
   }
 </script>
 
-<section class="card" aria-label="Access request" data-decision={card.decision}>
+<section
+  class="card mirno-exact"
+  bind:this={section}
+  aria-label="Access request"
+  data-decision={card.decision}
+>
   <header>
     <ShieldQuestion size={18} aria-hidden="true" />
-    <h2>{program ?? agent ?? "An agent"} is asking for access</h2>
+    <h2>{app.access.whoAsks(request)} is asking for access</h2>
   </header>
   <p class="reason">{sentenceCase(request.reason)}</p>
   {#if connection}
@@ -98,6 +153,21 @@
     </dd>
   </dl>
 
+  {#if pending && coversConversation(request)}
+    <p class="once">
+      Mirno asks once for this conversation, because this connection is marked Local. The access
+      ends after {minutes} minutes.
+      {#if connection?.userDefined}
+        <button
+          type="button"
+          class="link"
+          onclick={() => void app.openConnectionSettings(connection)}
+        >
+          Stop asking on this connection
+        </button>
+      {/if}
+    </p>
+  {/if}
   {#if pending && alwaysHidden.length > 0}
     <p class="always">
       Always hidden from agents and programs:
@@ -107,9 +177,14 @@
     </p>
   {/if}
   {#if pending && columns.length > 0}
-    <fieldset class="deny" disabled={card.confirming}>
-      <legend>Keep these columns hidden</legend>
-      <div class="cols">
+    <!-- Folded, so that the decision below stays in view. It says how much is shared. -->
+    <details bind:open={choosing}>
+      <summary>
+        {denied.size === 0
+          ? `Includes ${numberOf(columns.length)}. Choose columns to hide`
+          : `Keeps ${numberOf(denied.size)} hidden. Choose others`}
+      </summary>
+      <fieldset class="cols" disabled={card.confirming} aria-label="Keep these columns hidden">
         {#each columns as column (column.name)}
           <label>
             <input
@@ -122,8 +197,8 @@
             </span>
           </label>
         {/each}
-      </div>
-    </fieldset>
+      </fieldset>
+    </details>
   {:else if pending && !catalog}
     <!-- Reading them connects to the database, so only the person starts it. -->
     <p class="load">
@@ -134,23 +209,31 @@
         type="button"
         class="m-btn"
         disabled={loaded?.status === "loading" || card.confirming}
-        onclick={() => void app.connections.loadCatalog(request.target.connectionId)}
+        onclick={() => {
+          choosing = true;
+          void app.connections.loadCatalog(request.target.connectionId);
+        }}
       >
         {loaded?.status === "loading" ? "Reading columns…" : "Choose columns to hide"}
       </button>
     </p>
   {/if}
 
-  {#if card.error}<p class="error" role="alert">{card.error.message}</p>{/if}
+  {#if card.error}<p class="m-error" role="alert">{card.error.message}</p>{/if}
 
   {#if pending}
     {#if card.confirming}
       <p class="wait" role="status">Confirm in the Mirno dialog.</p>
     {/if}
     <div class="buttons">
+      {#if app.access.next === card}
+        <span class="keys">{shortcutLabel("answerAccess")} to answer with the keyboard</span>
+      {/if}
       <button
         type="button"
         class="m-btn"
+        bind:this={deny}
+        onkeydown={onKey}
         onclick={() => void app.access.resolve(request.id, false, [])}
       >
         Deny
@@ -158,6 +241,8 @@
       <button
         type="button"
         class="m-btn accent"
+        bind:this={allow}
+        onkeydown={onKey}
         disabled={card.confirming}
         onclick={() => void app.access.resolve(request.id, true, [...denied])}
       >
@@ -165,15 +250,15 @@
       </button>
     </div>
   {:else if card.decision === "allowed"}
-    <p class="done ok" role="status">
+    <p class="done ok" role="status" in:appear>
       <strong>Allowed.</strong> This grant ends automatically and can be revoked in Settings.
     </p>
   {:else if card.decision === "expired"}
-    <p class="done" role="status">
+    <p class="done" role="status" in:appear>
       <strong>Expired.</strong> Nobody answered in time. Nothing was shared.
     </p>
   {:else}
-    <p class="done" role="status"><strong>Denied.</strong> Nothing was shared.</p>
+    <p class="done" role="status" in:appear><strong>Denied.</strong> Nothing was shared.</p>
   {/if}
 </section>
 
@@ -203,7 +288,8 @@
     font-size: var(--mirno-text-chat);
     font-weight: 700;
   }
-  .reason {
+  .reason,
+  .once {
     margin: 0;
   }
   dl {
@@ -236,21 +322,32 @@
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-code);
   }
-  .deny {
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-control);
-    padding: 4px 8px 8px;
+  .link {
+    min-height: var(--mirno-hit);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--mirno-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
   }
-  legend {
-    padding: 0 4px;
+  summary {
+    min-height: var(--mirno-hit);
+    color: var(--mirno-accent);
     font-size: var(--mirno-text-meta);
     font-weight: 600;
+    cursor: pointer;
   }
   .cols {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
     max-height: 168px;
+    margin: 0;
+    padding: 4px 8px 8px;
+    border: 1px solid var(--mirno-rule);
+    border-radius: var(--mirno-radius-control);
     overflow: auto;
   }
   .always {
@@ -274,8 +371,15 @@
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
     gap: 8px;
+  }
+  .keys {
+    margin-right: auto;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
   }
   .m-btn {
     padding-inline: var(--mirno-space-4);
@@ -284,11 +388,6 @@
     margin: 0;
     font-weight: 600;
     color: var(--mirno-info);
-  }
-  .error {
-    margin: 0;
-    color: var(--mirno-production);
-    font-weight: 600;
   }
   .done {
     margin: 0;

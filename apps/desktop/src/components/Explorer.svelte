@@ -1,39 +1,51 @@
 <script lang="ts">
   import { DropdownMenu } from "bits-ui";
   import {
-    Check,
     ChevronDown,
     ChevronRight,
+    CornerUpLeft,
+    Group,
+    Hash,
     Key,
     Link2,
+    ListTree,
     RefreshCw,
     Search,
+    ShieldCheck,
+    SquareFunction,
     Table2,
     TableProperties,
+    Tag,
+    Waypoints,
+    Zap,
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
   import { TargetBadge, inert } from "@mirno/views";
-  import { useApp, useUi } from "../context";
+  import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import {
     buildTree,
-    filterTables,
+    filterCatalog,
     firstSchemaId,
+    foundCount,
     openWith,
+    tableId,
     treeKey,
+    type NodeKind,
     type TreeNode,
   } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
-  import { openPreview } from "../lib/preview-tab";
-  import { tableKey } from "../lib/sql";
+  import { withNames } from "../lib/map/area-names";
+  import { areasOfDatabase } from "../lib/map/areas";
+  import { prefs } from "../lib/prefs.svelte";
   import CatalogError from "./CatalogError.svelte";
+  import ConnectionChoices from "./ConnectionChoices.svelte";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
   const commands = useCommands();
-  const ui = useUi();
 
-  const connection = $derived(app.connection(ui.explorerConnectionId) ?? app.defaultConnection);
+  const connection = $derived(app.exploredConnection);
   const cat = $derived(connection ? app.connections.catalogs.get(connection.id) : undefined);
   const catalog = $derived(cat?.catalog ?? null);
 
@@ -41,14 +53,22 @@
   let focused = $state<string | null>(null);
 
   $effect(() => {
-    if (connection && !app.connections.catalogs.has(connection.id))
-      void app.connections.loadCatalog(connection.id);
+    app.connections.ensureCatalog(connection?.id);
+    if (connection) void app.areaNames.ensure(connection.id);
   });
 
+  /** The same areas as on the map, by the same names. A small database has none. */
+  const overview = $derived(catalog && areasOfDatabase(catalog.tables));
+  const areas = $derived(
+    overview && connection && !prefs.explorerByName
+      ? withNames(overview, app.areaNames.of(connection.id)).areas
+      : null,
+  );
+
   let filter = $state("");
-  const shownOpen = $derived(openWith(catalog, open, filter));
-  const nodes = $derived(buildTree(catalog, shownOpen, filter));
-  const found = $derived(filterTables(catalog, filter).length);
+  const shownOpen = $derived(openWith(catalog, open, filter, areas));
+  const nodes = $derived(buildTree(catalog, shownOpen, filter, areas));
+  const found = $derived(foundCount(filterCatalog(catalog, filter, areas)));
 
   $effect(() => {
     // Open the first schema once the catalog arrives.
@@ -85,23 +105,52 @@
     }
   }
 
-  /** A table shows its rows. Anything else that has children opens or closes. */
+  /** What stands in front of a name. A column has none, unless it is part of the key. */
+  const ICONS: Partial<Record<NodeKind, typeof Table2>> = {
+    table: Table2,
+    index: ListTree,
+    fk: Link2,
+    incoming: CornerUpLeft,
+    check: ShieldCheck,
+    trigger: Zap,
+    routine: SquareFunction,
+    type: Tag,
+    sequence: Hash,
+  };
+  const iconOf = (node: TreeNode) =>
+    node.kind === "column" && node.badges.includes("key") ? Key : ICONS[node.kind];
+
+  /** Read out for the kinds that only an icon tells apart. */
+  const KIND_WORDS: Partial<Record<NodeKind, string>> = {
+    area: "Area",
+    index: "Index",
+    fk: "Foreign key",
+    incoming: "Referenced by",
+  };
+
+  /** A table shows its rows. What has children opens or closes. The rest is told in Structure. */
   function activate(node: TreeNode): void {
     if (node.kind === "table" && node.table && connection) {
-      void openPreview(app, connection, node.table);
+      void app.tables.open(connection, node.table);
     } else if (node.expandable) {
       toggle(node.id);
+    } else if (node.opens && connection) {
+      app.queries.openSchema(connection.id, node.opens);
     }
   }
 
   function structure(table: CatalogTable): void {
-    if (connection) app.queries.openSchema(connection.id, tableKey(table));
+    if (connection) app.queries.openSchema(connection.id, tableId(table));
+  }
+
+  function map(tables: readonly CatalogTable[]): void {
+    if (connection) app.queries.openMap(connection.id, tables);
   }
 </script>
 
 <div class="explorer">
   {#if app.projectConnections.length === 0}
-    <p class="empty">This project has no connections, so there is nothing to explore yet.</p>
+    <p class="mirno-empty">This project has no connections, so there is nothing to explore yet.</p>
     <button
       type="button"
       class="m-btn add-first"
@@ -112,37 +161,25 @@
   {:else}
     <div class="which">
       <DropdownMenu.Root>
-        <DropdownMenu.Trigger
-          class="explorer-pick"
-          aria-label="{connection?.name}. Connection to explore"
-        >
-          <span class="pick-name">{connection?.name}</span>
+        <DropdownMenu.Trigger class="explorer-pick">
+          {#if connection}
+            <TargetBadge
+              environment={connection.environment}
+              permission={connection.permission}
+              snapshotAt={connection.snapshotAt ?? null}
+              name={connection.name}
+              showName
+            />
+          {/if}
+          <span class="mirno-sr-only">. Connection to explore</span>
           <ChevronDown size={14} aria-hidden="true" />
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
-            <DropdownMenu.RadioGroup
-              value={connection?.id ?? ""}
-              onValueChange={(id) => (ui.explorerConnectionId = id)}
-            >
-              {#each app.projectConnections as c (c.id)}
-                <DropdownMenu.RadioItem class="mirno-menu-item" value={c.id}>
-                  {#snippet children({ checked })}
-                    <span class="pick-check">
-                      {#if checked}<Check size={14} aria-hidden="true" />{/if}
-                    </span>
-                    {c.name}
-                    <span class="pick-badge">
-                      <TargetBadge
-                        environment={c.environment}
-                        permission={c.permission}
-                        snapshotAt={c.snapshotAt ?? null}
-                      />
-                    </span>
-                  {/snippet}
-                </DropdownMenu.RadioItem>
-              {/each}
-            </DropdownMenu.RadioGroup>
+            <ConnectionChoices
+              chosen={connection?.id}
+              onChoose={(id) => (app.workspace.exploredId = id)}
+            />
             <DropdownMenu.Separator class="mirno-menu-sep" />
             <DropdownMenu.Item
               class="mirno-menu-item"
@@ -162,11 +199,37 @@
                 Edit {connection.name}…
               </DropdownMenu.Item>
             {:else if connection}
-              <p class="pick-note">Sample connections come with Mirno and cannot be edited.</p>
+              <p class="mirno-menu-note">
+                Sample connections come with Mirno and cannot be edited.
+              </p>
             {/if}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+    </div>
+    <div class="fresh">
+      {#if catalog}
+        <span>
+          Indexed {relativeTime(catalog.indexedAt, app.clock.now)}{cat?.status === "loading"
+            ? " · refreshing"
+            : ""}
+        </span>
+      {/if}
+      {#if overview}
+        <IconButton
+          icon={Group}
+          label="Group tables by area"
+          pressed={!prefs.explorerByName}
+          onclick={() => prefs.setExplorerByName(!prefs.explorerByName)}
+        />
+      {/if}
+      {#if catalog && catalog.tables.length > 0}
+        <IconButton
+          icon={Waypoints}
+          label="Show how the tables of {connection?.name ?? 'this connection'} connect"
+          onclick={() => map([])}
+        />
+      {/if}
       <IconButton
         icon={RefreshCw}
         label="Refresh the index for {connection?.name ?? 'this connection'}"
@@ -174,18 +237,8 @@
         onclick={() => connection && void app.connections.loadCatalog(connection.id, true)}
       />
     </div>
-    {#if connection}
-      <div class="target">
-        <TargetBadge
-          environment={connection.environment}
-          permission={connection.permission}
-          snapshotAt={connection.snapshotAt ?? null}
-        />
-      </div>
-    {/if}
-
     {#if cat?.status === "loading" && !catalog}
-      <p class="empty" role="status">Reading the schema.</p>
+      <p class="mirno-empty" role="status">Reading the schema.</p>
     {:else if cat?.status === "error"}
       <CatalogError
         message={cat.error?.message}
@@ -195,18 +248,13 @@
     {/if}
 
     {#if catalog}
-      <p class="fresh">
-        Indexed {relativeTime(catalog.indexedAt, app.clock.now)}{cat?.status === "loading"
-          ? " · refreshing"
-          : ""}
-      </p>
       <label class="find">
         <Search size={14} aria-hidden="true" />
         <input
           type="search"
           class="find-input"
-          placeholder="Filter tables and columns"
-          aria-label="Filter tables and columns"
+          placeholder="Filter by name"
+          aria-label="Filter by name"
           bind:value={filter}
           onkeydown={(e) => {
             if (e.key === "Escape" && filter !== "") {
@@ -217,7 +265,7 @@
         />
       </label>
       {#if filter.trim() !== "" && found === 0}
-        <p class="empty" role="status">No table or column has this in its name.</p>
+        <p class="mirno-empty" role="status">Nothing in this database has that in its name.</p>
       {/if}
       <div role="tree" aria-label="Schema of {connection?.name}" class="tree">
         {#each nodes as node, index (node.id)}
@@ -261,17 +309,43 @@
             {:else}
               <span class="twisty" aria-hidden="true"></span>
             {/if}
-            {#if node.kind === "table"}<Table2
-                size={14}
-                aria-hidden="true"
-              />{:else if node.kind === "column" && node.badges.includes("key")}<Key
-                size={14}
-                aria-hidden="true"
-              />{:else if node.kind === "fk"}<Link2 size={14} aria-hidden="true" />{/if}
+            {const Icon = $derived(iconOf(node))}
+            {#if Icon}<Icon size={14} aria-hidden="true" />{/if}
+            {#if KIND_WORDS[node.kind]}<span class="mirno-sr-only">
+                {KIND_WORDS[node.kind]}:
+              </span>{/if}
             <span class="label">{inert(node.label)}</span>
             {#each node.badges as badge (badge)}<span class="badge">{badge}</span>{/each}
             <span class="detail">{inert(node.detail)}</span>
+            {#if node.area}
+              <button
+                type="button"
+                class="structure"
+                tabindex="-1"
+                aria-label="Show {inert(node.area.label)} on the map"
+                title="Show {inert(node.area.label)} on the map"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  if (connection && node.area) app.queries.openArea(connection.id, node.area);
+                }}
+              >
+                <Waypoints size={14} aria-hidden="true" />
+              </button>
+            {/if}
             {#if node.table}
+              <button
+                type="button"
+                class="structure"
+                tabindex="-1"
+                aria-label="Map of {inert(node.table.name)}"
+                title="Map of {inert(node.table.name)}"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  map([node.table as CatalogTable]);
+                }}
+              >
+                <Waypoints size={14} aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 class="structure"
@@ -289,6 +363,9 @@
           </div>
         {/each}
       </div>
+      {#if catalog.objects.incomplete && filter.trim() === ""}
+        <p class="incomplete">{catalog.objects.incomplete}</p>
+      {/if}
     {/if}
   {/if}
 </div>
@@ -313,30 +390,31 @@
     background: var(--mirno-surface);
     color: var(--mirno-ink);
   }
-  .pick-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .fresh > span {
+    flex: 1;
   }
-  .pick-check {
-    display: inline-flex;
-    width: 14px;
-    color: var(--mirno-accent);
+  :global(.explorer-pick > svg) {
+    flex: none;
   }
-  .pick-badge {
-    margin-left: auto;
-  }
-  .target {
-    padding: 4px 0;
+  /* A narrow pane has no room for "Production dump · 18 Dec snapshot" on one line. */
+  :global(.explorer-pick .badge) {
+    flex-wrap: wrap;
+    row-gap: 0;
   }
   .fresh {
-    padding: 0 4px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 0 4px 4px;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
   }
-  .empty {
-    padding: 16px 8px;
+  .incomplete {
+    margin: 8px 0 0;
+    padding: 0 8px 8px;
     color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
   }
   .node {
     display: flex;
@@ -442,12 +520,6 @@
   .structure:hover {
     color: var(--mirno-ink);
     background: var(--mirno-active);
-  }
-  .pick-note {
-    padding: 4px 8px 6px;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
   }
   .add-first {
     margin: 0 var(--mirno-space-3);

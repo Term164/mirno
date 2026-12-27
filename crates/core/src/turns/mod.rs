@@ -1,5 +1,7 @@
 //! Agent turns: one at a time per thread, with parts persisted as they arrive.
 
+mod about;
+mod bindings;
 mod budget;
 mod history;
 mod parts;
@@ -15,7 +17,7 @@ use crate::{
 use mirno_agents::Prompt;
 use mirno_contracts::{
     ArtifactId, ConnectionId, ErrorCode, Message, MessageId, MessagePart, NextAction,
-    ProviderStatus, ServiceError, ThreadId, TurnId,
+    ProviderStatus, ServiceError, Subject, ThreadId, TurnId,
 };
 use std::sync::Arc;
 
@@ -25,10 +27,13 @@ pub(crate) const NEW_THREAD_TITLE: &str = "New thread";
 /// What a person sends to an agent.
 pub(crate) struct Asked {
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub text: String,
     /// What they let the agent know of a part that another one answered.
     pub summary: Option<String>,
     pub attachments: Vec<ArtifactId>,
+    /// The thing on screen they ask about.
+    pub about: Option<Subject>,
 }
 
 impl Asked {
@@ -88,6 +93,7 @@ impl Service {
         if rt.seed.project_id != thread.project_id {
             return Err(invalid("That connection belongs to a different project."));
         }
+        rt.ensure_open_to_agents()?;
         let (provider, info) = self
             .providers
             .get(provider_id)
@@ -112,15 +118,19 @@ impl Service {
         let setup = async {
             // The turn can be stopped from here on. Closing may have begun before that.
             self.ensure_open()?;
+            let about = match asked.about.clone() {
+                Some(subject) => Some(self.about(subject, &rt).await?),
+                None => None,
+            };
             let history = self
                 .history(thread_id, provider_id, asked.summary.as_deref())
                 .await?;
-            let (message, context) = self
+            let (message, attached) = self
                 .prepare_turn(&thread, &rt, &info.name, &asked, &turn)
                 .await?;
-            Ok((message, context, history))
+            Ok((message, attached, about, history))
         };
-        let (user_message, context, history) = match setup.await {
+        let (user_message, attached, about, history) = match setup.await {
             Ok(done) => done,
             Err(error) => {
                 self.turns.end(thread_id);
@@ -132,9 +142,11 @@ impl Service {
             thread_id: thread_id.clone(),
             text: asked.text,
             model: asked.model,
+            effort: asked.effort,
             connection: rt.view(),
             history,
-            context,
+            attached,
+            about,
             now: self.agent_clock.now(),
         };
         let service = Arc::clone(self);

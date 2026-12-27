@@ -20,5 +20,5 @@ mod stop;
 pub use change::*;
 pub use endpoint::*;
 pub use error::{DriverError, FailureCategory};
-pub use net::{HostKey, probe_host_key};
+pub use net::{HostKey, is_loopback, probe_host_key};
 pub use session::*;

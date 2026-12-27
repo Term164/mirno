@@ -4,11 +4,12 @@ use super::{Done, plural};
 use crate::{
     Service,
     access::Authorization,
+    rows::points_at,
     runtime::ConnRuntime,
     util::{quote, same_ignoring_case, untrusted},
 };
 use mirno_contracts::{
-    Actor, CatalogTable, ConnectionId, ErrorCode, GrantAction, RelationKind, ServiceError,
+    Actor, Catalog, CatalogTable, ConnectionId, ErrorCode, GrantAction, RelationKind, ServiceError,
     TableRef, ToolOutput, ToolView,
 };
 use std::sync::Arc;
@@ -28,6 +29,8 @@ fn table_text(table: &CatalogTable) -> String {
         match table.kind {
             RelationKind::Table => "table",
             RelationKind::View => "view",
+            RelationKind::MaterializedView => "materialized view",
+            RelationKind::ForeignTable => "foreign table",
             RelationKind::Virtual => "virtual table",
         }
     );
@@ -80,9 +83,37 @@ fn table_text(table: &CatalogTable) -> String {
     out
 }
 
+/// The names of functions and procedures, without their arguments or code.
+fn routines_text(catalog: &Catalog, needle: &str, most: usize) -> String {
+    let mut names: Vec<String> = catalog
+        .objects
+        .routines
+        .iter()
+        .filter(|r| needle.is_empty() || r.name.to_lowercase().contains(needle))
+        .map(|r| format!("{}.{}", quote(&r.schema), quote(&r.name)))
+        .collect();
+    // Functions that differ only in their arguments share a name.
+    names.dedup();
+    if names.is_empty() {
+        return String::new();
+    }
+    let found = names.len();
+    names.truncate(most);
+    let more = if found > names.len() {
+        format!(" (showing {} of {found})", names.len())
+    } else {
+        String::new()
+    };
+    format!(
+        "\nFunctions and procedures of this database{more}. A read query cannot call them.\n{}",
+        untrusted(&names.join("\n"))
+    )
+}
+
 /// Applies what the grants allow to one table: denied columns disappear, and so do indexes and
-/// foreign keys that would name a hidden column or a table outside the grants.
-fn redact(
+/// foreign keys that would name a hidden column or a table outside the grants. A check is free
+/// text that can name either, so none of them is shown.
+pub(super) fn redact(
     rt: &ConnRuntime,
     table: &CatalogTable,
     visible: &[(TableRef, Authorization)],
@@ -94,18 +125,15 @@ fn redact(
             .any(|denied| same_ignoring_case(denied, name))
     };
     let mut out = table.clone();
+    out.checks.clear();
     out.columns.retain(|c| !hidden(auth, &c.name));
+    out.has_restricted_columns = out.columns.iter().any(|c| c.restricted);
     out.indexes
         .retain(|i| !i.columns.iter().any(|c| hidden(auth, c)));
     out.foreign_keys.retain(|fk| {
-        // Definitions name a table in another schema as `schema.table`.
-        let target = visible.iter().find(|(v, _)| {
-            if rt.same_name(&v.schema, &table.schema) {
-                rt.same_name(&v.name, &fk.referenced_table)
-            } else {
-                rt.same_name(&format!("{}.{}", v.schema, v.name), &fk.referenced_table)
-            }
-        });
+        let target = visible
+            .iter()
+            .find(|(candidate, _)| points_at(rt, table, fk, candidate));
         !fk.columns.iter().any(|c| hidden(auth, c))
             && target
                 .is_some_and(|(_, theirs)| !fk.referenced_columns.iter().any(|c| hidden(theirs, c)))
@@ -114,6 +142,31 @@ fn redact(
 }
 
 impl Service {
+    /// The tables among the candidates whose definitions the actor may read. Asks a person when
+    /// there is none.
+    pub(super) async fn some_definitions(
+        self: &Arc<Self>,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+        candidates: &[TableRef],
+    ) -> Result<Vec<(TableRef, Authorization)>, ServiceError> {
+        const READ: &[GrantAction] = &[GrantAction::ReadMetadata];
+        let allowed = self.authorized_tables(actor, rt, READ, candidates).await?;
+        if !allowed.is_empty() {
+            return Ok(allowed);
+        }
+        self.ask_access(actor, rt, READ, &[], "read table definitions")
+            .await?;
+        let allowed = self.authorized_tables(actor, rt, READ, candidates).await?;
+        if allowed.is_empty() {
+            return Err(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                "Access to table definitions was not granted.",
+            ));
+        }
+        Ok(allowed)
+    }
+
     pub(super) async fn search_tables(
         self: &Arc<Self>,
         actor: &Actor,
@@ -124,28 +177,7 @@ impl Service {
         let catalog = self.catalog(&rt, false).await?;
         let candidates: Vec<TableRef> =
             catalog.tables.iter().map(CatalogTable::reference).collect();
-        let mut allowed = self
-            .authorized_tables(actor, &rt, &[GrantAction::ReadMetadata], &candidates)
-            .await?;
-        if allowed.is_empty() {
-            self.ask_access(
-                actor,
-                &rt,
-                &[GrantAction::ReadMetadata],
-                &[],
-                "read table definitions",
-            )
-            .await?;
-            allowed = self
-                .authorized_tables(actor, &rt, &[GrantAction::ReadMetadata], &candidates)
-                .await?;
-            if allowed.is_empty() {
-                return Err(ServiceError::new(
-                    ErrorCode::PermissionDenied,
-                    "Access to table definitions was not granted.",
-                ));
-            }
-        }
+        let allowed = self.some_definitions(actor, &rt, &candidates).await?;
         let needle = query.trim().to_lowercase();
         let mut matches: Vec<CatalogTable> = catalog
             .tables
@@ -179,7 +211,12 @@ impl Service {
             .map(table_text)
             .collect::<Vec<_>>()
             .join("\n");
-        let text = if matches.is_empty() {
+        let routines = if self.sees_every_definition(actor, &rt).await? {
+            routines_text(&catalog, &needle, self.limits.search_result_routines)
+        } else {
+            String::new()
+        };
+        let mut text = if matches.is_empty() {
             "No table definitions matched.".to_owned()
         } else {
             format!(
@@ -188,6 +225,7 @@ impl Service {
                 untrusted(&body)
             )
         };
+        text.push_str(&routines);
         Ok(Done {
             summary: format!(
                 "Read {}",

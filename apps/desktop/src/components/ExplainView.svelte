@@ -2,7 +2,11 @@
   import type { ExplainNode } from "@mirno/contracts";
   import { StateNotice, formatCount, inert } from "@mirno/views";
   import { useApp } from "../context";
+  import { EXPLAIN_IT, MAKE_IT_FASTER, aboutStatement } from "../lib/ask-about";
+  import { canBeAsked } from "../lib/rules/provider";
   import type { QueryTab } from "../lib/state/tabs.svelte";
+  import AgentAnswer from "./AgentAnswer.svelte";
+  import AgentAsk from "./AgentAsk.svelte";
 
   interface Props {
     tab: QueryTab;
@@ -10,6 +14,7 @@
 
   let { tab }: Props = $props();
   const app = useApp();
+  const agent = $derived(canBeAsked(app.providers.selected));
   const connection = $derived(app.connection(tab.connectionId));
   const supported = $derived(connection?.capabilities.explain.kind === "available");
   const reason = $derived(
@@ -35,14 +40,8 @@
   </ul>
 {/snippet}
 
-<div class="explain">
-  {#if !supported}
-    <StateNotice
-      tone="neutral"
-      title="Explain is not available here"
-      body={reason ?? "This connection cannot explain statements."}
-    />
-  {:else if tab.explain.status === "idle"}
+{#snippet plan()}
+  {#if tab.explain.status === "idle"}
     <p class="lede">
       Explain shows how the database plans to run the statement under the cursor. It does not run
       the query.
@@ -61,17 +60,54 @@
       actions={[{ label: "Try again", onclick: () => void app.runner.explain(tab) }]}
     />
   {:else}
-    {const plan = $derived(tab.explain.plan)}
+    {const shown = $derived(tab.explain.plan)}
     <h3>Plan for the statement</h3>
-    {@render branch(plan.nodes)}
-    {#each plan.caveats as caveat (caveat)}<p class="caveat">{caveat}</p>{/each}
+    {@render branch(shown.nodes)}
+    {#each shown.caveats as caveat (caveat)}<p class="caveat">{caveat}</p>{/each}
     <details>
       <summary>Raw plan</summary>
-      <pre>{plan.raw}</pre>
+      <pre>{shown.raw}</pre>
     </details>
     <button type="button" class="m-btn" onclick={() => void app.runner.explain(tab)}>
       Explain again
     </button>
+  {/if}
+{/snippet}
+
+<div class="explain">
+  {#if !supported}
+    <StateNotice
+      tone="neutral"
+      title="Explain is not available here"
+      body={reason ?? "This connection cannot explain statements."}
+    />
+  {:else if tab.sql.trim() === ""}
+    <p class="lede">Write a statement first. Then you can see how the database would run it.</p>
+  {:else if agent}
+    <AgentAnswer
+      ask={tab.asks.plan}
+      label="Explanation from the agent"
+      doing="is looking at the plan"
+      onUse={(version, from) => void app.queries.useHere(tab, version, from)}
+    />
+    <AgentAsk
+      ask={tab.asks.plan}
+      title="What do you want to know about this statement?"
+      main={EXPLAIN_IT}
+      ideas={[MAKE_IT_FASTER]}
+      field={{ label: "Ask about this statement", placeholder: "Or ask in your own words" }}
+      goesAlong="The SQL and its values go along."
+      question={(text) => aboutStatement(app.runner, tab, text)}
+    />
+    {#if tab.explain.status === "idle"}
+      <button type="button" class="m-btn" onclick={() => void app.runner.explain(tab)}>
+        Show me the plan
+      </button>
+    {:else}
+      {@render plan()}
+    {/if}
+  {:else}
+    {@render plan()}
   {/if}
 </div>
 
@@ -79,6 +115,7 @@
   .explain {
     padding: 8px 20px 16px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     align-content: start;
   }

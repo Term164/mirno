@@ -11,8 +11,23 @@ pub struct EnvironmentRules {
     pub keeps_values: bool,
     /// An agent that stays on this device may read without a person being asked.
     pub grants_local_agents: bool,
+    /// An agent asks once in a conversation, for reads of every table. Restricted columns and the
+    /// end of the grant hold as always.
+    pub asks_once_per_conversation: bool,
+    /// The person may let agents in Mirno read without a question, also one whose provider gets the
+    /// rows. It is chosen for each connection and needs a trusted confirmation.
+    pub may_read_without_asking: bool,
+    /// Mirno makes its own accounts on the server when the person asks for it. Elsewhere a database
+    /// administrator runs the script.
+    pub makes_accounts: bool,
     /// The strictest production rules apply. Leaving them needs a trusted confirmation.
     pub production_like: bool,
+    /// Mirno adds and deletes rows there. Everywhere else it only updates them, until tests of its
+    /// own show the same safety for production.
+    pub adds_and_deletes_rows: bool,
+    /// A change is looked at in a window of its own before the system dialog asks. Without it the
+    /// dialog follows at once. The dialog itself is never left out.
+    pub reviews_in_window: bool,
 }
 
 impl EnvironmentRules {
@@ -22,11 +37,19 @@ impl EnvironmentRules {
             permission: Permission::ReviewChanges,
             keeps_values: true,
             grants_local_agents: false,
+            asks_once_per_conversation: false,
+            may_read_without_asking: false,
+            makes_accounts: true,
+            adds_and_deletes_rows: false,
             production_like: false,
+            reviews_in_window: false,
         };
         match environment {
             Environment::Local => Self {
                 grants_local_agents: true,
+                asks_once_per_conversation: true,
+                may_read_without_asking: true,
+                adds_and_deletes_rows: true,
                 ..open
             },
             Environment::Sandbox => open,
@@ -39,13 +62,23 @@ impl EnvironmentRules {
                 permission: Permission::ReadOnly,
                 keeps_values: false,
                 grants_local_agents: false,
+                asks_once_per_conversation: false,
+                may_read_without_asking: false,
+                makes_accounts: false,
+                adds_and_deletes_rows: false,
                 production_like: true,
+                reviews_in_window: true,
             },
             Environment::Unclassified => Self {
                 permission: Permission::Restricted,
                 keeps_values: false,
                 grants_local_agents: false,
+                asks_once_per_conversation: false,
+                may_read_without_asking: false,
+                makes_accounts: false,
+                adds_and_deletes_rows: false,
                 production_like: true,
+                reviews_in_window: true,
             },
         }
     }

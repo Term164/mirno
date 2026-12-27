@@ -1,11 +1,13 @@
-//! One UPDATE for all edited cells. A person can read it, copy it and run it elsewhere.
+//! One statement for everything a person edited, added or deleted by hand. A person can read it,
+//! copy it and run it elsewhere.
 
 use super::source::Source;
+use crate::spell::{is_row, table_name};
 use mirno_contracts::Dialect;
 use mirno_policy::quoted_name;
 use std::collections::BTreeSet;
 
-pub(super) struct NewValue {
+pub(super) struct Spelled {
     /// Where the column stands in the result.
     pub column: usize,
     pub sql: String,
@@ -14,7 +16,7 @@ pub(super) struct NewValue {
 pub(super) struct EditedRow {
     /// The values of the key, in its order.
     pub key: Vec<String>,
-    pub values: Vec<NewValue>,
+    pub values: Vec<Spelled>,
 }
 
 impl EditedRow {
@@ -23,16 +25,6 @@ impl EditedRow {
         values
             .find(|value| value.column == column)
             .map(|value| value.sql.as_str())
-    }
-
-    /// `"a" = 1 AND "b" = 2`
-    fn condition(&self, key: &[String]) -> String {
-        let parts: Vec<String> = key
-            .iter()
-            .zip(&self.key)
-            .map(|(name, value)| format!("{name} = {value}"))
-            .collect();
-        parts.join(" AND ")
     }
 }
 
@@ -52,53 +44,92 @@ fn assignment(column: &str, at: usize, key: &[String], rows: &[EditedRow]) -> St
     let cases: String = rows
         .iter()
         .filter_map(|row| Some((row, row.value(at)?)))
-        .map(|(row, value)| format!("\n      WHEN {} THEN {value}", row.condition(key)))
+        .map(|(row, value)| {
+            format!(
+                "\n      WHEN {} THEN {value}",
+                is_row(key.iter().zip(&row.key))
+            )
+        })
         .collect();
     format!("{column} = CASE{cases}\n      ELSE {column}\n    END")
 }
 
-pub(super) fn update(
-    dialect: Dialect,
-    default_schema: &str,
-    source: &Source,
-    rows: &[EditedRow],
-) -> String {
-    let name = |text: &str| quoted_name(dialect, text);
-    // Without the schema of the connection, a copy also fits a database of another name.
-    let table = if source.table.schema == default_schema {
-        name(&source.table.name)
-    } else {
+/// The table behind a result, as statements for it name things.
+pub(super) struct Writing<'a> {
+    pub dialect: Dialect,
+    pub default_schema: &'a str,
+    pub source: &'a Source,
+}
+
+impl Writing<'_> {
+    fn name(&self, text: &str) -> String {
+        quoted_name(self.dialect, text)
+    }
+
+    fn table(&self) -> String {
+        table_name(self.dialect, self.default_schema, &self.source.table)
+    }
+
+    fn key(&self) -> Vec<String> {
+        self.source
+            .key
+            .iter()
+            .map(|&at| self.name(&self.source.columns[at].name))
+            .collect()
+    }
+
+    /// Exactly the rows with these keys.
+    fn condition(&self, keys: &[&[String]]) -> String {
+        let names = self.key();
+        match (names.as_slice(), keys) {
+            (_, [only]) => is_row(names.iter().zip(*only)),
+            ([column], many) => {
+                let values: Vec<&str> = many.iter().map(|key| key[0].as_str()).collect();
+                format!("{column} IN ({})", values.join(", "))
+            }
+            (_, many) => {
+                let each: Vec<String> = many
+                    .iter()
+                    .map(|key| format!("({})", is_row(names.iter().zip(*key))))
+                    .collect();
+                each.join("\n   OR ")
+            }
+        }
+    }
+
+    pub(super) fn update(&self, rows: &[EditedRow]) -> String {
+        let key = self.key();
+        let assignments: Vec<String> = edited_columns(rows)
+            .into_iter()
+            .map(|at| assignment(&self.name(&self.source.columns[at].name), at, &key, rows))
+            .collect();
+        let keys: Vec<&[String]> = rows.iter().map(|row| row.key.as_slice()).collect();
         format!(
-            "{}.{}",
-            name(&source.table.schema),
-            name(&source.table.name)
+            "UPDATE {}\nSET {}\nWHERE {}",
+            self.table(),
+            assignments.join(",\n    "),
+            self.condition(&keys)
         )
-    };
-    let key: Vec<String> = source
-        .key
-        .iter()
-        .map(|&at| name(&source.columns[at].name))
-        .collect();
-    let assignments: Vec<String> = edited_columns(rows)
-        .into_iter()
-        .map(|at| assignment(&name(&source.columns[at].name), at, &key, rows))
-        .collect();
-    let condition = match (key.as_slice(), rows) {
-        (_, [only]) => only.condition(&key),
-        ([column], many) => {
-            let values: Vec<&str> = many.iter().map(|row| row.key[0].as_str()).collect();
-            format!("{column} IN ({})", values.join(", "))
-        }
-        (_, many) => {
-            let each: Vec<String> = many
-                .iter()
-                .map(|row| format!("({})", row.condition(&key)))
-                .collect();
-            each.join("\n   OR ")
-        }
-    };
-    format!(
-        "UPDATE {table}\nSET {}\nWHERE {condition}",
-        assignments.join(",\n    ")
-    )
+    }
+
+    pub(super) fn delete(&self, keys: &[Vec<String>]) -> String {
+        let keys: Vec<&[String]> = keys.iter().map(Vec::as_slice).collect();
+        format!(
+            "DELETE FROM {}\nWHERE {}",
+            self.table(),
+            self.condition(&keys)
+        )
+    }
+
+    /// `values` are the names of columns and what each gets, as SQL.
+    pub(super) fn insert(&self, values: &[(String, String)]) -> String {
+        let columns: Vec<String> = values.iter().map(|(name, _)| self.name(name)).collect();
+        let values: Vec<&str> = values.iter().map(|(_, value)| value.as_str()).collect();
+        format!(
+            "INSERT INTO {} ({})\nVALUES ({})",
+            self.table(),
+            columns.join(", "),
+            values.join(", ")
+        )
+    }
 }

@@ -1,22 +1,24 @@
 use crate::{
     Clock, SystemClock,
+    help::{HelpHost, NoHelpHost},
     setup::{DriverHostKeyProbe, HostKeyProbe, SetupConfig},
 };
 use async_trait::async_trait;
 use mirno_agents::AgentProvider;
 use mirno_contracts::{
-    AccessRequest, ConnectionId, Dialect, Environment, OutcomeEvidence, Project, ProjectId,
-    RowChange, TableRef,
-    defaults::{Changes, Grants, Limits, Pairing, Setup, defaults},
+    AccessRequest, AgentReads, ChangeAction, ConnectionId, Dialect, Environment, OutcomeEvidence,
+    Project, ProjectId, RowChange, TableRef,
+    defaults::{Changes, Grants, Help, Limits, Pairing, Repository, Setup, defaults},
 };
 use mirno_drivers::{
-    ChangeSet, ChangeWriter, Credentials, Endpoint, Secret, ServerIdentity, Session, SessionRole,
-    WriteLimits,
+    AccountStatements, ChangeSet, ChangeWriter, Credentials, Endpoint, Secret, ServerIdentity,
+    Session, SessionRole, WriteLimits, WriteRights,
 };
 use mirno_link::Gateway;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 /// The account that makes approved changes. Reading never uses it.
@@ -45,6 +47,7 @@ pub struct ConnectionSeed {
     pub snapshot_at: Option<String>,
     /// `(table, column)` pairs whose values agents and MCP clients can never read.
     pub restricted_columns: Vec<(String, String)>,
+    pub agent_reads: AgentReads,
 }
 
 pub struct ServiceConfig {
@@ -59,6 +62,8 @@ pub struct ServiceConfig {
     pub providers: Vec<Arc<dyn AgentProvider>>,
     /// The only path to a grant. See [`TrustedConfirmation`].
     pub confirmation: Arc<dyn TrustedConfirmation>,
+    /// What only the host knows for help: the system, the log and how to open a page.
+    pub help: Arc<dyn HelpHost>,
     /// Credential store, windows, file dialogs and the endpoints this host will talk to.
     pub setup: SetupConfig,
     /// The link other programs reach Mirno through. A host that opens none pairs with nobody.
@@ -84,6 +89,7 @@ impl ServiceConfig {
             connections: Vec::new(),
             providers: Vec::new(),
             confirmation,
+            help: Arc::new(NoHelpHost),
             setup,
             gateway: Arc::new(Gateway::closed(
                 "This build cannot be reached by other programs.",
@@ -103,6 +109,9 @@ pub struct AccessPrompt {
     pub connection_name: String,
     pub environment: Environment,
     pub denied_columns: Vec<String>,
+    /// How long the access lasts, when one yes covers everything the agent reads in its
+    /// conversation. `None` when the question is about what the request names.
+    pub whole_conversation: Option<Duration>,
 }
 
 /// What the person is asked before a connection is removed.
@@ -113,6 +122,8 @@ pub struct RemovalPrompt {
     pub environment: Environment,
     /// File name or host and port. Never a user name.
     pub endpoint_label: String,
+    /// Whether the database goes too. Only the sample's, which Mirno wrote itself.
+    pub deletes_file: bool,
 }
 
 /// What the person is asked before a connection gets less protection.
@@ -124,6 +135,31 @@ pub struct LoweringPrompt {
     pub to: Environment,
 }
 
+/// What the person is asked before agents may read a connection without a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadingPrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    /// File name or host and port. Never a user name.
+    pub endpoint_label: String,
+    pub database: String,
+    /// `table.column` of each column that stays hidden.
+    pub hidden_columns: Vec<String>,
+    /// Mirno makes its own accounts on that server too.
+    pub makes_accounts: bool,
+}
+
+/// What the person is asked before Mirno makes accounts on a server elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountsPrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    pub environment: Environment,
+    /// Host and port. Never a user name.
+    pub endpoint_label: String,
+    pub database: String,
+}
+
 /// What the person is asked before a program is paired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingPrompt {
@@ -131,18 +167,34 @@ pub struct PairingPrompt {
     pub client_name: String,
 }
 
+/// Where the person is looking at a change when its dialog opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewedIn {
+    /// The window of its own that production has.
+    ReviewWindow,
+    /// The tab of the change.
+    MainWindow,
+}
+
 /// What the person is asked before a change is written. The rows and values are exactly the ones
 /// that are applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangePrompt {
+    /// The dialog belongs to this window and to no other.
+    pub reviewed_in: ReviewedIn,
     pub project_name: String,
     pub connection_name: String,
     pub environment: Environment,
     pub endpoint_label: String,
     pub database: String,
     pub table: TableRef,
+    pub action: ChangeAction,
     /// All of them. A host shows as many as fit and says how many more there are.
     pub rows: Vec<RowChange>,
+    /// What the person has to know besides the rows, such as a change without a condition.
+    pub warnings: Vec<String>,
+    /// Columns of rows to add that the database fills in. The rows leave them out.
+    pub filled_in: Vec<String>,
     pub retention_days: u32,
     /// Whether this takes an earlier change back.
     pub is_revert: bool,
@@ -155,6 +207,7 @@ pub struct SettlePrompt {
     pub connection_name: String,
     pub environment: Environment,
     pub title: String,
+    pub action: ChangeAction,
     pub rows: u32,
     /// What it will count as: saved, or not saved.
     pub saved: bool,
@@ -173,35 +226,30 @@ pub struct ForgetPrompt {
     pub outcome_unknown: bool,
 }
 
-/// A surface the renderer cannot reach, such as a native dialog. Only `true` allows the change.
-///
-/// The questions added after access have a default of "no", so a host that does not implement
-/// one refuses the change instead of allowing it.
+/// Everything Mirno asks a person before it acts.
+#[derive(Debug, Clone)]
+pub enum Question {
+    Access(AccessPrompt),
+    Removal(RemovalPrompt),
+    Lowering(LoweringPrompt),
+    Reading(ReadingPrompt),
+    Accounts(AccountsPrompt),
+    Pairing(PairingPrompt),
+    Change(ChangePrompt),
+    Settlement(SettlePrompt),
+    Forgetting(ForgetPrompt),
+}
+
+/// A surface the renderer cannot reach, such as a native dialog.
 #[async_trait]
 pub trait TrustedConfirmation: Send + Sync {
-    async fn confirm_access(&self, prompt: AccessPrompt) -> bool;
+    /// Whether the person said yes to exactly this question. A host that cannot show a question
+    /// answers `false`.
+    async fn confirm(&self, question: Question) -> bool;
 
-    async fn confirm_removal(&self, _prompt: RemovalPrompt) -> bool {
-        false
-    }
-
-    async fn confirm_lowering(&self, _prompt: LoweringPrompt) -> bool {
-        false
-    }
-
-    async fn confirm_pairing(&self, _prompt: PairingPrompt) -> bool {
-        false
-    }
-
-    async fn confirm_change(&self, _prompt: ChangePrompt) -> bool {
-        false
-    }
-
-    async fn confirm_settlement(&self, _prompt: SettlePrompt) -> bool {
-        false
-    }
-
-    async fn confirm_forgetting(&self, _prompt: ForgetPrompt) -> bool {
+    /// Whether [`Question::Change`] shows the change to a person and waits for the answer. Where it
+    /// does not, the review window is the only place to decide, so no environment goes without it.
+    fn shows_changes(&self) -> bool {
         false
     }
 }
@@ -210,6 +258,12 @@ pub trait TrustedConfirmation: Send + Sync {
 /// `mirno_drivers`; tests substitute their own.
 #[async_trait]
 pub trait Connector: Send + Sync {
+    /// See [`mirno_drivers::connect_limit`]. Each part of connecting gives up by itself and says
+    /// what was slow, so this is only for one that does not.
+    fn connect_limit(&self, endpoint: &Endpoint) -> Duration {
+        mirno_drivers::connect_limit(endpoint)
+    }
+
     async fn connect(
         &self,
         endpoint: &Endpoint,
@@ -223,6 +277,7 @@ pub trait Connector: Send + Sync {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
         set: ChangeSet,
         limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError>;
@@ -233,6 +288,17 @@ pub trait Connector: Send + Sync {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
+    ) -> Result<(), mirno_drivers::DriverError>;
+
+    /// See [`mirno_drivers::run_account_statements`]. Only a save that was asked to make accounts
+    /// gets here.
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        statements: &AccountStatements,
     ) -> Result<(), mirno_drivers::DriverError>;
 
     /// See [`mirno_drivers::finish_interrupted_write`].
@@ -260,10 +326,11 @@ impl Connector for DriverConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
         set: ChangeSet,
         limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError> {
-        mirno_drivers::open_writer(endpoint, credentials, expected, set, limits).await
+        mirno_drivers::open_writer(endpoint, credentials, expected, rights, set, limits).await
     }
 
     async fn check_writer(
@@ -271,8 +338,19 @@ impl Connector for DriverConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
     ) -> Result<(), mirno_drivers::DriverError> {
-        mirno_drivers::check_writer(endpoint, credentials, expected).await
+        mirno_drivers::check_writer(endpoint, credentials, expected, rights).await
+    }
+
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        statements: &AccountStatements,
+    ) -> Result<(), mirno_drivers::DriverError> {
+        mirno_drivers::run_account_statements(endpoint, credentials, expected, statements).await
     }
 
     async fn finish_interrupted_write(
@@ -291,6 +369,8 @@ pub struct ServiceOptions {
     pub setup: Setup,
     pub pairing: Pairing,
     pub changes: Changes,
+    pub help: Help,
+    pub repository: Repository,
     pub connector: Arc<dyn Connector>,
     /// Reads an SSH host's key for a check. See [`DriverHostKeyProbe`].
     pub host_keys: Arc<dyn HostKeyProbe>,
@@ -306,6 +386,8 @@ impl ServiceOptions {
             setup: defaults.setup,
             pairing: defaults.pairing,
             changes: defaults.changes,
+            help: defaults.help,
+            repository: defaults.product.repository,
             connector: Arc::new(DriverConnector),
             host_keys: Arc::new(DriverHostKeyProbe),
         }

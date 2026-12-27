@@ -91,7 +91,7 @@
           />
           NULL
         </label>
-        {#if error}<p id="param-error-{index}" class="error">{error}</p>{/if}
+        {#if error}<p id="param-error-{index}" class="m-error">{error}</p>{/if}
       </li>
     {/each}
   </ul>
@@ -145,9 +145,7 @@
     min-height: var(--mirno-hit);
   }
   .prompt,
-  .error {
-    color: var(--mirno-production);
-    font-weight: 600;
+  .m-error {
     font-size: var(--mirno-text-meta);
     width: 100%;
   }

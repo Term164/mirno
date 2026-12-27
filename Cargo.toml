@@ -31,6 +31,8 @@ rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits", "colu
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustix = { version = "1.1.7", features = ["process"] }
 schemars = "1.2.3"
+# The version Tauri already brings.
+semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"
@@ -60,7 +62,9 @@ print_stdout = "deny"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = "debuginfo"
+# Cargo strips by itself unless it is told not to. With a minimum version of macOS 26.0 or 14.0, what
+# it leaves cannot be loaded: "mis-aligned LINKEDIT string pool". (Rust 1.95, macOS 27.3)
+strip = "none"
 
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3

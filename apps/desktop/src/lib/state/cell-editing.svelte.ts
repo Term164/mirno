@@ -4,6 +4,7 @@ import {
   type Proposal,
   type ResultEditing,
   type ServiceError,
+  type TableRef,
 } from "@mirno/contracts";
 import { CellEdits } from "@mirno/views";
 import type { ResultSet } from "./results.svelte";
@@ -13,6 +14,8 @@ export class CellEditing {
   readonly #result: Pick<ResultSet, "resultId" | "columns">;
   /** Whether its cells can be edited. `null` until the service was asked and answered. */
   rules = $state.raw<ResultEditing | null>(null);
+  /** The table each row is one of, when it can be found there again. */
+  rowsOf = $state.raw<TableRef | null>(null);
   /** Cells a person edited. They are kept nowhere else until they are proposed as a change. */
   readonly edits = new CellEdits();
   /** Why the service refused the edits. They stay, and the reason is shown with them. */
@@ -31,7 +34,9 @@ export class CellEditing {
     if (!resultId || this.#asked) return;
     this.#asked = true;
     try {
-      this.rules = (await client.request({ kind: "getEditing", resultId })).editing;
+      const { editing, rowsOf } = await client.request({ kind: "getEditing", resultId });
+      this.rules = editing;
+      this.rowsOf = rowsOf;
     } catch (error) {
       this.#asked = false;
       this.rules = { kind: "readOnly", reason: toServiceError(error).message };

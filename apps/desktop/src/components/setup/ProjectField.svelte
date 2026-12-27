@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { CircleAlert } from "@lucide/svelte";
+  import FieldError from "./FieldError.svelte";
   import { useSetup } from "../../lib/setup/context";
   import Field from "./Field.svelte";
 
   const setup = useSetup();
   const editor = $derived(setup.projectEditor.form);
-  const projectError = $derived(setup.problem("project"));
-  const nameError = $derived(setup.problem("projectName"));
+  const projectError = $derived(setup.fields.of("project"));
+  const nameError = $derived(setup.fields.of("projectName"));
+
+  /** Nothing to choose from yet, so the name is all there is to ask. Continue saves it. */
+  const first = $derived(setup.guided && setup.userProjects.length === 0 && editor !== null);
 
   let nameInput = $state<HTMLInputElement | undefined>();
 
@@ -43,6 +46,26 @@
       </div>
       <p class="hint">A connection stays in its project. Add a new connection to use another.</p>
     </div>
+  {:else if first && editor}
+    <Field
+      id="setup-project"
+      label="Project"
+      hint="A project keeps connections and conversations together, for example one for each app."
+      error={nameError ?? projectError}
+    >
+      {#snippet children({ id, describedby, invalid })}
+        <input
+          {id}
+          class="m-input"
+          type="text"
+          autocomplete="off"
+          bind:value={editor.name}
+          disabled={editor.busy}
+          aria-describedby={describedby}
+          aria-invalid={invalid}
+        />
+      {/snippet}
+    </Field>
   {:else}
     <Field id="setup-project" label="Project" error={projectError}>
       {#snippet children({ id, describedby, invalid })}
@@ -53,10 +76,10 @@
           aria-invalid={invalid}
           value={setup.values.projectId ?? ""}
           onchange={(event) => {
-            setup.values.projectId = event.currentTarget.value || null;
-            setup.touch("project");
+            setup.chooseProject(event.currentTarget.value || null);
+            setup.fields.leave("project");
           }}
-          onblur={() => setup.touch("project")}
+          onblur={() => setup.fields.leave("project")}
         >
           <option value="">Choose a project</option>
           {#each setup.projects as project (project.id)}
@@ -87,7 +110,7 @@
     </Field>
   {/if}
 
-  {#if editor}
+  {#if editor && !first}
     <div
       class="editor"
       role="group"
@@ -133,10 +156,7 @@
             : "The new name is saved at once and shows in the main window."}
         </p>
         {#if nameError}
-          <p id="setup-project-name-error" class="error">
-            <CircleAlert size={14} aria-hidden="true" />
-            <span>{nameError}</span>
-          </p>
+          <FieldError id="setup-project-name-error" message={nameError} />
         {/if}
       </div>
     </div>
@@ -184,13 +204,6 @@
   }
   .hint {
     color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
     font-size: var(--mirno-text-meta);
     line-height: var(--mirno-leading-meta);
   }

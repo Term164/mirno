@@ -120,6 +120,7 @@ export async function startModel(folder) {
       note("heard.ndjson", { text: last.output, refused });
     } else {
       note("questions.ndjson", textOf(last));
+      note("chosen.ndjson", { model: asked.model, effort: asked.reasoning?.effort ?? null });
       note(
         "tools.ndjson",
         offered(asked).map(({ tool }) => tool.name ?? tool.type),

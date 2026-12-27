@@ -9,6 +9,7 @@ import {
   proposalNotice,
   receiptActions,
   refreshLabel,
+  waitsForReview,
 } from "./proposal-state";
 
 const at = (state: ProposalState | undefined) => proposalNotice(state, "Orders");
@@ -50,6 +51,14 @@ describe("proposalNotice", () => {
   it("has no notice where a card speaks", () => {
     expect(at({ kind: "committed", receiptId: "r" })).toBeNull();
     expect(at(undefined)).toBeNull();
+  });
+});
+
+describe("waitsForReview", () => {
+  it("is true only while a person has yet to look", () => {
+    expect(waitsForReview({ kind: "draft" })).toBe(true);
+    expect(waitsForReview({ kind: "expired" })).toBe(false);
+    expect(waitsForReview({ kind: "committed", receiptId: "r" })).toBe(false);
   });
 });
 

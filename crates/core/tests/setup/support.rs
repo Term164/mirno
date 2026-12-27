@@ -44,6 +44,7 @@ pub fn draft(project: &ProjectId, name: &str) -> ConnectionDraft {
         endpoint: DraftEndpoint::Postgres {
             server: server(HOST, 5432, "reader"),
         },
+        agent_reads: AgentReads::Ask,
         restricted_columns: vec![],
     }
 }
@@ -117,6 +118,7 @@ pub async fn save_with(
             secrets,
             accept_database: accept.map(str::to_owned),
             keep_secrets_for_session_only: session_only,
+            create_accounts: false,
         },
     )
     .await?
@@ -183,6 +185,7 @@ pub fn add_server(h: &Harness, key: &str) -> std::sync::Arc<FakeDb> {
         .iter()
         .cloned()
         .map(|t| CatalogTable {
+            has_restricted_columns: false,
             schema: "public".into(),
             ..t
         })

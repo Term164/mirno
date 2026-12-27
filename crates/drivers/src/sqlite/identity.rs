@@ -6,6 +6,9 @@
 //! changes at least one of these. Copying a file over the old one in place keeps the inode; that
 //! case is covered by the `application_id` only and is documented as a limit.
 //!
+//! The number of the device holds only until the computer restarts: macOS and Linux hand it out
+//! anew. So it is compared while a connection is open, and what is kept leaves it out.
+//!
 //! Nothing here opens the file. On Unix, closing any handle to a file drops every lock the process
 //! holds on it, those of SQLite in the middle of a write included. So the file is only looked at
 //! from outside, and what is inside it is read through SQLite's own connection.
@@ -24,6 +27,9 @@ use std::{
 /// A SQLite database starts with a header of this size. Anything shorter is not one, and SQLite
 /// would take an empty file for an empty database.
 const HEADER_BYTES: u64 = 100;
+
+/// Stands for the number of the device where that number is left out.
+const ANY_DEVICE: u64 = 0;
 
 /// Where the file is and which one it is, seen from outside.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,13 +53,22 @@ impl Place {
 }
 
 impl Fingerprint {
-    /// Stable text form. It names the file, so it is kept out of messages shown to people.
+    /// Text form that is kept, so it has to be the same after a restart. It names the file, so it is kept out of messages shown to people.
     pub fn render(&self) -> String {
         let id = match self.place.file_id {
             FileId::Inode {
                 device_id,
                 inode_number,
-            } => format!("inode:{device_id:x}:{inode_number:x}"),
+            } => {
+                // The time a file was made tells it from a later one with the same number. Without
+                // that only the device is left, and asking again after a restart is the safe side.
+                let device = if self.place.birth_nanos.is_some() {
+                    ANY_DEVICE
+                } else {
+                    device_id
+                };
+                format!("inode:{device:x}:{inode_number:x}")
+            }
             FileId::LowRes {
                 volume_serial_number,
                 file_index,
@@ -227,6 +242,37 @@ mod tests {
         assert_ne!(first, second);
         assert!(have_same_data(&first, &second));
         assert!(!have_same_data(&first, &copy));
+    }
+
+    fn rendered(device_id: u64, inode_number: u64, birth_nanos: Option<u128>) -> String {
+        Fingerprint {
+            place: Place {
+                canonical: PathBuf::from("/data/a.db"),
+                file_id: FileId::Inode {
+                    device_id,
+                    inode_number,
+                },
+                birth_nanos,
+            },
+            application_id: 0,
+        }
+        .render()
+    }
+
+    #[test]
+    fn a_restart_that_renumbers_the_disks_does_not_make_another_database() {
+        let before = rendered(0x100_0012, 0x2a, Some(0x5f));
+        let after = rendered(0x100_000f, 0x2a, Some(0x5f));
+        assert_eq!(before, after);
+        assert!(have_same_data(&before, &after));
+        assert_ne!(before, rendered(0x100_0012, 0x2b, Some(0x5f)));
+        assert_ne!(before, rendered(0x100_0012, 0x2a, Some(0x60)));
+    }
+
+    /// The number of a file is used again after it is deleted, so it is not enough alone.
+    #[test]
+    fn without_a_birth_time_the_disk_counts() {
+        assert_ne!(rendered(1, 0x2a, None), rendered(2, 0x2a, None));
     }
 
     /// Closing a handle would drop the locks of a write that is going on in this process.

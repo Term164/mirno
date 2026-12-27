@@ -2,20 +2,21 @@
 
 use super::{Check, Checks, Ctx, Statistics, Worker};
 use crate::{
-    ChangeRequest, ChangeSet, Compared, DriverError, ReadScope, Resolved,
-    change::common::{
-        Facts, Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions,
+    ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, ReadScope, Resolved, StoredValue,
+    change::{
+        common::{Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions},
+        table::{Table, WholeRow, deleted_rows},
     },
     messages::change as say,
     messages::label,
     mysql::{
         account::quote,
-        change::{Chosen, RowReader, Shape, read_matched},
+        change::{Adding, Chosen, Leading, RowReader, Shape, read_matched, refers},
         errors::Phase,
         names::maybe_same,
     },
 };
-use mirno_contracts::ErrorCode;
+use mirno_contracts::{ChangeAction, ErrorCode};
 use mirno_policy::ChangeStatement;
 use mysql_async::{Conn, Row, prelude::Queryable};
 use std::time::Duration;
@@ -29,6 +30,17 @@ struct Subject {
     /// First the columns that the statement sets, then those that the table sets along with them.
     chosen: Chosen,
     stamped: Vec<String>,
+    /// See [`ChangeSet::filled_in`].
+    filled_in: Vec<String>,
+}
+
+/// What stands before the new values of a row.
+fn leading(action: ChangeAction) -> Leading {
+    if action == ChangeAction::Insert {
+        Leading::Place
+    } else {
+        Leading::Key
+    }
 }
 
 impl Subject {
@@ -47,11 +59,33 @@ impl Subject {
             )));
         }
         let shape = shape.seen_whole("the account that reads")?;
-        let mut names: Vec<String> = statement
-            .assignments
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect();
+        let mut names = statement.columns();
+        match statement.action() {
+            ChangeAction::Update => {}
+            ChangeAction::Insert => {
+                shape.rest()?;
+                let Adding {
+                    given,
+                    stamped,
+                    filled_in,
+                } = shape.adding(&names)?;
+                return Ok(Self {
+                    shape,
+                    chosen: given,
+                    stamped,
+                    filled_in,
+                });
+            }
+            ChangeAction::Delete => {
+                shape.rest()?;
+                return Ok(Self {
+                    shape,
+                    chosen: Chosen::default(),
+                    stamped: Vec::new(),
+                    filled_in: Vec::new(),
+                });
+            }
+        }
         let asked = shape.changeable(&names)?;
         let stamped = shape.stamped(&asked);
         names.extend(stamped.iter().cloned());
@@ -60,15 +94,21 @@ impl Subject {
             shape,
             chosen,
             stamped,
+            filled_in: Vec::new(),
         })
     }
 
-    fn notes(&self) -> Vec<String> {
+    fn notes(&self, action: ChangeAction) -> Vec<String> {
+        let when = if action == ChangeAction::Insert {
+            "when a row is added"
+        } else {
+            "on every change"
+        };
         self.stamped
             .iter()
             .map(|column| {
                 format!(
-                    "The table sets {} on every change. It gets the time of this preview.",
+                    "The table sets {} {when}. It gets the time of this preview.",
                     label(column)
                 )
             })
@@ -118,9 +158,10 @@ impl Worker {
             .await?;
 
         let keys: Vec<String> = first.shape.key_names().iter().map(|n| quote(n)).collect();
-        let asked = request.statement.assignments.len();
+        let asked = request.statement.columns().len();
         // One row more than allowed is read, to know that there are too many.
         let sql = first.shape.matched_rows(
+            leading(request.statement.action()),
             &first.chosen,
             asked,
             &request.statement.values_query(&keys),
@@ -166,23 +207,35 @@ impl Worker {
         request: &ChangeRequest,
     ) -> Result<Resolved, DriverError> {
         let Subject { shape, chosen, .. } = subject;
-        let (bytes_max, asked) = (request.value_max_bytes, request.statement.assignments.len());
+        let action = request.statement.action();
+        let (bytes_max, asked) = (request.value_max_bytes, request.statement.columns().len());
         let matched: Result<Vec<Matched>, Unfit> = count_fits(rows.len(), request.rows_max)
             .and_then(|()| {
                 rows.iter()
-                    .map(|row| read_matched(row, shape, chosen, asked, bytes_max))
+                    .map(|row| read_matched(row, leading(action), shape, chosen, asked, bytes_max))
                     .collect()
             });
         let matched = match matched {
             Ok(matched) => matched,
             Err(unfit) => return Ok(unfit.into()),
         };
+        match action {
+            ChangeAction::Update => {}
+            ChangeAction::Insert => {
+                return self
+                    .settle_new(conn, ctx, matched, subject, bytes_max)
+                    .await;
+            }
+            ChangeAction::Delete => {
+                return self
+                    .settle_deleted(conn, ctx, matched, subject, bytes_max)
+                    .await;
+            }
+        }
         let compared = shape.readable_names();
         let changed_columns = shape.chosen_names(chosen);
         let at = positions(&changed_columns, &compared).ok_or_else(columns_not_told_apart)?;
-        let definition = shape
-            .definition(&compared)
-            .ok_or_else(columns_not_told_apart)?;
+        let looked = shape.looked().ok_or_else(columns_not_told_apart)?;
         let reader = RowReader {
             shape,
             chosen,
@@ -190,18 +243,104 @@ impl Worker {
             bytes_max,
             lock: RowLock::Free,
         };
+        let keys: Vec<&[StoredValue]> = matched.iter().map(|row| row.key.as_slice()).collect();
         let found = self
-            .step(ctx, Phase::Run, reader.standing(conn, &matched))
+            .step(ctx, Phase::Run, reader.standing(conn, &keys))
             .await?;
-        let facts = Facts {
-            sql: shape.update_row(chosen),
-            key_columns: shape.key_names(),
-            changed_columns,
-            definition,
-            table: shape.table.clone(),
-            compared_columns: compared,
+        let facts = shape.facts(action, chosen, Vec::new(), looked);
+        Ok(facts.settle(matched, found, &at, asked, subject.notes(action)))
+    }
+
+    /// The rows with these keys as they are, with every column besides the key.
+    async fn whole_rows(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        shape: &Shape,
+        rest: &Chosen,
+        keys: &[&[StoredValue]],
+        bytes_max: usize,
+    ) -> Result<Vec<Option<WholeRow>>, DriverError> {
+        let reader = RowReader {
+            shape,
+            chosen: rest,
+            compared: &shape.readable_names(),
+            bytes_max,
+            lock: RowLock::Free,
         };
-        Ok(facts.settle(matched, found, &at, asked, subject.notes()))
+        let found = self
+            .step(ctx, Phase::Run, reader.standing(conn, keys))
+            .await?;
+        Ok(found.into_iter().map(|row| row.map(Into::into)).collect())
+    }
+
+    /// Rows that go are kept whole, and nothing may go or change along with them.
+    async fn settle_deleted(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        matched: Vec<Matched>,
+        Subject { shape, .. }: &Subject,
+        bytes_max: usize,
+    ) -> Result<Resolved, DriverError> {
+        let rest = match shape.rest() {
+            Ok(rest) => rest,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let keys: Vec<&[StoredValue]> = matched.iter().map(|row| row.key.as_slice()).collect();
+        let found = self
+            .whole_rows(conn, ctx, shape, &rest, &keys, bytes_max)
+            .await?;
+        let keys = matched.into_iter().map(|row| row.key);
+        let rows = match deleted_rows(keys, found, bytes_max) {
+            Ok(rows) => rows,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        // Rows of the same table can go in the same change, children first. The writer sees that.
+        for referrer in shape.referrers().iter().filter(|referrer| !referrer.own) {
+            for row in &rows {
+                let asked = refers(conn, referrer, row, RowLock::Free);
+                if self.step(ctx, Phase::Run, asked).await? {
+                    return Ok(Resolved::refused(say::rows_refer(&referrer.table)));
+                }
+            }
+        }
+        let looked = shape.looked().ok_or_else(columns_not_told_apart)?;
+        let facts = shape.facts(ChangeAction::Delete, &rest, Vec::new(), looked);
+        Ok(facts.resolve(rows, 0, Vec::new()))
+    }
+
+    async fn settle_new(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        matched: Vec<Matched>,
+        subject: &Subject,
+        bytes_max: usize,
+    ) -> Result<Resolved, DriverError> {
+        let shape = &subject.shape;
+        let rest = match shape.rest() {
+            Ok(rest) => rest,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let given = shape.chosen_names(&subject.chosen);
+        let looked = shape.looked().ok_or_else(columns_not_told_apart)?;
+        let filled_in = subject.filled_in.clone();
+        let facts = shape.facts(ChangeAction::Insert, &rest, filled_in, looked);
+        let rows: Vec<ChangedRow> = matched
+            .iter()
+            .map(|row| facts.new_row(&given, &row.after))
+            .collect();
+        if !facts.gives_keys() {
+            let keys: Vec<&[StoredValue]> = rows.iter().map(|row| row.key.as_slice()).collect();
+            let found = self
+                .whole_rows(conn, ctx, shape, &rest, &keys, bytes_max)
+                .await?;
+            if found.iter().any(Option::is_some) {
+                return Ok(Resolved::refused(say::KEY_TAKEN));
+            }
+        }
+        Ok(facts.resolve(rows, 0, subject.notes(ChangeAction::Insert)))
     }
 
     /// Says how the rows of a change are now.
@@ -228,7 +367,7 @@ impl Worker {
                 shape.definition(&set.compared_columns).as_ref() == Some(&set.definition)
             })
             .and_then(|shape| {
-                let chosen = shape.changeable(&set.changed_columns).ok()?;
+                let chosen = shape.columns_of(set)?;
                 Some((shape, chosen))
             });
         let Some((shape, chosen)) = fitting else {

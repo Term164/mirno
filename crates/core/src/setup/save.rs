@@ -1,24 +1,28 @@
 //! Saving a connection.
 
 use super::{
+    accounts::not_confirmed,
     denied,
     secrets::{SecretPlan, resolve_secrets, states_view},
     validate::{
-        ValidDraft, endpoint_changed, require_pinned_host_key, to_endpoint, transport_problem,
-        validate_draft,
+        ValidDraft, endpoint_changed, is_on_this_computer, require_pinned_host_key, to_endpoint,
+        transport_problem, validate_draft,
     },
 };
 use crate::{
-    ConnectionSeed, Service,
-    audit::{Audit, AuditKind, Outcome},
-    config::LoweringPrompt,
+    ConnectionSeed, Question, Service,
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
+    config::{AccountsPrompt, LoweringPrompt, ReadingPrompt},
+    restricted::RestrictedColumns,
     runtime::{ConnRuntime, UserMeta},
     service::{record_for, user_fingerprint},
+    state::Serial,
     util::{Guard, invalid, store_error},
 };
 use mirno_contracts::{
-    Actor, ConnectionDraft, ConnectionId, DraftEndpoint, DraftSecrets, Environment, ErrorCode,
-    IdentityFinding, Project, ProjectId, ServiceError, SetupResponse,
+    Actor, AgentReads, ConnectionDraft, ConnectionId, CreatedAccounts, DraftEndpoint, DraftSecrets,
+    Environment, ErrorCode, IdentityFinding, Project, ProjectId, SecretStates, ServiceError,
+    SetupResponse,
 };
 use mirno_policy::EnvironmentRules;
 use mirno_store::{ConnectionUpsert, UserConnectionRecord};
@@ -40,6 +44,8 @@ struct IdentityChange {
     is_kept: bool,
     /// Another database takes the place of one that was known.
     is_replaced: bool,
+    /// The database that has to answer now, when one is known.
+    expected: Option<String>,
 }
 
 impl IdentityChange {
@@ -53,6 +59,9 @@ impl IdentityChange {
             .and_then(|rt| rt.user.as_ref())
             .is_some_and(|user| !endpoint_changed(&user.endpoint, endpoint));
         Self {
+            expected: accepted
+                .map(str::to_owned)
+                .or_else(|| known.clone().filter(|_| same_place)),
             accepted: accepted.map(str::to_owned),
             was_known: known.is_some(),
             is_kept: same_place,
@@ -67,6 +76,27 @@ impl IdentityChange {
             IdentityFinding::WillBeLearned
         }
     }
+}
+
+/// Whether a save lets agents read something without a question that they could not read so before.
+fn opens_reading(
+    existing: Option<&ConnRuntime>,
+    valid: &ValidDraft,
+    identity: &IdentityChange,
+) -> bool {
+    if valid.agent_reads != AgentReads::WithoutAsking {
+        return false;
+    }
+    let Some(rt) = existing else {
+        return true;
+    };
+    let hidden = RestrictedColumns::new(&valid.restricted);
+    let shows_more = rt
+        .restricted
+        .entries()
+        .iter()
+        .any(|(table, column)| !hidden.contains(table, column));
+    !rt.reads_without_asking() || !identity.is_kept || identity.is_replaced || shows_more
 }
 
 fn seed_from(
@@ -90,6 +120,7 @@ fn seed_from(
         schema: valid.schema(),
         snapshot_at: None,
         restricted_columns: valid.restricted.clone(),
+        agent_reads: valid.agent_reads,
     }
 }
 
@@ -100,6 +131,25 @@ pub(super) struct SaveDraft {
     /// The database a check reported and the person accepted.
     pub accept_database: Option<String>,
     pub keep_secrets_for_session_only: bool,
+    pub create_accounts: bool,
+}
+
+pub(super) struct Saved {
+    pub rt: Arc<ConnRuntime>,
+    secrets: SecretStates,
+    revision_changed: bool,
+    identity: IdentityFinding,
+    accounts: Option<CreatedAccounts>,
+}
+
+/// A save that was looked at and agreed to, ready to be written down.
+struct Agreed {
+    id: ConnectionId,
+    valid: ValidDraft,
+    existing: Option<Arc<ConnRuntime>>,
+    project: Project,
+    identity: IdentityChange,
+    plan: SecretPlan,
 }
 
 impl Service {
@@ -114,7 +164,7 @@ impl Service {
             actor: &Actor::Person,
             rt: Some(rt),
             request_id,
-            authorization: "person",
+            allowed_by: AllowedBy::Person,
             elapsed: Duration::ZERO,
             rows: None,
             outcome,
@@ -221,10 +271,7 @@ impl Service {
             from,
             to,
         };
-        if self
-            .confirm(self.confirmation.confirm_lowering(prompt))
-            .await
-        {
+        if self.confirm(Question::Lowering(prompt)).await {
             Ok(())
         } else {
             Err(denied(
@@ -233,12 +280,78 @@ impl Service {
         }
     }
 
+    /// Rows of a database elsewhere leave it without another question after this, so the window
+    /// alone cannot decide it.
+    async fn confirm_reading(
+        &self,
+        project: &Project,
+        valid: &ValidDraft,
+        makes_accounts: bool,
+    ) -> Result<(), ServiceError> {
+        let prompt = ReadingPrompt {
+            project_name: project.name.clone(),
+            connection_name: valid.name.clone(),
+            endpoint_label: valid.label(),
+            database: valid.database(),
+            hidden_columns: valid
+                .restricted
+                .iter()
+                .map(|(table, column)| format!("{table}.{column}"))
+                .collect(),
+            makes_accounts,
+        };
+        if self.confirm(Question::Reading(prompt)).await {
+            Ok(())
+        } else {
+            Err(denied(
+                "Reading without asking was not confirmed. Nothing was saved.",
+            ))
+        }
+    }
+
+    /// Accounts on a server elsewhere are a change to somebody's server, so the window alone cannot
+    /// decide that either.
+    async fn confirm_accounts(
+        &self,
+        project: &Project,
+        valid: &ValidDraft,
+    ) -> Result<(), ServiceError> {
+        let prompt = AccountsPrompt {
+            project_name: project.name.clone(),
+            connection_name: valid.name.clone(),
+            environment: valid.environment,
+            endpoint_label: valid.label(),
+            database: valid.database(),
+        };
+        if self.confirm(Question::Accounts(prompt)).await {
+            Ok(())
+        } else {
+            Err(not_confirmed())
+        }
+    }
+
     pub(super) async fn save_draft(
         self: &Arc<Self>,
         request_id: &str,
         save: SaveDraft,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.serial().await;
+        let serial = self.setup.serial().await;
+        let saved = self.save_draft_in(&serial, request_id, save).await?;
+        Ok(SetupResponse::SaveDraft {
+            connection: saved.rt.view(),
+            secrets: saved.secrets,
+            revision_changed: saved.revision_changed,
+            identity: saved.identity,
+            accounts: saved.accounts,
+        })
+    }
+
+    pub(super) async fn save_draft_in(
+        self: &Arc<Self>,
+        _alone: &Serial<'_>,
+        request_id: &str,
+        save: SaveDraft,
+    ) -> Result<Saved, ServiceError> {
         let limits = &self.setup.limits;
         let valid = validate_draft(&save.draft, limits, &self.setup.data_dir)?;
         self.permit_endpoint(&valid)?;
@@ -252,7 +365,7 @@ impl Service {
         if existing.is_none() {
             self.ensure_room()?;
         }
-        let mut plan = resolve_secrets(
+        let plan = resolve_secrets(
             existing.as_deref(),
             &valid,
             &save.secrets,
@@ -260,6 +373,10 @@ impl Service {
             limits.entry_max_chars,
         )?;
         self.require_storage_for(&plan).await?;
+        if save.create_accounts {
+            self.permit_accounts(&valid, save.keep_secrets_for_session_only)
+                .await?;
+        }
         if let Some(rt) = &existing {
             self.confirm_if_lowered(&project, rt, valid.environment)
                 .await?;
@@ -278,6 +395,97 @@ impl Service {
             &valid.endpoint,
             save.accept_database.as_deref(),
         );
+        // A database on this computer that the person called Local needs no second yes: the setup
+        // window is a trusted surface of its own, and the choice was made there.
+        if !is_on_this_computer(&valid) {
+            if opens_reading(existing.as_deref(), &valid, &identity) {
+                self.confirm_reading(&project, &valid, save.create_accounts)
+                    .await?;
+            } else if save.create_accounts {
+                self.confirm_accounts(&project, &valid).await?;
+            }
+        }
+        let agreed = Agreed {
+            id,
+            valid,
+            existing,
+            project,
+            identity,
+            plan,
+        };
+        if save.create_accounts {
+            self.save_with_new_accounts(request_id, agreed, save.secrets)
+                .await
+        } else {
+            self.write_down(request_id, agreed).await
+        }
+    }
+
+    /// Makes the accounts first and saves the connection with them. They go again when it cannot be
+    /// saved.
+    async fn save_with_new_accounts(
+        self: &Arc<Self>,
+        request_id: &str,
+        mut agreed: Agreed,
+        mut secrets: DraftSecrets,
+    ) -> Result<Saved, ServiceError> {
+        self.reload_unloaded(&agreed.id, &mut agreed.plan).await;
+        let (typed, _) = agreed.plan.logins(&agreed.valid.endpoint);
+        let made = self
+            .make_accounts(&agreed.valid, typed, agreed.identity.expected.as_deref())
+            .await?;
+        let before = agreed
+            .existing
+            .as_ref()
+            .and_then(|rt| rt.user.as_ref())
+            .map(|user| user.endpoint.clone());
+        made.put_into(&mut agreed.valid, &mut secrets);
+        match self.save_made(request_id, agreed, &secrets).await {
+            Ok(mut saved) => {
+                self.record_connection(request_id, &saved.rt, Outcome::AccountsCreated)
+                    .await;
+                if let Some(before) = before {
+                    self.retire_accounts(&before, &made).await;
+                }
+                saved.accounts = Some(made.view());
+                Ok(saved)
+            }
+            Err(error) => {
+                self.take_back(&made).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn save_made(
+        self: &Arc<Self>,
+        request_id: &str,
+        mut agreed: Agreed,
+        secrets: &DraftSecrets,
+    ) -> Result<Saved, ServiceError> {
+        agreed.plan = resolve_secrets(
+            agreed.existing.as_deref(),
+            &agreed.valid,
+            secrets,
+            false,
+            self.setup.limits.entry_max_chars,
+        )?;
+        self.write_down(request_id, agreed).await
+    }
+
+    async fn write_down(
+        self: &Arc<Self>,
+        request_id: &str,
+        agreed: Agreed,
+    ) -> Result<Saved, ServiceError> {
+        let Agreed {
+            id,
+            valid,
+            existing,
+            project,
+            identity,
+            mut plan,
+        } = agreed;
         let reloaded = self.reload_unloaded(&id, &mut plan).await;
         let old_epoch = existing
             .as_ref()
@@ -322,11 +530,12 @@ impl Service {
         if set_default {
             self.republish_project(&project.id).await;
         }
-        Ok(SetupResponse::SaveDraft {
-            connection: rt.view(),
+        Ok(Saved {
+            rt,
             secrets: states_view(&plan.states()),
             revision_changed,
             identity: identity.finding(),
+            accounts: None,
         })
     }
 

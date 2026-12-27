@@ -1,11 +1,10 @@
 //! The shared PostgreSQL server, which speaks TLS only after a request in plain text. Needs the
 //! servers described by `MIRNO_SERVERS`, which are started outside the tests.
 
-use super::{Fixture, endpoint, quick, tunnel};
+use super::{Fixture, endpoint, open_stream, quick, tunnel};
 use crate::{
     Credentials, DriverError, ServerEndpoint, SshAuth, TlsPolicy,
     net::{
-        open_stream,
         ssh::open_tunnel_with,
         stream::BoxedStream,
         testkit::{

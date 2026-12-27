@@ -6,6 +6,8 @@
 
 use super::engine;
 use super::names::{Names, maybe_same, same_column};
+use crate::WriteRights;
+use mirno_policy::MYSQL_SYSTEM_SCHEMAS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
@@ -359,7 +361,7 @@ fn pattern_matches(pattern: &str, name: &str) -> bool {
 /// `performance\_schema` is the same schema as `performance_schema`. The pattern is matched
 /// whether or not it looks like one.
 fn pattern_touches_system_schema(pattern: &str) -> bool {
-    engine::SYSTEM_SCHEMAS
+    MYSQL_SYSTEM_SCHEMAS
         .iter()
         .any(|system| pattern_matches(pattern, system))
 }
@@ -367,7 +369,7 @@ fn pattern_touches_system_schema(pattern: &str) -> bool {
 /// A table-level grant names its schema literally. An escaped name cannot appear there, but if one
 /// did it would be read as the schema it spells, so the pattern check applies as well.
 fn literal_touches_system_schema(schema: &str) -> bool {
-    engine::SYSTEM_SCHEMAS
+    MYSQL_SYSTEM_SCHEMAS
         .iter()
         .any(|system| maybe_same(schema, system) || pattern_matches(schema, system))
 }
@@ -383,6 +385,8 @@ pub(crate) struct Rights {
     tables: Vec<(String, String)>,
     columns: Vec<(String, String, Vec<String>)>,
     lock_list: bool,
+    /// It can create accounts, and pass on some right of its own.
+    makes_accounts: bool,
     /// `@@global.partial_revokes`, which decides whether a schema name in a grant is a pattern
     /// (off) or the literal name (on). `None` when it was not read.
     partial_revokes: Option<bool>,
@@ -403,6 +407,14 @@ impl Rights {
     #[cfg(test)]
     pub fn can_read_lock_list(&self) -> bool {
         self.lock_list
+    }
+
+    /// Whether the account can make others with the roles it has active. What it can give them is
+    /// for the server to say.
+    pub fn makes_accounts(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.makes_accounts)
     }
 
     /// Records which of these rights are active. `active` is assessed from the grants that apply
@@ -655,21 +667,47 @@ pub(crate) fn assess(lines: &[Line], complete: bool) -> (Rights, Option<Violatio
             }
         }
     }
+    rights.makes_accounts = makes_accounts(lines);
     if !rights.lock_list {
         found.push(Violation::NoLockList);
     }
     (rights, found.into_iter().min())
 }
 
-/// The rule that an account for changes breaks. It may do what a verified reader may and update
-/// rows, both on schemas and tables that the grant names. Nothing else is set aside, so an
-/// `UPDATE` on everything or on a system schema still counts.
-pub(crate) fn writer_rule(lines: &[Line], complete: bool) -> Option<Violation> {
-    let read_only: Vec<Line> = lines.iter().map(without_update).collect();
+fn makes_accounts(lines: &[Line]) -> bool {
+    let creates = lines.iter().any(|line| {
+        matches!(line, Line::Grant { privileges, object: Object::Global, .. }
+            if privileges.iter().any(|p| matches!(p.name.as_str(), "CREATE USER" | "ALL" | "ALL PRIVILEGES")))
+    });
+    let passes_on = lines.iter().any(|line| {
+        matches!(
+            line,
+            Line::Grant {
+                grant_option: true,
+                ..
+            }
+        )
+    });
+    creates && passes_on
+}
+
+/// The rule that an account for changes breaks. It may do what a verified reader may and change
+/// rows as far as `rights` go, both on schemas and tables that the grant names. Nothing else is set
+/// aside, so an `UPDATE` on everything or on a system schema still counts.
+pub(crate) fn writer_rule(
+    lines: &[Line],
+    complete: bool,
+    rights: WriteRights,
+) -> Option<Violation> {
+    let set_aside: &[&str] = match rights {
+        WriteRights::UpdateRows => &["UPDATE"],
+        WriteRights::EveryRow => &["UPDATE", "INSERT", "DELETE"],
+    };
+    let read_only: Vec<Line> = lines.iter().map(|line| without(line, set_aside)).collect();
     assess(&read_only, complete).1
 }
 
-fn without_update(line: &Line) -> Line {
+fn without(line: &Line, set_aside: &[&str]) -> Line {
     match line {
         Line::Grant {
             privileges,
@@ -678,7 +716,7 @@ fn without_update(line: &Line) -> Line {
         } if is_own_data(object) => Line::Grant {
             privileges: privileges
                 .iter()
-                .filter(|privilege| privilege.name != "UPDATE")
+                .filter(|privilege| !set_aside.contains(&privilege.name.as_str()))
                 .cloned()
                 .collect(),
             object: object.clone(),

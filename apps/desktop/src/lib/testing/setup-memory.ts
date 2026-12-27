@@ -5,6 +5,7 @@ import {
   type Connection,
   type ConnectionDraft,
   type DraftSecrets,
+  type FoundTable,
   type Project,
   type SecretStates,
   type SecureStorage,
@@ -14,7 +15,7 @@ import {
   type SetupResponse,
   type SetupTransport,
 } from "@mirno/contracts";
-import { eachSecret, type EachSecret } from "../setup/form";
+import { eachSecret, type EachSecret } from "../setup/secret-input";
 import { sleep } from "./memory/failure";
 
 /**
@@ -32,6 +33,8 @@ export interface MemorySetupOptions {
   /** Errors for `saveDraft`, one per call, then it succeeds. */
   saveErrors?: ServiceError[];
   removeError?: ServiceError;
+  /** The answer to every check that could not run at all. */
+  checkError?: ServiceError;
   loadError?: ServiceError;
   /**
    * Secrets the service would refuse to keep for the values in the form, as it does when the host
@@ -40,7 +43,7 @@ export interface MemorySetupOptions {
   refuseKeep?: Partial<EachSecret<boolean>>;
   /** Time every request takes, so a waiting state can be seen. */
   delayMs?: number;
-  /** Time a removal or a save that lowers protection waits for the native dialog. */
+  /** Time a removal or a save that needs a yes outside the window waits for the native dialog. */
   confirmMs?: number;
 }
 
@@ -71,9 +74,26 @@ export function newDraft(projectId: string | null = null): ConnectionDraft {
         ssh: null,
       },
     },
+    agentReads: "ask",
     restrictedColumns: [],
   };
 }
+
+const column = (name: string, looksSensitive = false) => ({ name, looksSensitive });
+
+/** What a check of the sample database finds. */
+export const FOUND_TABLES: FoundTable[] = [
+  {
+    name: "accounts",
+    columns: [
+      column("id"),
+      column("email"),
+      column("password_hash", true),
+      column("recovery_code", true),
+    ],
+  },
+  { name: "invoices", columns: [column("id"), column("account_id"), column("total")] },
+];
 
 export const SAMPLE_PROJECTS: Project[] = [
   { id: "prj_mine", name: "Billing", defaultConnectionId: null, sampleData: false },
@@ -101,8 +121,10 @@ export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport 
     identity: "willBeLearned",
     identityToken: TOKEN,
     agentAccess: { kind: "allowed" },
+    accountCreation: { kind: "impossible", reason: "This login cannot create accounts." },
     accessScript: { kind: "notNeeded" },
     changeScript: { kind: "notNeeded" },
+    tables: FOUND_TABLES,
     ...overrides,
   };
 }
@@ -126,6 +148,7 @@ function connectionFor(draft: ConnectionDraft, id: string): Connection {
         : "",
     database: server?.database ?? "file",
     permission: "readOnly",
+    agentReads: draft.agentReads,
     userDefined: true,
     status: { kind: "disconnected" },
     capabilities: {
@@ -183,12 +206,17 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
           kind: "loadDraft",
           draft,
           secrets: held(),
-          projects,
+          projects: [...projects],
           limits: limitsFromDefaults(),
           secureStorage: options.secureStorage ?? { available: true, reason: null },
         });
       }
       case "checkDraft": {
+        if (options.checkError) return fail(options.checkError);
+        // The service checks nothing that it could not save.
+        if (request.draft.name.trim() === "") {
+          return fail({ code: "INVALID_REQUEST", message: "Fill in the name." });
+        }
         const refused = refusal(request.secrets);
         if (refused) return refused;
         const report = reports[Math.min(checks, reports.length - 1)] as CheckReport;
@@ -213,6 +241,13 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
             request.acceptDatabase !== null || request.draft.connectionId !== null
               ? "same"
               : "willBeLearned",
+          accounts: request.createAccounts
+            ? {
+                reader: "mirno_reader_1a2b3c4d",
+                change: "mirno_writer_5e6f7a8b",
+                changeRefused: null,
+              }
+            : null,
         });
       }
       case "removeConnection":

@@ -43,8 +43,8 @@ impl RestrictedColumns {
         self.folded.iter().any(|(t, _)| *t == table)
     }
 
-    /// Whether two table names are the same table for a restriction.
-    pub(crate) fn same_table(a: &str, b: &str) -> bool {
+    /// Whether two names of tables, or of columns, are the same one for a restriction.
+    pub(crate) fn same_name(a: &str, b: &str) -> bool {
         fold(a) == fold(b)
     }
 
@@ -58,6 +58,22 @@ impl RestrictedColumns {
     pub(crate) fn has_column_anywhere(&self, column: &str) -> bool {
         let column = fold(column);
         self.folded.iter().any(|(_, c)| *c == column)
+    }
+
+    /// Whether text that may not be SQL a parser understands has the name of a restricted column in
+    /// it as a word. Names in comments and strings count too: a match too many only refuses more.
+    pub(crate) fn named_in(&self, text: &str) -> bool {
+        let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        // A quote inside a quoted name is written twice.
+        let text = fold(text).replace("\"\"", "\"").replace("``", "`");
+        self.folded.iter().any(|(_, column)| {
+            !column.is_empty()
+                && text.match_indices(column.as_str()).any(|(at, found)| {
+                    let before = text[..at].chars().next_back();
+                    let after = text[at + found.len()..].chars().next();
+                    !before.is_some_and(part) && !after.is_some_and(part)
+                })
+        })
     }
 
     /// The restricted columns of one table, folded and in order.
@@ -104,6 +120,16 @@ mod tests {
         assert!(restricted.has_column_anywhere("Ssn"));
         assert!(!restricted.contains("events", "ssn"));
         assert!(!restricted.has_table("events"));
+    }
+
+    #[test]
+    fn a_name_is_found_in_text_that_no_parser_reads() {
+        let restricted = of(&[("accounts", "ssn"), ("accounts", "home \"street\"")]);
+        assert!(restricted.named_in("SELEC a.SSN FRM accounts"));
+        assert!(restricted.named_in("SELECT \"ssn\""));
+        assert!(restricted.named_in("SELECT \"home \"\"street\"\"\" FROM accounts"));
+        assert!(!restricted.named_in("SELECT ssn_hint, lessn FROM accounts"));
+        assert!(!of(&[]).named_in("SELECT ssn"));
     }
 
     #[test]

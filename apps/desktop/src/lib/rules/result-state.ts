@@ -1,5 +1,6 @@
-import type { ConnectionStatus, NextAction } from "@mirno/contracts";
+import type { ConnectionStatus, NextAction, ServiceError } from "@mirno/contracts";
 import { formatCount, formatUtc, pluralRows, type NoticeTone } from "@mirno/views/plain";
+import { ONLY_ROWS } from "../statements";
 import { staleTitle, type ChangeSince } from "./stale";
 
 /** What pressing a notice button does. The pane maps each to a call, so the rule stays pure. */
@@ -44,8 +45,12 @@ export interface PlacedNotice {
 
 export interface ResultStateInput {
   view: "table" | "chart" | "explain";
-  runError: { message: string; nextAction?: NextAction | undefined } | null;
-  /** The statement at the cursor would change data, so it can be proposed instead of run. */
+  runError: {
+    code?: ServiceError["code"];
+    message: string;
+    nextAction?: NextAction | undefined;
+  } | null;
+  /** The statement at the cursor is a change that can be reviewed instead of run. */
   canPropose: boolean;
   /** A change that was committed on this connection after the rows were read. */
   changedSince: ChangeSince | null;
@@ -88,10 +93,11 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
   });
 
   if (runError) {
+    const refusedChange = runError.code === "SQL_NOT_READ_ONLY" && !input.canPropose;
     add(
       "notice",
       spec("production", "This did not run", {
-        body: runError.message,
+        body: refusedChange ? `${runError.message} ${ONLY_ROWS}` : runError.message,
         live: "alert",
         buttons: input.canPropose
           ? [{ label: "Review this change", effect: { kind: "proposeChange" }, disabled: null }]

@@ -1,6 +1,8 @@
 import { assertNever } from "@mirno/contracts";
 import type { NavigationKey } from "./model";
 
+export const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+
 export interface KeyInput {
   key: string;
   code: string;
@@ -22,28 +24,40 @@ export type GridCommand =
   | { kind: "selectColumn" }
   | { kind: "inspect" }
   | { kind: "edit" }
+  /** Shows the row with the rows of other tables that it is connected to. */
+  | { kind: "follow" }
   /** Opens the menu of the cell in focus. */
   | { kind: "menu" }
   | { kind: "closeInspect" }
   | { kind: "move"; key: NavigationKey; jump: boolean; extend: boolean };
 
-export interface KeyContext {
-  inspecting: boolean;
-  /** Whether the cells of this grid can be edited at all. */
+/** What a grid lets a person do beyond reading. */
+export interface GridAbilities {
+  /** Whether its cells can be edited at all. */
   editing: boolean;
+  /** Whether its rows lead to rows of other tables. */
+  following: boolean;
+}
+
+export interface KeyContext extends GridAbilities {
+  inspecting: boolean;
   resizeStep: number;
   resizeStepLarge: number;
 }
 
 /** The key that opens the editor of a cell. */
 export const EDIT_KEY = "F2";
+/** The keys that follow a row, as `aria-keyshortcuts` writes them. */
+const FOLLOW_KEYS = "Alt+Enter";
+/** The same for the menu of a cell. */
+export const FOLLOW_KEYS_SHOWN = isMac ? "⌥Enter" : "Alt+Enter";
 
 interface KeyHelp {
   /** As `aria-keyshortcuts` writes them. */
   shortcuts: readonly string[];
   sentence: string;
-  /** Only for a grid whose cells can be edited. */
-  editing?: true;
+  /** Only for a grid that can do this. */
+  only?: keyof GridAbilities;
 }
 
 /** What the keys do, in words. The grid's help text and `aria-keyshortcuts` are both read from here. */
@@ -57,7 +71,7 @@ const KEY_HELP: readonly KeyHelp[] = [
   { shortcuts: ["Control+Alt+C"], sentence: "Adding Alt copies for a spreadsheet." },
   {
     shortcuts: ["Alt+ArrowUp", "Alt+ArrowDown"],
-    sentence: "Alt with up or down arrow sorts the loaded rows by the current column.",
+    sentence: "Alt with up or down arrow sorts by the current column.",
   },
   {
     shortcuts: ["Alt+ArrowLeft", "Alt+ArrowRight"],
@@ -65,30 +79,40 @@ const KEY_HELP: readonly KeyHelp[] = [
   },
   { shortcuts: [], sentence: "Enter inspects the value." },
   {
+    shortcuts: [FOLLOW_KEYS],
+    sentence: "Alt with Enter shows the row with the rows it is connected to.",
+    only: "following",
+  },
+  {
     shortcuts: ["Shift+F10"],
     sentence: "Shift with F10, or a right click, opens a menu to copy the value or its row.",
   },
   {
     shortcuts: [EDIT_KEY],
     sentence: `${EDIT_KEY} edits the value. An edit is not saved until a change is reviewed.`,
-    editing: true,
+    only: "editing",
+  },
+  {
+    shortcuts: [],
+    sentence: "Where rows can be deleted, the menu of a cell does that, after a review.",
+    only: "editing",
   },
 ];
 
-const helpFor = (editing: boolean) => KEY_HELP.filter((help) => editing || !help.editing);
+const helpFor = (can: GridAbilities) => KEY_HELP.filter(({ only }) => !only || can[only]);
 
 /** The value of `aria-keyshortcuts` for a grid. */
-export const keyShortcuts = (editing: boolean): string =>
-  helpFor(editing)
+export const keyShortcuts = (can: GridAbilities): string =>
+  helpFor(can)
     .flatMap((help) => help.shortcuts)
     .join(" ");
 
 /** What the keys of a grid do, one sentence each, for a list a person reads. */
-export const keyHelpLines = (editing: boolean): string[] =>
-  helpFor(editing).map((help) => help.sentence);
+export const keyHelpLines = (can: GridAbilities): string[] =>
+  helpFor(can).map((help) => help.sentence);
 
 /** The sentences that tell a screen reader which keys the grid takes. */
-export const keyHelp = (editing: boolean): string => keyHelpLines(editing).join(" ");
+export const keyHelp = (can: GridAbilities): string => keyHelpLines(can).join(" ");
 
 const NAVIGATION: Record<NavigationKey, true> = {
   ArrowUp: true,
@@ -119,6 +143,7 @@ export function gridCommand(input: KeyInput, context: KeyContext): GridCommand |
       return { kind: "resize", step: input.key === "ArrowLeft" ? -size : size };
     }
     if (input.key === "Backspace") return { kind: "clearSort" };
+    if (input.key === "Enter" && context.following) return { kind: "follow" };
   }
 
   if (mod && letter === "a") return { kind: "selectAll" };
@@ -152,6 +177,7 @@ export function stopsPropagation(command: GridCommand): boolean {
     case "selectColumn":
     case "inspect":
     case "edit":
+    case "follow":
     case "menu":
     case "move":
       return false;

@@ -26,14 +26,33 @@ export class AccessDesk {
     this.#state = state;
   }
 
-  hasGrant(connectionId: string): boolean {
+  /** Whether the agent was given access in this conversation. */
+  hasGrant(connectionId: string, threadId: string): boolean {
     const now = Date.now();
-    return this.#state.grants.some((g) => g.connectionId === connectionId && isGrantActive(g, now));
+    return this.#state.grants.some(
+      (g) =>
+        g.connectionId === connectionId &&
+        g.actor.kind === "agent" &&
+        g.actor.threadId === threadId &&
+        isGrantActive(g, now),
+    );
   }
 
-  /** Local and sandbox targets are open to agents. Everything else needs a grant. */
-  needsGrant(connection: Connection): boolean {
-    return connection.environment !== "local" && connection.environment !== "sandbox";
+  /**
+   * Local and sandbox targets are open to an agent on this device. Everything else needs a grant,
+   * and so does a local database once its rows would leave the device.
+   */
+  needsGrant(connection: Connection, providerId: string): boolean {
+    if (connection.environment === "local")
+      return (
+        (this.#state.options.asksOnLocal || connection.agentReads === "withoutAsking") &&
+        this.#leavesDevice(providerId)
+      );
+    return connection.environment !== "sandbox";
+  }
+
+  #leavesDevice(providerId: string): boolean {
+    return this.#state.providers.find((p) => p.id === providerId)?.leavesDevice ?? false;
   }
 
   request(
@@ -42,19 +61,44 @@ export class AccessDesk {
     providerId: string,
     ask: { reason: string; actions: GrantAction[]; tables: TableRef[] },
   ): { request: AccessRequest; decision: Promise<boolean> } {
+    const request = this.#requestFor(connection, threadId, providerId, ask);
+    // The person answered for this connection already, so there is nobody to ask.
+    if (connection.agentReads === "withoutAsking") {
+      this.#grant(request, []);
+      return { request, decision: Promise.resolve(true) };
+    }
+    return { request, decision: this.open(request) };
+  }
+
+  /** Whether a request is shown to the person before it is answered. */
+  asksPerson(connection: Connection): boolean {
+    return connection.agentReads !== "withoutAsking";
+  }
+
+  #requestFor(
+    connection: Connection,
+    threadId: string,
+    providerId: string,
+    ask: { reason: string; actions: GrantAction[]; tables: TableRef[] },
+  ): AccessRequest {
     const state = this.#state;
     const provider = state.providers.find((p) => p.id === providerId);
-    const request: AccessRequest = {
+    const leavesDevice = this.#leavesDevice(providerId);
+    // A local database is asked for once in a conversation, for every table.
+    const once = connection.environment === "local";
+    return {
       id: state.id("acc"),
       actor: { kind: "agent", providerId, threadId },
       target: state.targetOf(connection),
-      actions: ask.actions,
-      tables: ask.tables,
+      actions: [
+        ...(once ? (["readMetadata", "runQuery"] as const) : ask.actions),
+        ...(once && leavesDevice ? (["shareWithProvider"] as const) : []),
+      ],
+      tables: once ? [] : ask.tables,
       reason: ask.reason,
-      providerName: provider?.leavesDevice ? provider.name : null,
-      leavesDevice: provider?.leavesDevice ?? false,
+      providerName: leavesDevice ? (provider?.name ?? null) : null,
+      leavesDevice,
     };
-    return { request, decision: this.open(request) };
   }
 
   /** Waits for a person to answer. */
@@ -111,7 +155,17 @@ export class AccessDesk {
     if (waiting.settled) return null;
     if (state.options.confirmChoice === "cancel") return deny();
     waiting.settled = true;
-    const { request } = waiting;
+    const grant = this.#grant(waiting.request, deniedColumns);
+    state.emit({
+      kind: "agent",
+      event: { kind: "accessResolved", requestId, decision: "allowed" },
+    });
+    waiting.settle(true);
+    return grant;
+  }
+
+  #grant(request: AccessRequest, deniedColumns: string[]): Grant {
+    const state = this.#state;
     const created = new Date();
     const grant: Grant = {
       id: state.id("grt"),
@@ -130,11 +184,6 @@ export class AccessDesk {
     };
     state.grants = [...state.grants, grant];
     state.emit({ kind: "grant", grant });
-    state.emit({
-      kind: "agent",
-      event: { kind: "accessResolved", requestId, decision: "allowed" },
-    });
-    waiting.settle(true);
     return grant;
   }
 }

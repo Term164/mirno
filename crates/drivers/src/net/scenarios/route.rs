@@ -31,9 +31,7 @@ async fn route(fixture: &Fixture, wait: Duration) -> LocalRoute {
 }
 
 fn address(route: &LocalRoute) -> SocketAddr {
-    format!("{}:{}", route.host, route.port)
-        .parse()
-        .expect("an address")
+    route.addresses[0]
 }
 
 async fn refused_soon(address: SocketAddr) {
@@ -69,24 +67,23 @@ async fn closed_but_still_held(address: SocketAddr) {
 
 #[tokio::test]
 async fn without_a_tunnel_the_route_is_the_server_itself() {
-    let server = endpoint("db.example", 5432, None);
-    let mut server = server;
+    let mut server = endpoint("[::1]", 5432, None);
     server.tls = crate::TlsPolicy::Verify { ca_file: None };
     let route = local_address(&server, &Credentials::default())
         .await
         .expect("a route");
-    assert_eq!((route.host.as_str(), route.port), ("db.example", 5432));
-    assert_eq!(route.server_name, "db.example");
+    assert_eq!(route.addresses, ["[::1]:5432".parse().expect("an address")]);
+    assert_eq!(route.server_name, "::1", "a certificate has no brackets");
 }
 
 #[tokio::test]
-async fn without_encryption_the_name_localhost_becomes_a_loopback_address() {
+async fn without_encryption_the_name_localhost_becomes_its_loopback_addresses() {
     let server = endpoint("localhost", 5432, None);
     let route = local_address(&server, &Credentials::default())
         .await
         .expect("a route");
-    let ip: std::net::IpAddr = route.host.parse().expect("an address, not a name");
-    assert!(ip.is_loopback(), "{}", route.host);
+    assert!(!route.addresses.is_empty());
+    assert!(route.addresses.iter().all(|a| a.ip().is_loopback()));
     assert_eq!(route.server_name, "localhost");
 }
 
@@ -111,8 +108,9 @@ async fn through_a_tunnel_the_route_is_a_loopback_port_that_serves_one_connectio
     let route = local_address(&server, &Credentials::default())
         .await
         .expect("a route");
-    assert_eq!(route.host, "127.0.0.1");
-    assert_ne!(route.port, 0);
+    assert_eq!(route.addresses.len(), 1);
+    assert!(address(&route).ip().is_loopback());
+    assert_ne!(address(&route).port(), 0);
     assert_eq!(route.server_name, "127.0.0.1");
     let mut client = TcpStream::connect(address(&route)).await.expect("connects");
     client.write_all(b"through").await.expect("writable");

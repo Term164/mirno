@@ -15,6 +15,7 @@
 mod account;
 mod catalog;
 mod change;
+mod declared;
 mod engine;
 mod errors;
 mod grants;
@@ -22,6 +23,8 @@ mod grants;
 mod live_tests;
 mod locks;
 mod names;
+mod new_account;
+mod objects;
 mod plan;
 mod rows;
 mod transport;
@@ -29,18 +32,21 @@ mod value;
 mod worker;
 
 pub(crate) use change::{check_writer, open_writer};
+pub(crate) use new_account::run as run_account_statements;
 
 use crate::limits;
-use crate::net::{LocalRoute, local_address};
+use crate::net::{LocalRoute, local_address, server_name, tls_config};
 use crate::stop::closed;
 use crate::{
-    CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError, DriverEvent,
-    ExplainRequest, Plan, QueryStats, ReadQuery, Resolved, ServerEndpoint, ServerIdentity, Session,
-    SessionRole, session_capabilities,
+    AccountMaker, CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError,
+    DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, Resolved, ServerEndpoint,
+    ServerIdentity, Session, SessionRole, session_capabilities,
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
+use mirno_contracts::{
+    Capabilities, Capability, CatalogTable, DatabaseObjects, DefinedObject, ErrorCode,
+};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -70,37 +76,64 @@ async fn open(
     server: &ServerEndpoint,
     credentials: &Credentials,
 ) -> Result<(Conn, LocalRoute), DriverError> {
+    // The library reads the certificate file itself, and says only that connecting failed when the
+    // file is no use.
+    if tls_config(server)?.is_some() {
+        server_name(server)?;
+    }
     let route = local_address(server, credentials).await?;
-    let opts = build_opts(server, credentials, &route);
-    let attempt = tokio::time::timeout(
+    let mut conn = reach(server, credentials, &route).await?;
+    // The same fixed settings on every connection, so no list is cut by a default that an
+    // administrator chose for the server.
+    let settled = tokio::time::timeout(
         Duration::from_millis(limits::CONNECT_TIMEOUT_MS),
-        Conn::new(opts),
+        conn.query_drop(engine::fixed_session_settings()),
     )
     .await;
-    match attempt {
-        Ok(Ok(mut conn)) => {
-            // The same fixed settings on every connection, so no list is cut by a default that
-            // an administrator chose for the server.
-            let settled = tokio::time::timeout(
-                Duration::from_millis(limits::CONNECT_TIMEOUT_MS),
-                conn.query_drop(engine::fixed_session_settings()),
-            )
-            .await;
-            match settled {
-                Ok(Ok(())) => Ok((conn, route)),
-                Ok(Err(error)) => Err(map(&error, Phase::Connect)),
-                Err(_) => Err(DriverError::new(
-                    ErrorCode::ConnectionFailed,
-                    crate::messages::SERVER_SILENT,
-                )),
-            }
-        }
+    match settled {
+        Ok(Ok(())) => Ok((conn, route)),
         Ok(Err(error)) => Err(map(&error, Phase::Connect)),
-        Err(_) => Err(DriverError::new(
-            ErrorCode::ConnectionFailed,
-            crate::messages::SERVER_SILENT,
-        )),
+        Err(_) => Err(silent()),
     }
+}
+
+fn silent() -> DriverError {
+    DriverError::new(ErrorCode::ConnectionFailed, crate::messages::SERVER_SILENT)
+}
+
+/// Signs in at the first address that answers. They share the time, so one that is silent leaves
+/// some for the next. An answer of a server is final, also when it is a refusal.
+async fn reach(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+    route: &LocalRoute,
+) -> Result<Conn, DriverError> {
+    let shares = u32::try_from(route.addresses.len())
+        .unwrap_or(u32::MAX)
+        .max(1);
+    let share = Duration::from_millis(limits::CONNECT_TIMEOUT_MS) / shares;
+    let mut last = silent();
+    for address in &route.addresses {
+        let opts = build_opts(server, credentials, route, *address);
+        match tokio::time::timeout(share, Conn::new(opts)).await {
+            Ok(Ok(conn)) => return Ok(conn),
+            Ok(Err(error)) => {
+                let told = map(&error, Phase::Connect);
+                if !is_unreachable(&error) {
+                    return Err(told);
+                }
+                last = told;
+            }
+            Err(_) => last = silent(),
+        }
+    }
+    Err(last)
+}
+
+/// True when nothing that speaks for the server was heard.
+fn is_unreachable(error: &mysql_async::Error) -> bool {
+    use mysql_async::{Error, IoError};
+    matches!(error, Error::Io(IoError::Io(io)) if crate::net::tls_failure(io).is_none())
 }
 
 /// Opens a read-only session on a MySQL server. An agent session also needs a verified reader.
@@ -145,11 +178,13 @@ pub(crate) async fn connect(
     let (jobs, inbox) = mpsc::unbounded_channel();
     let capabilities = established.capabilities.clone();
     let identity = established.identity.clone();
+    let maker = established.maker.clone();
     let worker = Worker::new(conn, route, Arc::clone(&shared), role, established);
     tokio::spawn(worker.run(inbox));
     Ok(Box::new(MysqlSession {
         identity,
         capabilities,
+        maker,
         jobs,
         shared,
         next_job: 0,
@@ -162,6 +197,7 @@ pub(crate) struct Established {
     pub identity: ServerIdentity,
     pub names: names::Names,
     pub capabilities: Capabilities,
+    maker: Option<AccountMaker>,
     /// False when the lock list cannot be used, so checked statements are refused.
     pub lock_list_ok: bool,
     /// Name of the user lock taken before each checked statement.
@@ -186,7 +222,7 @@ async fn establish(
         }
         Err(error) => return Err(map(&error, Phase::Connect)),
     }
-    let (_, violation) = account::load_rights(conn, None)
+    let (rights, violation) = account::load_rights(conn, None)
         .await
         .map_err(|e| map(&e, Phase::Connect))?;
     let probe = format!("mirno_{}", uuid::Uuid::new_v4().simple());
@@ -213,7 +249,15 @@ async fn establish(
             .await
             .map_or(Capability::Available, Capability::disabled),
     );
+    let maker = if role == SessionRole::Metadata && rights.makes_accounts() {
+        account::signed_in_from(conn)
+            .await
+            .map(|host| AccountMaker { host: Some(host) })
+    } else {
+        None
+    };
     Ok(Established {
+        maker,
         identity: ServerIdentity {
             fingerprint: facts.fingerprint(),
             server_version: format!("MySQL {}", facts.version),
@@ -230,6 +274,7 @@ async fn establish(
 struct MysqlSession {
     identity: ServerIdentity,
     capabilities: Capabilities,
+    maker: Option<AccountMaker>,
     jobs: mpsc::UnboundedSender<Job>,
     shared: Arc<Shared>,
     next_job: u64,
@@ -291,6 +336,10 @@ impl Session for MysqlSession {
         self.capabilities.clone()
     }
 
+    fn account_maker(&self) -> Option<AccountMaker> {
+        self.maker.clone()
+    }
+
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
         Arc::new(MysqlCancel {
             shared: Arc::clone(&self.shared),
@@ -321,6 +370,31 @@ impl Session for MysqlSession {
         self.submit(|id, flags, reply| Job::Catalog {
             id,
             flags,
+            timeout,
+            reply,
+        })
+        .await
+    }
+
+    async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError> {
+        self.submit(|id, flags, reply| Job::Objects {
+            id,
+            flags,
+            timeout,
+            reply,
+        })
+        .await
+    }
+
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        self.submit(|id, flags, reply| Job::Definition {
+            id,
+            flags,
+            object,
             timeout,
             reply,
         })

@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { CircleAlert } from "@lucide/svelte";
-  import { isLoopbackHost } from "../../lib/setup/form";
+  import FieldError from "./FieldError.svelte";
+  import { isLoopbackHost } from "../../lib/setup/validate";
   import { useSetup } from "../../lib/setup/context";
   import FileInput from "./FileInput.svelte";
 
   const setup = useSetup();
   const loopback = $derived(isLoopbackHost(setup.values.host));
-  const problem = $derived(setup.problem("tls"));
+  const problem = $derived(setup.fields.of("tls"));
 </script>
 
 <section aria-labelledby="sec-tls">
@@ -17,6 +17,7 @@
     role="radiogroup"
     aria-labelledby="sec-tls"
     aria-describedby={problem ? "tls-error" : undefined}
+    aria-invalid={problem ? true : undefined}
   >
     <label class="s-choice">
       <input
@@ -25,7 +26,7 @@
         checked={setup.values.tls === "verify"}
         onchange={() => {
           setup.values.tls = "verify";
-          setup.touch("tls");
+          setup.fields.leave("tls");
         }}
       />
       <span>
@@ -44,7 +45,7 @@
         disabled={!loopback && setup.values.tls !== "loopbackOnly"}
         onchange={() => {
           setup.values.tls = "loopbackOnly";
-          setup.touch("tls");
+          setup.fields.leave("tls");
         }}
       />
       <span>
@@ -60,10 +61,7 @@
     </label>
   </div>
   {#if problem}
-    <p id="tls-error" class="error">
-      <CircleAlert size={14} aria-hidden="true" />
-      <span>{problem}</span>
-    </p>
+    <FieldError id="tls-error" message={problem} />
   {/if}
 
   {#if setup.values.tls === "verify"}
@@ -82,16 +80,5 @@
 <style>
   .choices {
     display: grid;
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

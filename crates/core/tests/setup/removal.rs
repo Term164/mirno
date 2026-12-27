@@ -146,6 +146,43 @@ async fn a_login_that_should_be_gone_is_removed_at_the_next_start() {
     assert!(h.secrets.is_empty());
 }
 
+/// A connection whose password was cleared while the store was locked, so the entry stayed.
+async fn with_a_leftover_login(h: &Harness) -> ConnectionId {
+    add_server(h, "db.test:5432");
+    let p = project(h, "Mine").await;
+    let (c, _, _) = save(h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    h.secrets.set_unavailable(true);
+    let mut none = keep();
+    none.password = SecretChange::Clear;
+    save(h, edit(&c, draft(&p, "A")), none).await.unwrap();
+    c.id
+}
+
+#[tokio::test]
+async fn a_removal_takes_a_login_that_a_locked_store_left_behind() {
+    let h = Harness::new().await;
+    let connection_id = with_a_leftover_login(&h).await;
+    h.secrets.set_unavailable(false);
+    assert_eq!(h.secrets.len(), 1);
+    call(&h, SetupRequest::RemoveConnection { connection_id })
+        .await
+        .unwrap();
+    assert!(h.secrets.is_empty());
+}
+
+#[tokio::test]
+async fn a_login_left_by_a_removed_connection_goes_at_the_next_start() {
+    let h = Harness::new().await;
+    let connection_id = with_a_leftover_login(&h).await;
+    call(&h, SetupRequest::RemoveConnection { connection_id })
+        .await
+        .unwrap();
+    h.secrets.set_unavailable(false);
+    assert_eq!(h.secrets.len(), 1);
+    let h = h.restart().await;
+    wait_until("the login is gone", async || h.secrets.is_empty()).await;
+}
+
 #[tokio::test]
 async fn an_edit_must_say_which_revision_it_was_made_from() {
     let h = Harness::new().await;
@@ -315,4 +352,32 @@ async fn a_program_is_not_told_that_a_connection_was_removed() {
     }
     assert_eq!(answers[0].code, ErrorCode::NotFound);
     assert!(answers.iter().all(|answer| *answer == answers[0]));
+}
+
+#[tokio::test]
+async fn the_review_of_a_change_whose_connection_was_removed_opens_its_window() {
+    let h = Harness::new().await;
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    let request = Request::DraftChange {
+        connection_id: c.id.clone(),
+        title: "Disable one".into(),
+        sql: "UPDATE accounts SET status = 'inactive' WHERE id = 104".into(),
+    };
+    let Response::DraftChange { proposal } = h.req(request).await.unwrap() else {
+        panic!()
+    };
+    let removal = SetupRequest::RemoveConnection {
+        connection_id: c.id.clone(),
+    };
+    call(&h, removal).await.unwrap();
+    // Nothing says any more what kind of connection it was, so it gets the careful way.
+    let request = Request::OpenReview {
+        proposal_id: proposal.id.clone(),
+    };
+    let Response::OpenReview { window } = h.req(request).await.unwrap() else {
+        panic!()
+    };
+    assert!(window);
+    assert_eq!(*h.setup_host.reviews.lock().unwrap(), [proposal.id]);
 }

@@ -1,5 +1,5 @@
 use chrono::{DateTime, SecondsFormat, Utc};
-use mirno_contracts::{Cell, ErrorCode, ServiceError};
+use mirno_contracts::{Cell, ErrorCode, ServiceError, defaults};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub(crate) fn stamp(time: DateTime<Utc>) -> String {
@@ -63,6 +63,17 @@ pub(crate) fn internal(context: &str, error: &dyn std::fmt::Display) -> ServiceE
     )
 }
 
+/// For a task that did not come to its end. The text of a panic can quote what it worked on, such
+/// as a row, so it is not written down.
+pub(crate) fn broken_off(context: &str, error: &tokio::task::JoinError) -> ServiceError {
+    let how = if error.is_panic() {
+        "the task panicked"
+    } else {
+        "the task was stopped"
+    };
+    internal(context, &how)
+}
+
 pub(crate) fn store_error(error: mirno_store::StoreError) -> ServiceError {
     match error {
         mirno_store::StoreError::NotFound => not_found("record"),
@@ -122,14 +133,11 @@ pub(crate) fn same_ignoring_case(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
 }
 
-/// Longest name from a database that is put in a sentence.
-const NAME_MAX_CHARS: usize = 64;
-
 /// A name from the database, made safe to put in a sentence.
 pub(crate) fn plain_name(text: &str) -> String {
     text.chars()
         .filter(|c| !is_unsafe_char(*c))
-        .take(NAME_MAX_CHARS)
+        .take(defaults().limits.names_in_text_max_chars)
         .collect()
 }
 
@@ -154,13 +162,31 @@ pub fn is_unsafe_char(c: char) -> bool {
             | '\u{FE00}'..='\u{FE0F}'   // variation selectors
             | '\u{FEFF}'                // byte order mark
             | '\u{FFA0}'                // half width Hangul filler
-            | '\u{FFF9}'..='\u{FFFB}'   // interlinear annotation
+            | '\u{FFF0}'..='\u{FFFB}'   // reserved invisibles, interlinear annotation
+            | '\u{1BCA0}'..='\u{1BCA3}' // shorthand format controls
+            | '\u{1D173}'..='\u{1D17A}' // musical format controls
             | '\u{E0000}'..='\u{E0FFF}' // tag characters and more variation selectors
         )
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
 mod tests {
+    /// The window reads the same file in `apps/desktop/src/lib/setup/validate.test.ts`.
+    #[test]
+    fn the_hidden_characters_are_the_ones_the_window_refuses() {
+        let listed: Vec<(u32, u32)> =
+            serde_json::from_str(include_str!("../../../tests/shared/hidden-characters.json"))
+                .unwrap();
+        for c in '\0'..=char::MAX {
+            let code = u32::from(c);
+            let expected = listed
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&code));
+            assert_eq!(super::is_unsafe_char(c), expected, "U+{code:04X}");
+        }
+    }
+
     #[test]
     fn a_missing_value_and_the_word_null_look_different_to_a_model() {
         use mirno_contracts::Cell;

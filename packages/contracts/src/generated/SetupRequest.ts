@@ -25,6 +25,13 @@ export type SetupRequest =
        * Keep new secrets in memory only. Needed when the credential store is unavailable.
        */
       keepSecretsForSessionOnly: boolean;
+      /**
+       * Signs in once with this login, makes an account that only reads and, where the
+       * connection has none, one for changes, and saves the connection with those. The
+       * login itself is not kept. Refused where production's rules apply. Nothing is saved
+       * and nothing stays on the server when the account that reads cannot be made.
+       */
+      createAccounts: boolean;
     }
   | { kind: "removeConnection"; connectionId: ConnectionId }
   | { kind: "createProject"; name: string }

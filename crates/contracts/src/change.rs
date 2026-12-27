@@ -1,6 +1,6 @@
 use crate::{
-    Actor, Cell, PreviewId, ProposalId, ReceiptId, ServiceError, TableRef, Target, ThreadId,
-    contract,
+    Actor, Cell, ColumnType, PreviewId, ProposalId, ReceiptId, ServiceError, TableRef, Target,
+    ThreadId, contract,
 };
 
 contract! {
@@ -22,14 +22,34 @@ contract! {
 }
 
 contract! {
+    /// What a change does to its rows. One change does one of them.
+    #[derive(Eq, Copy, Default)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ChangeAction {
+        #[default]
+        Update,
+        /// The rows have no values before.
+        Insert,
+        /// The rows have no values after.
+        Delete,
+    }
+}
+
+contract! {
     /// Typed plan produced by the engine. Model text never reaches the writer.
     #[derive(Eq)]
     pub struct ChangePlan {
+        #[serde(default)]
+        pub action: ChangeAction,
         pub table: TableRef,
         pub key_columns: Vec<String>,
         pub changed_columns: Vec<String>,
         pub rows: Vec<RowChange>,
-        /// Runs once for each row. Its values are the new ones of that row, then its key.
+        /// Columns that the database fills in when it adds the rows, such as the next number of a
+        /// key. The rows leave them out.
+        #[serde(default)]
+        pub filled_in: Vec<String>,
+        /// Runs once for each row.
         pub sql: String,
         pub warnings: Vec<String>,
     }
@@ -122,6 +142,8 @@ contract! {
         pub proposal_id: ProposalId,
         pub target: Target,
         pub title: String,
+        #[serde(default)]
+        pub action: ChangeAction,
         pub rows: u32,
         pub state: ReceiptState,
         pub committed_at: Option<String>,
@@ -143,6 +165,36 @@ contract! {
         pub nullable: bool,
         /// Why its cells cannot be edited, if so. A sentence for people.
         pub read_only: Option<String>,
+        /// The only values it takes besides NULL, for a person to pick from. Empty when it takes
+        /// others, or when they are not known.
+        pub choices: Vec<String>,
+    }
+}
+
+contract! {
+    /// One column of a table, as a form for a new row asks for it.
+    #[derive(Eq)]
+    pub struct NewRowColumn {
+        pub name: String,
+        pub column_type: ColumnType,
+        /// As the database spells it.
+        pub database_type: String,
+        pub nullable: bool,
+        /// Whether the database fills it in when nothing is given.
+        pub has_default: bool,
+        /// See [`ColumnEditing::choices`].
+        pub choices: Vec<String>,
+    }
+}
+
+contract! {
+    /// Whether rows can be added to the table behind a result, and deleted from it.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum RowEditing {
+        /// Every column of the table, also those the result leaves out.
+        Allowed { columns: Vec<NewRowColumn> },
+        Refused { reason: String },
     }
 }
 
@@ -153,7 +205,7 @@ contract! {
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum ResultEditing {
         /// Each row is one row of `table`. The columns are in the order of the result.
-        Editable { table: TableRef, columns: Vec<ColumnEditing> },
+        Editable { table: TableRef, columns: Vec<ColumnEditing>, rows: RowEditing },
         ReadOnly { reason: String },
     }
 }
@@ -167,4 +219,11 @@ contract! {
         pub column_id: String,
         pub value: Option<String>,
     }
+}
+
+contract! {
+    /// The value of one column of a new row, as a person typed it. No value is NULL. A column that
+    /// is left out gets what the database fills in.
+    #[derive(Eq)]
+    pub struct NewValue { pub column: String, pub value: Option<String> }
 }

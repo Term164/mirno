@@ -11,7 +11,7 @@ Nothing that ships stands in the way of MIT source code or of paid official buil
 | MIT, ISC, BSD-3-Clause, Zlib, Unicode-3.0              | The notice and the text go with the app | `THIRD_PARTY_NOTICES.txt`                                                |
 | Apache-2.0                                             | The text, and any `NOTICE` file         | The same file. Apache ECharts and sqlparser bring a notice               |
 | MPL-2.0: `cssparser`, `selectors` and three small ones | Where the source of these files is      | The notices link the exact version. We did not change them               |
-| OFL-1.1: Inter and DM Sans                             | The text goes with the fonts            | The same file. The fonts are never sold on their own                     |
+| OFL-1.1: Inter, DM Sans and JetBrains Mono             | The text goes with the fonts            | The same file. The fonts are never sold on their own                     |
 | CDLA-Permissive-2.0: the root certificates             | The text goes with the data             | The same file                                                            |
 | Public domain: SQLite                                  | Nothing                                 | It is named                                                              |
 | BSD-3-Clause: Microsoft's WebView2 loader, on Windows  | The notice and the text go with the app | The same file. It lies inside a Rust package that does not say so itself |

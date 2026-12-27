@@ -8,14 +8,15 @@ mod formats;
 
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     query::rows_gone,
     results::ResultMeta,
-    util::{internal, invalid, is_unsafe_char},
+    util::{broken_off, invalid, is_unsafe_char},
 };
 use formats::Rendered;
 use mirno_contracts::{Actor, ErrorCode, ExportFormat, ResultId, SavedFile, ServiceError};
 use std::{
+    ffi::OsString,
     fs::File,
     io::{self, Write as _},
     path::Path,
@@ -46,16 +47,34 @@ fn file_name(title: &str, max_chars: usize, format: ExportFormat) -> String {
     format!("{name}.{}", format.extension())
 }
 
-/// Writes the file. When that stops half way, no part of it is left.
+/// Writes the file beside its place and moves it there once it is whole. When that stops half way,
+/// no part of it is left, and a file the person wanted to replace is as it was.
 fn write_file(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut file = File::create(path)?;
-    let written = file.write_all(content).and_then(|()| file.sync_all());
+    replace_file(path, |file| file.write_all(content))
+}
+
+fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    // Behind a link it is the file the link leads to that is replaced.
+    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut part = OsString::from(".");
+    part.push(name);
+    part.push(format!(".{}.part", uuid::Uuid::new_v4().simple()));
+    let part = path.with_file_name(part);
+    let mut file = File::create_new(&part)?;
+    let written = write(&mut file).and_then(|()| {
+        if let Ok(before) = std::fs::metadata(path) {
+            file.set_permissions(before.permissions())?;
+        }
+        file.sync_all()
+    });
     drop(file);
-    if written.is_err() {
+    let moved = written.and_then(|()| std::fs::rename(&part, path));
+    if moved.is_err() {
         // The first failure is the one to report.
-        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(&part);
     }
-    written
+    moved
 }
 
 impl Service {
@@ -76,7 +95,7 @@ impl Service {
             self.limits.export_name_max_chars,
             format,
         );
-        let Some(path) = self.setup.config.host.choose_save_path(&name).await? else {
+        let Some(path) = self.setup.config.files.choose_save_path(&name).await? else {
             return Ok(None);
         };
         // The dialog may have been open for a while.
@@ -101,7 +120,7 @@ impl Service {
             (rendered, written)
         })
         .await
-        .map_err(|error| internal("export", &error))?;
+        .map_err(|error| broken_off("export", &error))?;
         written.map_err(|error| not_written(&error))?;
         let truncated = meta
             .summary
@@ -112,7 +131,7 @@ impl Service {
             actor: &Actor::Person,
             rt: rt.as_deref(),
             request_id,
-            authorization: "person",
+            allowed_by: AllowedBy::Person,
             elapsed: started.elapsed(),
             rows: Some(rows),
             outcome: Outcome::Finished { truncated },
@@ -164,13 +183,16 @@ fn not_written(error: &io::Error) -> ServiceError {
 
 /// Whether a spreadsheet would read the text as a formula. Some skip blank and invisible
 /// characters first, and some accept the full-width forms, so both count. The grid has the same
-/// rule for what it copies.
+/// rule for what it copies, and `tests/shared/skipped-characters.json` ties the two.
 fn starts_like_formula(text: &str) -> bool {
-    if text.starts_with(['\t', '\r', '\n']) {
-        return true;
-    }
+    text.starts_with(['\t', '\r', '\n']) || starts_with_sign(text, |_| false)
+}
+
+/// Whether the first character that counts is one that starts a formula. `skipped` names others
+/// that do not count.
+fn starts_with_sign(text: &str, skipped: impl Fn(char) -> bool) -> bool {
     text.chars()
-        .find(|c| !c.is_whitespace() && !is_unsafe_char(*c))
+        .find(|c| !c.is_whitespace() && !is_unsafe_char(*c) && !skipped(*c))
         .is_some_and(|c| {
             matches!(
                 c,
@@ -213,5 +235,33 @@ mod tests {
         write_file(&file, b"a longer text").expect("written");
         write_file(&file, b"short").expect("written");
         assert_eq!(std::fs::read(&file).expect("the file"), b"short");
+    }
+
+    #[test]
+    fn a_disk_that_fills_up_keeps_the_file_that_was_to_be_replaced() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let file = dir.path().join("a.csv");
+        write_file(&file, b"before").expect("written");
+        let full = replace_file(&file, |part| {
+            part.write_all(b"half")?;
+            Err(io::ErrorKind::StorageFull.into())
+        });
+        assert_eq!(full.expect_err("full").kind(), io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read(&file).expect("the file"), b"before");
+        assert_eq!(dir.path().read_dir().expect("a folder").count(), 1);
+    }
+
+    #[test]
+    fn the_grid_skips_the_same_characters_before_a_formula() {
+        let kept = include_str!("../../../../tests/shared/skipped-characters.json");
+        let kept: Vec<(u32, u32)> = serde_json::from_str(kept).expect("ranges");
+        for c in '\0'..=char::MAX {
+            let listed = kept
+                .iter()
+                .any(|&(first, last)| (first..=last).contains(&u32::from(c)));
+            let skipped = starts_with_sign(&format!("{c}="), |_| false)
+                && !starts_with_sign(&format!("{c}x"), |_| false);
+            assert_eq!(skipped, listed, "{c:?}");
+        }
     }
 }

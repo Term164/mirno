@@ -42,6 +42,12 @@ export function formatCount(value: number): string {
   return new Intl.NumberFormat("en-US").format(value);
 }
 
+/** "1 row", "1,200 rows" */
+export const counted = (count: number, one: string, many: string): string =>
+  `${formatCount(count)} ${count === 1 ? one : many}`;
+
+export const pluralRows = (count: number): string => counted(count, "row", "rows");
+
 const UNKNOWN_DISPLAY: CellDisplay = {
   text: "unknown value",
   kind: "unsupported",
@@ -183,9 +189,11 @@ export function copyText(cell: Cell): { text: string; incomplete: boolean } {
 
 /**
  * A spreadsheet reads text that starts with one of these as a formula. Some skip blank, control and
- * invisible characters first, and some accept the full-width forms, so both count.
+ * invisible characters first, and some accept the full-width forms, so both count. The service has
+ * the same rule for the files it writes, and `tests/shared/skipped-characters.json` ties the two.
  */
-const FORMULA_START = /^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+\-@\uff1d\uff0b\uff0d\uff20])/u;
+const FORMULA_START =
+  /^(?:[\t\r\n]|[\s\p{Cc}\p{DI}\u2800\ufff9-\ufffb]*[=+\-@\uff1d\uff0b\uff0d\uff20])/u;
 
 export function startsLikeFormula(text: string): boolean {
   return FORMULA_START.test(text);

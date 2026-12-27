@@ -370,7 +370,7 @@ async fn a_view_reads_the_result_with_the_ticket_of_its_answer() {
         .collect();
     let chart = ChartSpec {
         chart: ChartType::Bar,
-        x_column_id: columns[1].clone(),
+        x_column_id: Some(columns[1].clone()),
         y_column_id: columns[0].clone(),
         series_column_id: None,
         title: "Events".into(),
@@ -926,4 +926,87 @@ async fn a_removal_that_could_not_be_stored_still_takes_the_key_away() {
     assert_eq!(refused.code, ErrorCode::NotPaired);
     remove(&h, &client).await.unwrap();
     assert!(clients(&h).await.is_empty());
+}
+
+/// Adds a connection to a project of its own and pairs a program with that project.
+async fn paired_with(h: &Harness, reads: AgentReads) -> (ConnectionId, Arc<Client>) {
+    h.connector.add("db.test:5432", FakeDb::new("db.test:5432"));
+    let ask = async |request| {
+        let envelope = SetupRequestEnvelope {
+            protocol: PROTOCOL_VERSION,
+            request_id: "setup-1".into(),
+            request,
+        };
+        match h.setup.handle(envelope).await.outcome {
+            SetupOutcome::Ok { response } => *response,
+            SetupOutcome::Error { error } => panic!("{error:?}"),
+        }
+    };
+    let made = ask(SetupRequest::CreateProject {
+        name: "Mine".into(),
+    })
+    .await;
+    let SetupResponse::CreateProject { project } = made else {
+        panic!("{made:?}")
+    };
+    let saved = ask(SetupRequest::SaveDraft {
+        draft: ConnectionDraft {
+            connection_id: None,
+            project_id: Some(project.id.clone()),
+            base_revision: None,
+            name: "Shop".into(),
+            environment: Environment::Local,
+            endpoint: DraftEndpoint::Mysql {
+                server: DraftServer {
+                    host: "db.test".into(),
+                    port: 5432,
+                    database: "main".into(),
+                    schema: None,
+                    user: "reader".into(),
+                    change_user: None,
+                    tls: DraftTls::Verify { ca_file: None },
+                    ssh: None,
+                },
+            },
+            agent_reads: reads,
+            restricted_columns: vec![],
+        },
+        secrets: DraftSecrets {
+            password: SecretChange::Keep,
+            change_password: SecretChange::Keep,
+            ssh_passphrase: SecretChange::Keep,
+        },
+        accept_database: None,
+        keep_secrets_for_session_only: false,
+        create_accounts: false,
+    })
+    .await;
+    let SetupResponse::SaveDraft { connection, .. } = saved else {
+        panic!("{saved:?}")
+    };
+    let client = try_pair(h, project.id.as_str(), "T3 Code").await.unwrap();
+    let client = connect(&ticket_of(&client)).await.unwrap();
+    (connection.id, client)
+}
+
+#[tokio::test]
+async fn a_program_is_asked_about_where_agents_are_not() {
+    let mut h = Harness::new().await;
+    let (connection, client) = paired_with(&h, AgentReads::WithoutAsking).await;
+    let sql = "select id, name from events";
+    let (_, grant) = allowed(&mut h, &client, run_call(connection.as_str(), sql)).await;
+    assert_eq!(h.confirm.prompt_count(), 1);
+    assert_eq!(grant.tables.len(), 1, "and only for the table it named");
+}
+
+#[tokio::test]
+async fn a_program_cannot_use_a_connection_closed_to_agents() {
+    let h = Harness::new().await;
+    let (connection, client) = paired_with(&h, AgentReads::Never).await;
+    let call = run_call(connection.as_str(), "select id, name from events");
+    let error = client.call(call).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(h.confirm.prompt_count(), 0);
+    let targets = client.call(ToolCall::ListTargets {}).await.unwrap();
+    assert!(!targets.text.contains("Shop"), "{}", targets.text);
 }

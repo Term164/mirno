@@ -3,7 +3,8 @@
 //! `docs/changes.md` describes the whole way. Every step has a module here:
 //!
 //! - [`draft`]: a change is written down. Nothing runs.
-//! - [`edits`]: cells edited in a result are written down as one change. Nothing runs.
+//! - [`edits`]: cells edited in a result, a new row or deleted rows are written down as one change.
+//!   Nothing runs.
 //! - [`preview`]: its rows and values are read and fixed.
 //! - [`approve`]: a person approves exactly those, once, in a native dialog.
 //! - [`apply`]: they are written, with the way back kept before the commit.
@@ -13,11 +14,13 @@
 //! - [`outcome`] and [`revert`]: what a person can do with a receipt.
 //! - [`restart`]: what the last run left open.
 //!
-//! [`states`] says what may happen to a change in each of its states.
+//! [`allowed`] says which kinds of change a connection takes, and [`states`] what may happen to a
+//! change in each of its states.
 //!
 //! [`ReviewSession`] is what a window labelled `review` gets. It can look at a change and ask for
 //! the approval. It is not reachable from [`crate::ClientSession`], and no agent tool leads here.
 
+mod allowed;
 mod apply;
 mod approve;
 mod draft;
@@ -32,6 +35,7 @@ mod session;
 mod states;
 mod words;
 
+pub(crate) use apply::write_rights;
 pub use session::ReviewSession;
 pub(crate) use states::{Step, after};
 
@@ -61,6 +65,7 @@ pub(crate) struct Preview {
     pub rt: Arc<ConnRuntime>,
     pub identity: ServerIdentity,
     pub set: ChangeSet,
+    pub warnings: Vec<String>,
     pub reverts: Option<ReceiptId>,
     pub expires_at: DateTime<Utc>,
 }
@@ -158,11 +163,6 @@ impl ChangesState {
 
     pub(crate) fn end_preview(&self, proposal: &ProposalId) {
         self.looks.guard().remove(proposal);
-    }
-
-    /// Ends the previews that would take back this change, because they hold what it wrote.
-    fn end_reverts_of(&self, receipt: &ReceiptId) -> Vec<ProposalId> {
-        self.end_where(|preview| preview.reverts.as_ref() == Some(receipt))
     }
 
     fn end_where(&self, over: impl Fn(&Preview) -> bool) -> Vec<ProposalId> {

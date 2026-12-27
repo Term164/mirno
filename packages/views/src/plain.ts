@@ -3,22 +3,33 @@
  * A pure helper belongs here when nothing it imports is a component; the index re-exports this file.
  */
 
-export { buildChartModel, type ChartBuild, type ChartModel, type ChartSeries } from "./chart/model";
 export {
+  CHART_NEEDS,
+  buildChartModel,
+  type ChartBuild,
+  type ChartModel,
+  type ChartSeries,
+  type SeriesModel,
+} from "./chart/model";
+export {
+  isMonoColumn,
   displayCell,
   formatBytes,
   formatCount,
   signedNumber,
   isNumericType,
   alignmentFor,
+  counted,
+  pluralRows,
   type CellDisplay,
 } from "./format/cell";
-export { formatCountdown, formatDuration, formatUtc } from "./format/time";
+export { formatCountdown, formatDuration, formatElapsed, formatUtc } from "./format/time";
 export { inert } from "./format/inert";
 export { trackPointer, type PointerTrack } from "./drag";
 export { isComposing, nextIndex, type ListKey, type ListNavigation } from "./keys";
 export { roving, type RovingOptions } from "./roving";
 export { seriesStyle, type SeriesColour, type SeriesMarker, type SeriesStyle } from "./chart/style";
+export { valueAxis, type ValueAxis } from "./chart/ticks";
 export { ColumnTypeScanner, ScannedColumns } from "./format/infer";
 export {
   presentTarget,
@@ -29,11 +40,12 @@ export {
 } from "./format/target";
 export { quoteIdentifier } from "./sql/quote";
 export {
+  actionWords,
   approveLabel,
-  changeVerb,
+  changedRows,
+  filledInSentence,
   recoverySentence,
   reviewHeading,
-  pluralRows,
   daysInWords,
 } from "./format/review";
 export { receiptCopy } from "./format/receipt";

@@ -63,6 +63,8 @@ pub(in crate::net) struct Spec {
     pub(in crate::net) allowed_ports: Vec<u16>,
     /// Close the whole connection abruptly after this many bytes went back to the client.
     pub(in crate::net) cut_after: Option<usize>,
+    /// Hang up on every connection after this many.
+    pub(in crate::net) serve_only: Option<usize>,
     /// Wait this long before answering a public key offer.
     pub(in crate::net) login_delay: Duration,
 }
@@ -104,7 +106,10 @@ impl SshServer {
                     let Ok((socket, _)) = listener.accept().await else {
                         return;
                     };
-                    stats.connections.fetch_add(1, Ordering::SeqCst);
+                    let before = stats.connections.fetch_add(1, Ordering::SeqCst);
+                    if shared.serve_only.is_some_and(|most| before >= most) {
+                        continue;
+                    }
                     let kill = Arc::new(Notify::new());
                     let handler = TestHandler {
                         spec: Arc::clone(&shared),
@@ -310,6 +315,8 @@ async fn bridge(
 /// A TCP server that accepts and never says a word, or says only the SSH banner.
 pub(in crate::net) struct SilentServer {
     pub(in crate::net) port: u16,
+    /// Connections that the other side has closed.
+    pub(in crate::net) closed: Arc<AtomicUsize>,
     task: JoinHandle<()>,
 }
 
@@ -323,16 +330,21 @@ impl SilentServer {
     pub(in crate::net) async fn start(banner: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let port = listener.local_addr().expect("an address").port();
+        let closed = Arc::new(AtomicUsize::new(0));
+        let ended = Arc::clone(&closed);
         let task = tokio::spawn(async move {
-            let mut held = Vec::new();
             while let Ok((mut socket, _)) = listener.accept().await {
-                if banner {
-                    let _ = socket.write_all(b"SSH-2.0-silent\r\n").await;
-                }
-                held.push(socket);
+                let ended = Arc::clone(&ended);
+                tokio::spawn(async move {
+                    if banner {
+                        let _ = socket.write_all(b"SSH-2.0-silent\r\n").await;
+                    }
+                    let _ = tokio::io::copy(&mut socket, &mut tokio::io::sink()).await;
+                    ended.fetch_add(1, Ordering::SeqCst);
+                });
             }
         });
-        Self { port, task }
+        Self { port, closed, task }
     }
 }
 

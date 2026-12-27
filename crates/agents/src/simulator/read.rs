@@ -1,7 +1,8 @@
 //! Reads figures out of the views a tool host returned. Nothing here invents a value.
 
 use mirno_contracts::{
-    CatalogTable, Cell, ResultColumn, ResultId, ResultSummary, ToolOutput, ToolTarget, ToolView,
+    CatalogTable, Cell, ExplainPlan, ResultColumn, ResultId, ResultSummary, ToolOutput, ToolTarget,
+    ToolView,
 };
 
 /// A result with the rows the host handed back.
@@ -55,6 +56,14 @@ pub fn result(output: &ToolOutput) -> Option<ResultData<'_>> {
 pub fn tables(output: &ToolOutput) -> Option<&[CatalogTable]> {
     match output.view.as_ref()? {
         ToolView::Tables { tables, .. } => Some(tables),
+        _ => None,
+    }
+}
+
+#[must_use]
+pub fn plan(output: &ToolOutput) -> Option<&ExplainPlan> {
+    match output.view.as_ref()? {
+        ToolView::Plan { plan } => Some(plan),
         _ => None,
     }
 }

@@ -120,6 +120,7 @@ async fn a_save_says_whether_the_identity_was_kept_or_will_be_learned_again() {
                 secrets: keep(),
                 accept_database: None,
                 keep_secrets_for_session_only: false,
+                create_accounts: false,
             },
         )
         .await
@@ -144,6 +145,7 @@ async fn a_save_says_whether_the_identity_was_kept_or_will_be_learned_again() {
                 secrets: password("x"),
                 accept_database: None,
                 keep_secrets_for_session_only: false,
+                create_accounts: false,
             },
         )
         .await
@@ -227,6 +229,7 @@ async fn accepting_another_database_binds_to_the_one_the_report_showed() {
             secrets: keep(),
             accept_database: Some(shown.clone()),
             keep_secrets_for_session_only: false,
+            create_accounts: false,
         },
     )
     .await

@@ -131,8 +131,18 @@ impl Db<'_> {
         )
     }
 
+    /// Whether anything was said in a thread yet.
+    pub fn has_messages(&self, thread: &ThreadId) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE thread_id = ?1)",
+            [thread.as_str()],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn list_messages(&self, thread: &ThreadId) -> Result<Vec<Message>, StoreError> {
-        self.query(
+        self.query_readable(
+            "messages",
             &format!("{MESSAGE_SELECT} WHERE thread_id = ?1 ORDER BY seq"),
             [thread.as_str()],
             message,
@@ -152,6 +162,9 @@ fn thread(r: &Row<'_>) -> Result<ThreadSummary, StoreError> {
     })
 }
 
+const UNREADABLE_MESSAGE: &str =
+    "This message was written by another version of Mirno and cannot be shown here.";
+
 const MESSAGE_SELECT: &str = "SELECT id, thread_id, role, author, target_json, mirno_open('messages.parts_json', id, parts_json) AS parts_json, created_at, provider_id FROM messages";
 
 fn message(r: &Row<'_>) -> Result<Message, StoreError> {
@@ -162,7 +175,13 @@ fn message(r: &Row<'_>) -> Result<Message, StoreError> {
         provider_id: r.get("provider_id")?,
         author: r.get("author")?,
         target: unjson(&r.get::<_, String>("target_json")?)?,
-        parts: unjson(&r.get::<_, String>("parts_json")?)?,
+        parts: match unjson(&r.get::<_, String>("parts_json")?) {
+            // Its place in the conversation stays, and says why it is empty.
+            Err(StoreError::Unreadable) => vec![MessagePart::Notice {
+                text: UNREADABLE_MESSAGE.to_owned(),
+            }],
+            parts => parts?,
+        },
         created_at: r.get("created_at")?,
     })
 }

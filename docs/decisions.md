@@ -4,14 +4,22 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 
 ## Product and process
 
-- Source under MIT. Official signed binaries: free for personal use, paid for commercial use, with a perpetual fallback licence. Around €49 per commercial developer per year is a working figure only. No feature gates, accounts or AI credits.
+- Source under MIT. Official signed binaries: free for personal use, paid for commercial use, with a perpetual fallback licence. No feature gates, accounts or AI credits.
   Why: Owner's choice, following Yaak. No licence check ships before owner and legal review. (2026-12-22)
+- The official build of 0.1.0 is under the MIT licence, for work as well. The providers' terms were not reviewed before it.
+  Why: The owner wants people to download Mirno and not build it, and decided so knowing both. Later versions can have other terms, this one keeps its own. The README and the changelog say so from the start, because a price that comes as a surprise costs trust. (2026-12-27)
 - What ships from others is under a licence listed in `config/licenses.json`. A check asks Cargo and Vite what ships and writes the notices from it. See [`docs/licenses.md`](licenses.md).
   Why: An update can bring a new licence in unnoticed, and a list written by hand is wrong after the next one. A script of our own reads Rust and JavaScript together and needs no other tool. (2026-12-24)
 - The app names only the licence of the source code. It says nothing about official builds.
   Why: Their terms are not final. The About page already stated one of them. (2026-12-24)
 - Development identifier `local.mirno.desktop`.
   Why: Signing identity and domain are not confirmed. (2026-12-22)
+- An installed Mirno is `dev.mirno.desktop`, with a data folder and credentials of its own.
+  Why: The domain is the owner's now. macOS asks for a password before one program reads what another one wrote to the Keychain, and a build for development is another program after every change. (2026-12-27)
+- A release build has no sample projects and no simulated agent.
+  Why: They are for development. Someone who installs Mirno gets the sample shop, when they ask for it. (2026-12-27)
+- The download is made and checked by one script, `scripts/build-release.mjs`. macOS 14 is the oldest version it opens on.
+  Why: A build can succeed and still be refused on another computer, or name folders of the person who built it. Older versions of macOS were never tried, and 14 has not been either. (2026-12-27)
 - There is no `changes` crate. Previewing, approving and undoing a change is the module `changes` in `mirno-core`.
   Why: The brief lists a crate. Every step needs the store, the audit log and the connection of the service, so a crate of its own would only have passed them through. What can be judged without them is in `mirno-policy` and the drivers. (2026-12-23)
 - No ESLint.
@@ -81,8 +89,12 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
 - A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.
   Why: The card had a mode for approving, although a renderer must never approve. In the review window its button asks for the system dialog. (2026-12-23)
-- A change that a person just asked for opens its review at once. Its tab says where it stands and shows no second preview, and the review window closes after a change was saved.
-  Why: The same rows stood in the tab, in the review window and in the system dialog. The brief asks for the last two: a separate review and a native confirmation. (2026-12-24)
+- A change that a person just asked for opens its review at once. Its tab says where it stands, and the review window closes after a change was saved.
+  Why: The brief asks for a separate review and a native confirmation, not for a third question in the tab. (2026-12-24)
+- Only production has the review window, and a connection without an environment counts as production. Elsewhere the rows are read and the system dialog asks at once. The service decides this from the environment, and a host whose dialog shows nothing keeps the window everywhere.
+  Why: The owner found the window too much for Local. The dialog shows the rows itself and stays the only approval, so nothing that a web page can reach has grown. (2026-12-24)
+- The tab of a change shows the old and new values first, for the first rows. The SQL is folded away, and copies are in a menu. Before the first preview nobody has read the old values, so the tab shows the SQL instead.
+  Why: What changes is the one thing a person wants to know there. This replaces a tab without any values, which left only SQL and seven buttons. (2026-12-24)
 
 ## Database drivers
 
@@ -98,6 +110,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: A laptop that slept must not show an error for the first query, and rights that were taken away must not live on in a pooled session. (2026-12-22)
 - A save keeps the learned database identity unless the endpoint changed (file, engine, host, port, database, schema, SSH host or port) or the person accepted a different database. The answer says `same` or `willBeLearned`.
   Why: A new environment, password or restricted column is not a new server. Wiping the identity on every revision would silently trust whatever answers next. (2026-12-22)
+- What is kept of a SQLite file is its path, its number, the time it was made and its application id. The number of the disk counts only while a connection is open, or when the system gives no time.
+  Why: macOS gives a disk another number at each start, so after a restart every SQLite database was refused. The owner's test found it. A deleted file's number is used again, and the time it was made tells the two apart. (2026-12-26)
 - A save that accepts another database carries the `identityToken` of the report that showed it, and the service stores that value as the database the connection expects.
   Why: A flag only forgot the old database, so whichever database answered next was learned. The token binds the acceptance to what the person was shown. (2026-12-22)
 - The names of SQLite functions a read may call come from one list, in `crates/policy`. What only the engine allows, or only the policy, is named beside it with the reason.
@@ -108,6 +122,14 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: Two databases on one server looked the same, so moving a connection from one to the other went unnoticed. (2026-12-22)
 - A person can read with an account that could do more. Only agents and paired programs need one that can only read.
   Why: The session is read-only on the server either way. The window blocked these runs from before servers were supported, while the setup window said that they work. (2026-12-24)
+- Reaching a server, the SSH login and the login to the database each have a time limit of their own, and a connection as a whole has their sum. The limits are in the driver, in `net/limits.rs` and `limits.rs`, and not in `config/defaults.json`.
+  Why: One limit for all of it ended slow SSH logins and named the wrong part. The numbers belong to a protocol and carry their reason beside them. What a person can notice as a rule of the app stays in the config file. (2026-12-25)
+- Every address of a host name is tried. The next one starts beside the first after a short silence.
+  Why: A name such as `localhost` often has an IPv6 and an IPv4 address, and the server listens on one of them. (2026-12-25)
+- Streams to one server share one SSH login, and a cancel uses the login that is open.
+  Why: A second login took as long as the first, so a cancel came late, and some hosts allow only a few at once. (2026-12-25)
+- A table of the index says that it has a restricted column, also when the database does not list that column. Statements that Mirno writes then name the columns they read. An agent does not hear of a column it cannot see.
+  Why: MySQL leaves a column out of the list when the account has no right to it. Mirno took the list for complete, asked for every column, and the server refused the whole statement. (2026-12-27)
 
 ## Changing data
 
@@ -173,6 +195,14 @@ How it works is in [Changing data](changes.md).
   Why: A dialog cannot be taken off the screen by Mirno. Two of them could be mixed up, and a late press would otherwise look like an approval. (2026-12-24)
 - Changes are offered only on the server versions they were tested on, PostgreSQL 18 and MySQL 8.4. Every other accepted version only reads and says why. A version is added to `CHANGE_VERSIONS` of its driver after the server tests passed on it.
   Why: The brief wants no untested way to write to production. The price is that a way back cannot be used after the server was upgraded to a version that was not tested. (2026-12-24)
+- A row that a conflict showed is let go after the same days as the way back of a change.
+  Why: It holds old values of the table. Nobody needs them for longer than the change itself. (2026-12-25)
+- A change is not reverted once one of its columns is restricted.
+  Why: The review of the revert would show the values that nobody may see any more. (2026-12-25)
+- SQLite runs an update as `UPDATE OR ABORT`, whatever the table says about conflicts.
+  Why: A table with `ON CONFLICT REPLACE` deleted another row to make room, and nobody had reviewed that. (2026-12-25)
+- A date that MySQL fills in for a new row follows the time zone of the server.
+  Why: The preview compared it in the zone of the session, so a correct row was taken for a changed one. (2026-12-25)
 
 ## Adding a connection
 
@@ -186,10 +216,42 @@ How it works is in [Changing data](changes.md).
   Why: The secret may be fine. Saying it is gone would make people retype it, and saving with a new one could replace a good one. (2026-12-22)
 - Check connects for real as the metadata role and reports step by step. It stops before login when an SSH host key is unknown or changed and shows its fingerprint. Failures are told apart as SSH, certificate, login, database or connection by the category the driver sets where the error is made, never by reading its message.
   Why: People fix a certificate, a password and a firewall differently, and trusting a host key on first sight is a decision only the person can make. (2026-12-22)
-- For PostgreSQL and MySQL the check also returns a script a database administrator can run to create a read-only account. Mirno never runs it. The password is a placeholder that is not valid SQL until replaced, and restricted columns become column-level grants. If the catalog cannot be read, no script is given.
+- For PostgreSQL and MySQL the check also returns a script a database administrator can run to create a read-only account. Mirno never runs that script. The password is a placeholder that is not valid SQL until replaced, and restricted columns become column-level grants. If the catalog cannot be read, no script is given.
   Why: The account is what really limits an agent, so Mirno helps people create the right one without ever holding an administrator login. (2026-12-22)
 - A name that is taken is `NAME_TAKEN`. `CONFLICT` means only that what the person looked at has changed.
   Why: The window offered to discard input and reload for both, which is wrong for a name. (2026-12-22)
+- The credential store is needed only for a secret that is written to it. One that has to go is removed at once if the store is open, and otherwise at the next start, also when its connection was removed in the meantime.
+  Why: A locked store kept people from clearing a password or replacing it for the session, which are the two ways out of a locked store. (2026-12-25)
+- The engine of a saved connection cannot change. The service refuses it, and so does a connection URL in the window.
+  Why: What Mirno learned about the database, its access and its history belong to that engine. (2026-12-25)
+- A check counts for the environment too, not only for the address and the account.
+  Why: An account for changes may add and delete rows on Local only, so the same account can fit one environment and not another. (2026-12-25)
+- The window and the service read the same cases for what a field accepts, in `tests/shared/input-rules.json` and `tests/shared/hidden-characters.json`.
+  Why: The window had a shorter list of hidden characters and knew fewer spellings of this computer. Two lists written by hand drift apart. (2026-12-25)
+- A new connection is made in three steps: connect, say what the database is, decide what agents may do. A stored one is edited on one page.
+  Why: The owner found the questions about access on a local database needless and wanted that decided when the connection is added. One long form asked for everything at once. (2026-12-25)
+- The first step connects before it goes on. After a failed check the person can go on without.
+  Why: A wrong password is easiest to fix where it was typed, and the third step needs the names of the columns. A server that is off must not stop anyone from saving its address. (2026-12-25)
+- The first step has a button that only tests the connection. How it ended stands beside the buttons, and going on after a good test does not connect again.
+  Why: The owner wants to see that a connection works before going on. The form is longer than the window, so an answer at its end is out of sight. (2026-12-26)
+- The form asks how to reach the server first: address, password, SSH tunnel, encryption. The account for changes comes last.
+  Why: A tunnel decides whether anything connects at all. The second account is for later. (2026-12-26)
+- Enter presses the main button of each step and of each welcome screen, also from a choice. It never answers a question for the person, and a key that is held down counts once. Buttons, the script and the column search keep Enter for themselves.
+  Why: The owner expects to go through with Enter alone. The steps open on a choice, where Enter did nothing. What agents may do starts at the answer that asks first, so a press too many opens nothing. (2026-12-26)
+- What a database is has no answer chosen in advance. A test copy counts as a production dump until the person says it holds no production data.
+  Why: The answer decides the rules. A wrong guess to the safe side costs a question, and one to the other side costs data. (2026-12-25)
+- Columns to hide are ticked in a list of what the check found, and names like `password_hash` are ticked already for a new connection. The words are in `config/defaults.json`.
+  Why: A name typed by hand can be misspelled, and then hides nothing without a word. (2026-12-25)
+- Outside Production, Mirno creates the two accounts itself when a connection is saved, with the login the person typed. It uses that login once and never keeps it. Where the rules of Production hold, the script stays the only way, and the service refuses anything else.
+  Why: With the login people have for their own database, every agent was refused until someone ran a script. The owner found that too much setup. Agents still get an account that can only read, so no rule was relaxed. (2026-12-26)
+- The passwords are random and go to the credential store only. PostgreSQL gets a verifier in place of the password. Without the store no account is created.
+  Why: A password that is kept for one session would leave an account behind that nobody can use. (2026-12-26)
+- Accounts that Mirno made are replaced when they are made again, and removed when the save fails. Accounts of other people are never changed. Removing a connection leaves its accounts on the server.
+  Why: By then Mirno no longer has a login that could remove them. The names carry an ending of their own, so two connections never share one. (2026-12-26)
+- A database on this computer needs no system dialog, neither to let agents read without asking nor to create accounts. Another computer's server does, and so does everything behind an SSH tunnel.
+  Why: The person has just answered the same question in the window, and the owner found the second one too much. An address that belongs to a tunnel does not say where the database is. (2026-12-26)
+- When the certificate of a server on this computer is not trusted, the test offers to connect without encryption. It is never chosen for the person.
+  Why: Local servers make certificates that nobody signed, and the way out was further down in the form. (2026-12-26)
 
 ## What Mirno stores
 
@@ -230,6 +292,14 @@ How it works is in [Changing data](changes.md).
   Why: Each needs to know where its own settings are, and nothing about the other. (2026-12-23)
 - A model that an agent does not list any more is refused before anything is sent.
   Why: The answer came from another model without a word. (2026-12-23)
+- The models and their thinking levels come from the programs. The settings hold none.
+  Why: The list for Claude Code in the settings lacked a model that Claude Code offered. (2026-12-25)
+- Agent, model and thinking level are chosen in one list at the message field. It shows the first few models of each program and folds the others.
+  Why: Two bare dropdowns showed names such as "default". The programs list up to 14 models, with the current ones first. (2026-12-25)
+- A model takes one row in that list, and its description is a hint. The models a person used last stay among the few that show.
+  Why: With two lines for each, the owner had to scroll to the models they use most. (2026-12-25)
+- A thinking level is kept as the word the program uses. Mirno shows it with a capital letter, or with the name in `agents.effortNames`.
+  Why: Codex says that its levels are open. A fixed set would hide a new one. (2026-12-25)
 - One connection, or one answer of Codex, may have `link.callsWaitingMax` calls open. A call counts until its answer is written, and a refusal is written before the next call is read.
   Why: A program that never reads its answers would otherwise fill the app's memory. (2026-12-23)
 - A provider can name the questions it is made for. The window suggests those first.
@@ -297,6 +367,8 @@ How it works is in [Changing data](changes.md).
   Why: Each window had its own copy and they had drifted apart. A component's own style wins without a stronger selector. Colour alone does not show that a button is unavailable. (2026-12-22)
 - What an event brings while a list is being fetched is laid over the answer.
   Why: The answer can be older than the event, and a saved change went back to waiting for review. (2026-12-24)
+- A cell opens a list only when the definition of its table lists the values: a boolean, an enum, or a check that is nothing but a list. Everything else stays a field. The list comes from the service, and the database still decides at the preview.
+  Why: A list that was read wrongly would keep a person from a value that the database takes. Values that happen to be in the rows say nothing about what is allowed. (2026-12-24)
 - The open cell editor is in a second row with the number of the row it edits.
   Why: A table for screen readers may hold only rows. The editor lay beside them, outside any cell. (2026-12-24)
 - Results have a minimum height, and a short window scrolls the editor and the results together.
@@ -305,6 +377,76 @@ How it works is in [Changing data](changes.md).
   Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
 - One click on a table in the Explorer reads its first rows. The arrow opens its columns, and a button its structure.
   Why: That is what a person expects of a list of tables. The read is bounded and cannot change anything, like any other. (2026-12-24)
+- The Explorer lists functions, types and sequences in groups below the tables, and only where the database has them. The code of a view, a function or a trigger is read when a person opens it, and is not kept.
+  Why: Code can be long and can hold secrets. Mirno shows it and never runs it from there. (2026-12-24)
+- An agent sees the names and arguments of functions, never their code, and no check rules.
+  Why: Both can contain values. What an agent needs to write a query is the definition of a table. (2026-12-24)
+- The relationship map has its own small layout instead of a graph library. A table stands left of the ones it points at, and tables without a foreign key stand below. At most 60 are drawn, and those with the most connections stay.
+  Why: Foreign keys of real schemas are mostly layers. A library would cost more than the rest of the window for a better drawing of the few that are not. (2026-12-24)
+- A map is drawn only from foreign keys. The list beside it says the same in words.
+  Why: A guess from column names would look like a fact. (2026-12-24)
+- A click on a table keeps it and the tables next to it. Another click walks on, **Back** takes a step back, and **Show all tables** brings the rest at the size it had. **Show rows** and **Structure** stand above the map for the table it is about.
+  Why: The owner could not follow one table among 60. A click used to open the structure, which the Explorer does as well. (2026-12-26)
+- A table opened from the Explorer shows its rows, with the SQL on one line above them. **Edit SQL** opens the editor. So does a result opened from a conversation, with its parameters below that line. A tab a person writes in still shows SQL and result together.
+  Why: The owner found that too much asked for attention at once. Someone who clicks a table wants its rows, and someone who opens an answer wants the answer. This departs from "Show SQL and results together by default" in section 03 of the design language, for these two cases. (2026-12-24)
+- The window starts as a conversation, with one question field in it. The tabs of SQL and data come to the middle when somebody opens one, and the conversation moves to a column beside them. **Show only the conversation** and **Tabs** go back and forth.
+  Why: The owner wants the agent to be the main thing in Mirno. Section 03 of the design language has the tabs in the middle and the conversation at the side, always. (2026-12-24)
+- A result of the agent is a card in the conversation, with its database, its number of rows, its time, and its first rows or its chart. It waits there until somebody presses **Open**.
+  Why: The answer belongs where the question was asked. Data that opened by itself would take the window from a person who is reading or writing. (2026-12-24)
+- The card shows the version of the result its message names, read from the same place as the tab. It draws nothing while that version is in front.
+  Why: A copy could differ from what ran. The same chart twice side by side only distracts. (2026-12-24)
+- The **Chart** tab asks an agent. One button leaves the choice to it, a few name what the columns allow, and a field takes the person's own words. The form is folded away below, and stands alone when no agent can be asked.
+  Why: The owner wants the agent to do the work and the person to check it. The form made a person do the agent's part. (2026-12-24)
+- What the agent prepares stands in the tab it was asked from, and the conversation does not open for it. While the conversation is open beside it, only the chart stands in the tab, and the words and the question about access stand in the conversation.
+  Why: The answer belongs where the question was asked, and nothing is said or asked twice. (2026-12-24)
+- The agent draws from its own query, in a tab of its own. It cannot change the chart of a person's tab.
+  Why: An agent may use only results it made, and a chart mostly needs a query of its own shape. (2026-12-24)
+- The agent comes first in six more places: a query that failed, an empty SQL tab, rows to change, a plan, the structure of a table, and a change to review. Each has a button or two and one field for the person's own words. Everything can still be done by hand, and stands alone when no agent can be asked.
+  Why: The owner wants the agent to do nine tenths of the work, and the person to check and approve. (2026-12-24)
+- Such a button sends the one thing it stands beside: the statement with its values and its error, the name of the table, or the SQL of the change. The line below the button says so. It needs no grant and gives none, so whatever the agent reads after that is checked as always.
+  Why: Pressing the button is the person sharing that text. The agent would otherwise ask for access to words the person has just sent it. (2026-12-24)
+- SQL that names a restricted column is not sent, and neither is an error, or a label or value of a parameter, that names one. The check is a search for the word, also in comments. An attached tab whose parameters name one goes along without its SQL.
+  Why: A statement that does not parse cannot be judged in any other way. Refusing one too many costs less than a name that got out. (2026-12-24)
+- A corrected query runs in a tab of the agent. It comes into the person's editor only with **Run it here**, in the place of the statement that failed. If that was edited in the meantime, it goes below.
+  Why: The text in the editor belongs to the person. (2026-12-24)
+- What the agent says about a change stands below its buttons. It approves nothing, and it is told not to call a change safe.
+  Why: An answer that grows must not move a button that decides. Advice that sounds like an approval would take the place of looking. (2026-12-24)
+- A new run puts away what the agent said about the last one. It stays in its thread.
+  Why: Advice about an older statement would stand beside the new result. (2026-12-24)
+- In a tab, an answer shows the drafted change or the last result, and words alone where an explanation was asked for. What the agent looked up on its way stays in the conversation, and its tabs close when the answer ends, unless the person looked at them. Notes about access that a local database gives by itself stand below the answer, once.
+  Why: The real Claude Code looks around before it answers. Five questions left nine tabs open, and the lookups pushed the answer out of sight. (2026-12-24)
+- A question about the rows of one table takes the name of the table along with the tab.
+  Why: `SELECT *` reads the restricted column too, so the SQL of the tab is held back. The agent then did not know which table the person was looking at. (2026-12-24)
+- The request for access folds its columns into one line, which says how many it includes.
+  Why: With 27 columns, Deny and Allow were out of sight below the list. (2026-12-24)
+- On a connection marked Local, an agent asks once in a conversation. The yes covers the definitions and read-only queries on every table, and ends with the grant, after `grants.defaultTtlSeconds`. The card and the system dialog both say so. Restricted columns stay closed, changes need their review, paired programs are asked as before, and so is every other environment.
+  Why: The real Claude Code asked three times in one short conversation about a local database. The owner chose one question. A paired program has no conversation, and Mirno cannot see where it sends what it reads. (2026-12-24)
+- The person can let agents in Mirno read a connection without asking. It is offered only on a connection marked Local and holds until it is changed. When the database is not on this computer, a system dialog confirms it once. The dialog comes again when the address changes, another database is accepted or a hidden column is shown. Connections that exist keep asking.
+  Why: The owner did not want the question on local databases. Rows leave the computer without another question, so the window alone cannot turn it on, and a yes for one database is no yes for another. (2026-12-25)
+- That choice answers the question with a grant and does not go around it. Paired programs ask as before.
+  Why: Everything that reads already checks grants, so there is no second path. Mirno cannot see where a program sends what it reads. (2026-12-25)
+- A connection can be closed to agents and programs. They do not see it in the list, and a call that names it is refused.
+  Why: Until now the person could only say no each time. (2026-12-25)
+- The rows of a table are drawn in a layer that cannot make its pane scroll.
+  Why: In a pane that is a part of a pixel smaller than measured, the scrollbars came and went without end, and the page stopped following. (2026-12-24)
+- The buttons are made from the columns and from the rows that are loaded. They never name a restricted column, or one whose name could be read as a sentence.
+  Why: The words on the button go to the agent as the person's own. (2026-12-24)
+- An attached tab tells the agent the types of its columns and its SQL. An agent that sends data off the device gets the SQL only if it may already read every row the SQL reads. SQL that names a restricted column, or is longer than 8,000 characters, never goes along. The agent is told that it is missing.
+  Why: Without the SQL the agent has to guess what the person looks at. But SQL can hold values, so it is treated like rows. (2026-12-24)
+- Without an agent that can be asked, the window starts on the tables and SQL.
+  Why: Mirno has to work without an agent, and an empty conversation nobody can use is a dead end. (2026-12-24)
+- Beside a table the conversation stays closed until **Ask** opens it. A first question takes the tab in front along, and that can be taken off before sending. Once a person has opened or closed the pane, that decides.
+  Why: Someone who clicks a table wants its rows. (2026-12-24)
+- Who answers and what leaves the device stand at the question field.
+  Why: That is where a person decides to send something. At the top of the pane it was read once and then overlooked. (2026-12-24)
+- Each region says a fact once, at the control it matters for. A shortcut is named in the menu or the tooltip of its command, and help comes when somebody turns to the thing it helps with.
+  Why: The database was named some eleven times in one window, and lines of help stayed long after they were read. The name stays where something can go wrong: in the title bar, on the tab, on Run, and at the message to the agent. (2026-12-24)
+- Only the main button of a region is filled. A chosen tab has ink and a grey line.
+  Why: When everything has the colour, nothing stands out. Targets keep their tones, because those are a warning. (2026-12-24)
+- The number of rows is written above the grid only when some are missing or filtered out.
+  Why: The line with **Table** and **Chart** has the count. A second time, only a difference is news. (2026-12-24)
+- Where a result came from is behind **Details**, beside its number of rows: when it ran, on which database, its version, who asked and the note of the agent. Three things show without it: that the SQL was edited since, a date when the rows are not from today, and rows that were cut off.
+  Why: The owner found the line below each result strange. It was always there, and it mostly said what the window says already. (2026-12-24)
 - Tabs keep their width and the strip scrolls.
   Why: A tab always has to show its name and the database it is on. Squeezed tabs cut both. (2026-12-24)
 - A result of an agent never comes to the front. Its tab is marked as new until somebody looks at it.
@@ -329,8 +471,8 @@ How it works is in [Changing data](changes.md).
   Why: The window has no right to write files. A save dialog needs a command in the host. (2026-12-24)
 - Rows are saved as a file by the service, from the rows it kept. A window names a result and a format. The person names the file in a system dialog, and the window is told its name without the folder.
   Why: The window keeps having no right to write files, and it cannot put anything else in one. (2026-12-24)
-- CSV has two kinds: with every value as it is, and for spreadsheets with an apostrophe before text that could run as a formula. JSON keeps every digit of a number.
-  Why: One file cannot be both exact and safe to open in a spreadsheet. (2026-12-24)
+- CSV has two kinds: with every value as it is, and for spreadsheets with an apostrophe before text that could run as a formula. It also stands inside a text, after a semicolon, a bar, a tab or a line break. JSON keeps every digit of a number.
+  Why: One file cannot be both exact and safe to open in a spreadsheet. Some computers split a CSV file at the semicolon and do not see the quotes then. (2026-12-24)
 - A file is written at the chosen place itself, without a second file beside it.
   Why: The system dialog allows the one file that was picked. On a Mac another one in the same folder can make the system ask. (2026-12-24)
 - The cell in use stays in view when the grid gets smaller. Its row and its column are kept separately, and only if they were in view before.
@@ -343,14 +485,74 @@ How it works is in [Changing data](changes.md).
   Why: The window brought tabs back without telling the service, which then refused to run them. (2026-12-24)
 - Deleting a thread leaves its open tabs open.
   Why: They stayed on the screen but could not run, and were gone after a restart, with any SQL written in them. (2026-12-24)
+- There are nine kinds of chart: bars, lines, areas, stacked bars, shares of 100%, scatter, histogram, heatmap and a single number. There is no pie chart.
+  Why: The question decides the picture. Shares as bars can be compared, slices cannot. (2026-12-24)
+- A chart that would have too many categories, series or points is refused, with the limit and what to change in the query. Mirno never drops or adds up rows by itself to make a chart fit.
+  Why: A chart that hides rows without a word is wrong. Only the query says what belongs together. (2026-12-24)
+- Parts of a whole have a pattern as well as a colour, and values that do not fit inside a part are in the table and the tooltip. Negative values are never stacked.
+  Why: Colour alone does not reach everybody, and a negative part has no place in a whole. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
+- The first start is a welcome of four screens: what Mirno is, the agent, the first database, the first question. It shows once, only while there is no connection, and Help opens it again.
+  Why: A new window full of empty lists did not say where to begin. One thing at a time, with a way past each screen, and no account. (2026-12-26)
+- A question picked in the welcome goes into the message field. The person sends it.
+  Why: Sending starts the agent on the person's own account and usage. (2026-12-26)
+- The sample shop is a SQLite file that Mirno writes when a person picks it. It is Local, an agent asks before it reads, and removing the connection deletes the file.
+  Why: Someone can look around before they trust Mirno with their own data. The same rules apply to it as to any connection, so nothing learned there is wrong later. The system dialog says that the file goes. (2026-12-26)
+- The sample shop never joins a project that has a connection.
+  Why: A new question goes to the first connection of the project in front, so it would have gone to the person's own database. (2026-12-26)
+- The data of the sample shop comes from one SQL script and the date, without chance.
+  Why: The questions Mirno suggests need an answer worth seeing on every computer and every day. (2026-12-26)
+- A notification of the system says who asks for access, or that an answer is ready or failed. It comes only while no window of Mirno is in front, and never names a database, a question or a value.
+  Why: An agent can wait for a person who is in another program. A notification can show on a locked screen. (2026-12-26)
+- Rust sends the notifications with `notify-rust`, without Tauri's plugin for it.
+  Why: The plugin uses the same library, and adds a script and commands to every page. Pages have nothing to send. (2026-12-26)
+- The list of threads says "asks you" or "new" in words. "new" goes when the answer was on the screen.
+  Why: A person who asked in two threads must see which one waits, and colour alone does not reach everybody. (2026-12-26)
+- The main window opens where it was left, and always where a screen can show all of it. The place is a small file of its own beside the database.
+  Why: The window opens before the service has started, and a screen can be gone the next day. (2026-12-26)
+- Things that appear fade in, in the times of the design language, and nothing moves. They go at once.
+  Why: A fade shows what is new without making anybody wait, and a button never moves under the pointer. (2026-12-26)
+- While an agent works, one line says what it does now and for how long. A screen reader hears the step and not the seconds.
+  Why: "Working" does not tell a slow query from a stuck one. (2026-12-26)
+- A request for access never takes the focus. A shortcut goes to its answer, and starts at **Deny**.
+  Why: A person who is typing must not answer by accident. (2026-12-26)
+- SQL, names, values and timings are drawn in JetBrains Mono, which comes with Mirno. A person can choose the font of the system, another code font the system has, or one from a file, and a size for SQL. This replaces the system font that the design language names.
+  Why: The owner asked for a nicer font and a choice. One font for all code keeps the window calm. (2026-12-26)
+- A font of a person's own comes from its file. There is no field for a name.
+  Why: The Mac's web view does not show fonts that a person installed for themselves, so a name would do nothing and give no reason. (2026-12-26)
+- A font from a file must have letters of one width, and is not used for a change to review, a receipt, a request for access or in the connection window.
+  Why: Plans line up by width. A font can draw any letter as any other, and Mirno can check colours but not letters. (2026-12-26)
+- Every character is drawn as it is written. Only where SQL is typed, a person can have symbols such as != joined.
+  Why: Fonts can draw two characters as one, and a person who reviews a change must see the ones that run. (2026-12-26)
+- Every view of SQL watches the size of one hidden letter in its font, and measures its lines again when that changes.
+  Why: The editor has no event for it. Its line numbers and cursor stayed where the old font had them. (2026-12-26)
+- A database with 31 tables or more is first shown as up to 16 areas, larger where they hold more rows. A click opens an area to its tables. Foreign keys decide which tables belong together, and the first word of the name where a table has none.
+  Why: 60 boxes say nothing about 300 tables. The areas are worked out from the index alone, so they need no agent and no extra read. (2026-12-26)
+- A person can name an area. The name is kept with the table the area is known by, sealed like titles, and an area takes the name whose table it holds.
+  Why: Areas are worked out anew each time, and another table can stand for one after the database changed. (2026-12-26)
+- An agent can suggest names for areas without one. The map shows them, and nothing is kept until the person presses **Use these names**. The tool is not offered to paired programs.
+  Why: A name on the map itself is easier to judge than a list. A paired program has no map to show it on. (2026-12-26)
+- Names for areas are decided on the map alone. A conversation that holds a suggestion has **Show on the map**. A name of the person is never replaced by one, and **Undo** brings the names before back.
+  Why: The same button in the conversation replaced names that the person had typed. One place cannot disagree with itself. (2026-12-27)
+- Where the areas would need more than four rows, they are drawn small, with their name and their number of tables. An area opens at 80% or more, at its main table, and the button with the percent brings all of it into the window.
+  Why: Beside the conversation, five of 16 areas were in sight, and the tables of an area opened at 64%, too small to read. (2026-12-27)
+- The Explorer of a database with areas lists its tables by area, under the same names as the map. One button goes back to the list by name, and Mirno remembers it. The filter finds an area by its name.
+  Why: 16 rows can be read and 300 cannot. A name is worth giving when it helps each time a table is looked for. (2026-12-27)
+- A row can be followed from the grid: the arrow beside its number, the menu of a cell, or Alt+Enter. It opens as a card, with the rows that point at it on the left and the rows it belongs to on the right. A click goes on to one of those, and the way there stays above the card.
+  Why: The map shows how tables connect. A person with a question about one customer wants the rows, without writing a join. (2026-12-27)
+- To follow a row, the window sends only a result, the place of the row in it and a foreign key. The service takes the values from the rows it kept, writes the statement and runs it as a read of the person, with its own small limits.
+  Why: There is no second path to a session, and no value makes a detour through the window. (2026-12-27)
+- Rows that point here are read at once only where an index helps or the table is small, and for a limited number of tables. The others have a **Look** button and the reason.
+  Why: One click must not start a slow read of a large table on a production server. (2026-12-27)
+- A foreign key on a restricted column is not followed.
+  Why: Looking for its value would say what it is. (2026-12-27)
 
 ## The website
 
 - The website is one page, written into its file when it is built, in `apps/site`. It uses the tokens and parts of `packages/views`, and it can be read without scripts.
   Why: A page of its own would drift from the app. Files alone can be served by any host. (2026-12-24)
-- One setting, `repository.public` in `config/site.json`, turns on every link to the repository, the commands to build Mirno and the list of documents.
+- One setting, `product.repository.public` in `config/defaults.json`, turns on every link to the repository, on the site and in the app, the update check, the commands to build Mirno and the list of documents.
   Why: The repository is private until the site goes live. Links that lead nowhere must not be shown, and must not be forgotten either. (2026-12-24)
 - The site is made for Cloudflare. The repository has the headers, and nothing that publishes it.
   Why: The owner chose the host and has the domain. Publishing is a step of its own that a person takes. (2026-12-24)
@@ -395,3 +597,53 @@ How it works is in [Changing data](changes.md).
   Why: That a model gets no rows from a view depends on those programs. An update could change it. (2026-12-23)
 - The known limits are listed once, in [`docs/capabilities.md`](capabilities.md). The account scripts in [`docs/accounts.md`](accounts.md) are written by the code that shows them in the app, and a test compares the two.
   Why: A list in two places was already different in one of them, and a wrong script for rights is worse than none. (2026-12-24)
+- Sorting, filtering and paging a table from the Explorer write a new statement and run it, as a person would. The tab shows that statement, and the window reads its state back from the text.
+  Why: Sorting 100 loaded rows of a large table looked like an answer about all of them. With the state in the statement, a tab is the same after a restart, and there is no second way to read rows. (2026-12-24)
+- On PostgreSQL and MySQL that statement names the columns of a table that has a restricted one, without it.
+  Why: The account has no right to that column, so the server refused `SELECT *`, and the table could not be opened at all. SQLite masks the value. (2026-12-24)
+- Once a person edits that statement, sorting and filtering are about the loaded rows again.
+  Why: Mirno cannot add to a statement of someone else without the risk of changing its meaning. (2026-12-24)
+- A connection URL can be pasted as the host. A URL that asks for no encryption gets it only for this computer, and one that cannot be read is refused without repeating it.
+  Why: Hosting services hand out URLs. They hold a password, and a setting in one must not weaken a connection unseen. (2026-12-24)
+- A review is offered for statements that change rows, and not for those that change definitions.
+  Why: Mirno offered it for statements it could never apply, and refused after the click. (2026-12-24)
+- Rows can be added and deleted on Local connections only, with the review and the way back of an update. A Sandbox and a production dump do not count as Local.
+  Why: The brief allows wider changes for local development, and nothing wider for production before separate safety tests. For the two others it says nothing, so they stay as they were. (2026-12-24)
+- A row is deleted only when it can be put back exactly and no other row refers to it. A table with a restricted column keeps its rows.
+  Why: A way back that restores less than was there is no way back, and a cascade would delete rows that nobody reviewed. (2026-12-24)
+- What the database fills in for a new row is read back before the commit and kept as part of the change.
+  Why: The key and the time are only known then. Without them a revert, or a check after a lost answer, could not find the row. (2026-12-24)
+- The account for changes may add and delete rows only on a Local connection. Elsewhere an account that can is still refused.
+  Why: The server is the last thing that stops a mistake of Mirno, so the account gets no right that the connection cannot use. (2026-12-24)
+- On SQLite the read session allows the functions that a table calls for its defaults, such as `randomblob`. The SQL check still refuses them in a statement.
+  Why: SQLite reports them on every read of such a table, so Mirno could not open a table with `DEFAULT CURRENT_TIMESTAMP` at all. (2026-12-24)
+- A table from the Explorer reads its rows again after a change. Other results say that they are from before it.
+  Why: A row that was just added was missing from its own table. A result of someone's own SQL is evidence of that moment and is not replaced unasked. (2026-12-24)
+- While no agent can be asked, the window starts with how to get one: the command to install it, and once it is there the command to sign in. Mirno shows both to copy and runs neither.
+  Why: The screen said that no agent was ready and not what to do. An installer from the network belongs in the hands of the person, and signing in stays with the provider. (2026-12-25)
+- The command to sign in names the program with its folder.
+  Why: The installers put it in `~/.local/bin`, which an open terminal often does not search yet. (2026-12-25)
+- Mirno looks for agents again when its window comes to the front, only while it shows how to get one.
+  Why: The person was in a terminal just then. At other times the look would start programs for nothing. (2026-12-25)
+- When the chosen agent is not ready and another one is, Mirno offers the other and does not switch by itself.
+  Why: Questions and rows would go to another company without a word. (2026-12-25)
+- Mirno looks for a newer version when a person asks, or at the start once they turned that on. It installs nothing.
+  Why: Mirno is described as quiet, and GitHub sees the network address of whoever asks. A program that replaces itself needs signed builds, which do not exist yet. (2026-12-25)
+- The update check asks for the head of the page of the newest release and reads the version from the address it leads to.
+  Why: It is one short question without a library for the web, and nothing from the network is shown but a version that could be read as one. (2026-12-25)
+- The log file takes lines of Mirno's own code only, whatever `MIRNO_LOG` says, and of a panic only where it happened.
+  Why: Libraries write SQL and values at their detailed levels, and the text of a panic can quote a row. The file is made to be shared. (2026-12-25)
+- A problem report is text that the person reads and copies. Mirno never sends one.
+  Why: No telemetry. What leaves the computer is what the person has seen. (2026-12-25)
+- The window names a place of help and never an address or a path. The host knows both.
+  Why: A window that could open any address could carry data out of the app. (2026-12-25)
+- What is selected in a result ends when other rows take its place, as after a filter or another order.
+  Why: A selection is a block of the screen. Kept over other rows, a copy or a deletion would take rows that nobody picked. (2026-12-25)
+- A record that this version cannot read is left out with a line in the log. A message keeps its place and says why it is empty, and an access that cannot be read counts as not given.
+  Why: One bad record must not cost a person the rest of their work or the start of the app. The form of everything that is stored is pinned by tests, so a change of it is noticed first. (2026-12-25)
+- What differs between the engines for the service is answered in one place, `crates/core/src/engine.rs`.
+  Why: The answers were spread over several files, so a fourth engine would have been found by its bugs. (2026-12-25)
+- A host answers one kind of question, `Question`, and each has its own system dialog.
+  Why: Every new question meant a new method in every host, also in the ones for tests. A question without a dialog now does not compile. (2026-12-25)
+- What allowed a recorded action is a type, and the words in the store stay the same.
+  Why: It was free text, so a typing mistake would have changed the history without an error. (2026-12-25)

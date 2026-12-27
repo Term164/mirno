@@ -136,6 +136,17 @@
             "identity": {
               "description": "`same` when the database Mirno expects is known after the save: it stayed, or it is\nthe one the person accepted. `willBeLearned` when the endpoint changed or nothing\nwas known yet, so the next connection decides which database this is.",
               "$ref": "#/$defs/IdentityFinding"
+            },
+            "accounts": {
+              "description": "`None` when none were asked for.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CreatedAccounts"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -256,6 +267,11 @@
         },
         "endpoint": {
           "$ref": "#/$defs/DraftEndpoint"
+        },
+        "agentReads": {
+          "description": "Refused as `withoutAsking` unless the environment is `local`.",
+          "$ref": "#/$defs/AgentReads",
+          "default": "ask"
         },
         "restrictedColumns": {
           "description": "Values of these columns never reach agents or MCP clients.",
@@ -501,6 +517,26 @@
         }
       ]
     },
+    "AgentReads": {
+      "description": "What agents may do on a connection. The person decides it for each one.",
+      "oneOf": [
+        {
+          "description": "Agents in Mirno read every table without a question. Only for a local database, and\nonly after a yes outside the window. Paired programs still ask.",
+          "type": "string",
+          "const": "withoutAsking"
+        },
+        {
+          "description": "The person is asked before an agent or program reads anything.",
+          "type": "string",
+          "const": "ask"
+        },
+        {
+          "description": "No agent or program can use the connection.",
+          "type": "string",
+          "const": "never"
+        }
+      ]
+    },
     "RestrictedColumn": {
       "type": "object",
       "properties": {
@@ -719,6 +755,19 @@
         "agentAccess": {
           "$ref": "#/$defs/AgentAccess"
         },
+        "accountCreation": {
+          "$ref": "#/$defs/AccountCreation"
+        },
+        "tables": {
+          "description": "What a person can hide from agents. `None` when the definitions were not read.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/FoundTable"
+          }
+        },
         "accessScript": {
           "description": "Creates an account that can only read.",
           "$ref": "#/$defs/AccessScript"
@@ -734,6 +783,7 @@
         "steps",
         "identity",
         "agentAccess",
+        "accountCreation",
         "accessScript",
         "changeScript"
       ]
@@ -968,6 +1018,92 @@
         }
       ]
     },
+    "AccountCreation": {
+      "description": "Whether the login that was checked can make the accounts Mirno works with, so that a save\nmay ask for them. It says nothing about the environment, which can forbid it.",
+      "oneOf": [
+        {
+          "description": "Not connected, or a file, which has no accounts.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notChecked"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "possible"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "impossible"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "FoundTable": {
+      "description": "A name that tables and views of the database have, with the columns of all of them.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FoundColumn"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "columns"
+      ]
+    },
+    "FoundColumn": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "looksSensitive": {
+          "description": "The name reads like a password, a key or a code.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "looksSensitive"
+      ]
+    },
     "AccessScript": {
       "description": "A script for the database administrator. Mirno never runs it.",
       "oneOf": [
@@ -1075,6 +1211,10 @@
         },
         "permission": {
           "$ref": "#/$defs/Permission"
+        },
+        "agentReads": {
+          "$ref": "#/$defs/AgentReads",
+          "default": "ask"
         },
         "userDefined": {
           "description": "True for a connection the person added. Only those can be edited or removed.",
@@ -1379,6 +1519,34 @@
             "reason"
           ]
         }
+      ]
+    },
+    "CreatedAccounts": {
+      "description": "The accounts a save made on the server. The connection signs in with them from now on.",
+      "type": "object",
+      "properties": {
+        "reader": {
+          "description": "The account that only reads.",
+          "type": "string"
+        },
+        "change": {
+          "description": "The account for changes. `None` when the connection has one already, or the server\ngave none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changeRefused": {
+          "description": "Why the server gave none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "reader"
       ]
     }
   }

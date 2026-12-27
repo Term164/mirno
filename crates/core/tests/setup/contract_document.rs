@@ -205,7 +205,7 @@ async fn the_contract_document_shows_what_the_service_really_answers() {
     let ssh = ssh_draft(&project.id, None);
     exchange(&h, &mut x, "checkDraft (host key to confirm)", "The check stops before login. Put `hostKey.fingerprint` in the draft's `ssh.hostKey` to accept it.", SetupRequest::CheckDraft { draft: ssh, secrets: keep() }).await.unwrap();
 
-    let SetupResponse::SaveDraft { connection, .. } = exchange(&h, &mut x, "saveDraft", "The password is stored; the answer says only that. `identity` tells whether the known database is kept (`same`) or learned again (`willBeLearned`).", SetupRequest::SaveDraft { draft: d.clone(), secrets, accept_database: None, keep_secrets_for_session_only: false }).await.unwrap() else { panic!() };
+    let SetupResponse::SaveDraft { connection, .. } = exchange(&h, &mut x, "saveDraft", "The password is stored; the answer says only that. `identity` tells whether the known database is kept (`same`) or learned again (`willBeLearned`).", SetupRequest::SaveDraft { draft: d.clone(), secrets, accept_database: None, keep_secrets_for_session_only: false, create_accounts: false }).await.unwrap() else { panic!() };
     exchange(
         &h,
         &mut x,
@@ -222,7 +222,7 @@ async fn the_contract_document_shows_what_the_service_really_answers() {
     if let DraftEndpoint::Postgres { server } = &mut changed.endpoint {
         server.host = "other.test".into();
     }
-    exchange(&h, &mut x, "saveDraft (refused)", "Errors use the ordinary error shape. A stored password stays with the server and user it was entered for.", SetupRequest::SaveDraft { draft: changed, secrets: keep(), accept_database: None, keep_secrets_for_session_only: false }).await.unwrap_err();
+    exchange(&h, &mut x, "saveDraft (refused)", "Errors use the ordinary error shape. A stored password stays with the server and user it was entered for.", SetupRequest::SaveDraft { draft: changed, secrets: keep(), accept_database: None, keep_secrets_for_session_only: false, create_accounts: false }).await.unwrap_err();
     exchange(
         &h,
         &mut x,

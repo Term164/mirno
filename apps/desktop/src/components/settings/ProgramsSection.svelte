@@ -85,7 +85,7 @@
   </form>
 {/if}
 {#if programs.pairing}<p class="wait" role="status">Confirm in the Mirno dialog.</p>{/if}
-{#if programs.error}<p class="error" role="alert">{programs.error.message}</p>{/if}
+{#if programs.error}<p class="m-error" role="alert">{programs.error.message}</p>{/if}
 
 <h3>Paired programs</h3>
 {#if programs.list.length === 0}<p class="muted">No program is paired.</p>{/if}
@@ -147,10 +147,6 @@
   .wait {
     font-weight: 600;
     color: var(--mirno-info);
-  }
-  .error {
-    color: var(--mirno-production);
-    font-weight: 600;
   }
   ul {
     display: grid;

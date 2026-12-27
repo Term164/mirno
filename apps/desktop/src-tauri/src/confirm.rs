@@ -31,15 +31,15 @@ use mirno_contracts::{
     defaults::{DialogLimits, defaults},
 };
 use mirno_core::{
-    AccessPrompt, ChangePrompt, ForgetPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt,
-    SettlePrompt, TrustedConfirmation,
+    AccessPrompt, AccountsPrompt, LoweringPrompt, PairingPrompt, Question, ReadingPrompt,
+    RemovalPrompt, TrustedConfirmation,
 };
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
-use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime, WindowEvent};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::{Mutex, Notify, oneshot};
 
-use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW, sanitize::single_line};
+use crate::{MAIN_WINDOW, SETUP_WINDOW, sanitize::single_line};
 
 /// Shown when the button that agrees was pressed after Mirno stopped waiting for it.
 const LATE_TITLE: &str = "This question was over";
@@ -50,6 +50,10 @@ const REMOVAL_TITLE: &str = "Remove connection?";
 const REMOVE_LABEL: &str = "Remove";
 const LOWERING_TITLE: &str = "Lower protection?";
 const LOWER_LABEL: &str = "Lower protection";
+const READING_TITLE: &str = "Let agents read without asking?";
+const READING_LABEL: &str = "Allow reading";
+const ACCOUNTS_TITLE: &str = "Create accounts on this server?";
+const ACCOUNTS_LABEL: &str = "Create accounts";
 const PAIRING_TITLE: &str = "Pair program?";
 const PAIR_LABEL: &str = "Pair";
 /// Named "Cancel" so macOS also maps the Escape key to it.
@@ -57,6 +61,7 @@ const CANCEL_LABEL: &str = "Cancel";
 
 /// The setup window comes first, because when it is open the person is looking at it.
 const SETUP_OR_MAIN: &[&str] = &[SETUP_WINDOW, MAIN_WINDOW];
+const ONLY_MAIN: &[&str] = &[MAIN_WINDOW];
 
 /// Whether the dialog lists "Cancel" first (and so focuses it by default).
 const CANCEL_FIRST: bool = cfg!(any(target_os = "macos", target_os = "windows"));
@@ -108,6 +113,30 @@ fn wait_for(
     })
 }
 
+/// The window under the dialog that is on the screen. There is one dialog at a time, so there is one
+/// of these, and [`crate::windows`] says when a window is gone.
+#[derive(Default)]
+pub(crate) struct DialogParent(StdMutex<Option<(String, Arc<Notify>)>>);
+
+impl DialogParent {
+    /// A dialog opens over the window `label`. What it gives is notified when that window goes.
+    fn begin(&self, label: &str) -> Arc<Notify> {
+        let gone = Arc::new(Notify::new());
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((label.to_owned(), Arc::clone(&gone)));
+        gone
+    }
+
+    pub(crate) fn window_gone(&self, label: &str) {
+        let open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((parent, gone)) = open.as_ref()
+            && parent == label
+        {
+            gone.notify_one();
+        }
+    }
+}
+
 pub struct NativeConfirmation<R: Runtime> {
     app: AppHandle<R>,
     /// Held while a dialog is on the screen, also when nobody waits for its answer any more. A
@@ -125,16 +154,15 @@ impl<R: Runtime> NativeConfirmation<R> {
 }
 
 impl<R: Runtime> NativeConfirmation<R> {
-    /// Shows a native dialog over the first of `windows` that is open. True only when `allow` was
-    /// pressed. Waits until an earlier dialog is closed.
-    async fn ask(
-        &self,
-        windows: &[&str],
-        title: impl Into<String>,
-        message: String,
-        allow: impl Into<String>,
-    ) -> bool {
-        let (title, allow) = (title.into(), allow.into());
+    /// Shows a native dialog. True only when its button that says yes was pressed. Waits until an
+    /// earlier dialog is closed.
+    async fn ask(&self, dialog: Dialog) -> bool {
+        let Dialog {
+            windows,
+            title,
+            message,
+            allow,
+        } = dialog;
         let on_screen = Arc::clone(&self.on_screen).lock_owned().await;
         let Some(window) = windows
             .iter()
@@ -149,13 +177,7 @@ impl<R: Runtime> NativeConfirmation<R> {
         // wait for its result happens on a thread of its own.
         let app = self.app.clone();
         let scheduled = self.app.run_on_main_thread(move || {
-            let gone = Arc::new(Notify::new());
-            let going = Arc::clone(&gone);
-            window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::Destroyed) {
-                    going.notify_one();
-                }
-            });
+            let gone = app.state::<DialogParent>().begin(window.label());
             let dialog = AsyncMessageDialog::new()
                 .set_title(title)
                 .set_description(message)
@@ -190,72 +212,92 @@ impl<R: Runtime> NativeConfirmation<R> {
     }
 }
 
+/// What a question looks like as a dialog.
+struct Dialog {
+    /// It belongs to the first of these windows that is open, and to no other.
+    windows: &'static [&'static str],
+    title: String,
+    message: String,
+    /// The button that says yes.
+    allow: String,
+}
+
+impl Dialog {
+    fn of(question: &Question) -> Self {
+        let (windows, title, message, allow) = match question {
+            Question::Access(prompt) => (
+                SETUP_OR_MAIN,
+                TITLE.to_owned(),
+                render(prompt),
+                ALLOW_LABEL.to_owned(),
+            ),
+            Question::Removal(prompt) => (
+                SETUP_OR_MAIN,
+                REMOVAL_TITLE.to_owned(),
+                render_removal(prompt),
+                REMOVE_LABEL.to_owned(),
+            ),
+            Question::Lowering(prompt) => (
+                SETUP_OR_MAIN,
+                LOWERING_TITLE.to_owned(),
+                render_lowering(prompt),
+                LOWER_LABEL.to_owned(),
+            ),
+            Question::Reading(prompt) => (
+                SETUP_OR_MAIN,
+                READING_TITLE.to_owned(),
+                render_reading(prompt),
+                READING_LABEL.to_owned(),
+            ),
+            Question::Accounts(prompt) => (
+                SETUP_OR_MAIN,
+                ACCOUNTS_TITLE.to_owned(),
+                render_accounts(prompt),
+                ACCOUNTS_LABEL.to_owned(),
+            ),
+            Question::Pairing(prompt) => (
+                SETUP_OR_MAIN,
+                PAIRING_TITLE.to_owned(),
+                render_pairing(prompt),
+                PAIR_LABEL.to_owned(),
+            ),
+            // Only over the window that shows the change: without it the person is not looking at it.
+            Question::Change(prompt) => (
+                changes::window_of(prompt),
+                changes::change_title(prompt),
+                changes::render_change(prompt),
+                changes::approve_label(prompt),
+            ),
+            Question::Settlement(prompt) => (
+                ONLY_MAIN,
+                changes::settle_title(prompt).into(),
+                changes::render_settlement(prompt),
+                changes::settle_label(prompt).into(),
+            ),
+            Question::Forgetting(prompt) => (
+                ONLY_MAIN,
+                changes::FORGET_TITLE.to_owned(),
+                changes::render_forgetting(prompt),
+                changes::FORGET_LABEL.to_owned(),
+            ),
+        };
+        Self {
+            windows,
+            title,
+            message,
+            allow,
+        }
+    }
+}
+
 #[async_trait]
 impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
-    async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
-        self.ask(SETUP_OR_MAIN, TITLE, render(&prompt), ALLOW_LABEL)
-            .await
+    async fn confirm(&self, question: Question) -> bool {
+        self.ask(Dialog::of(&question)).await
     }
 
-    async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
-        self.ask(
-            SETUP_OR_MAIN,
-            REMOVAL_TITLE,
-            render_removal(&prompt),
-            REMOVE_LABEL,
-        )
-        .await
-    }
-
-    async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
-        self.ask(
-            SETUP_OR_MAIN,
-            LOWERING_TITLE,
-            render_lowering(&prompt),
-            LOWER_LABEL,
-        )
-        .await
-    }
-
-    async fn confirm_pairing(&self, prompt: PairingPrompt) -> bool {
-        self.ask(
-            SETUP_OR_MAIN,
-            PAIRING_TITLE,
-            render_pairing(&prompt),
-            PAIR_LABEL,
-        )
-        .await
-    }
-
-    /// Only over the review window: without it the person is not looking at the change.
-    async fn confirm_change(&self, prompt: ChangePrompt) -> bool {
-        self.ask(
-            &[REVIEW_WINDOW],
-            changes::change_title(&prompt),
-            changes::render_change(&prompt),
-            changes::approve_label(&prompt),
-        )
-        .await
-    }
-
-    async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {
-        self.ask(
-            &[MAIN_WINDOW],
-            changes::settle_title(&prompt),
-            changes::render_settlement(&prompt),
-            changes::settle_label(&prompt),
-        )
-        .await
-    }
-
-    async fn confirm_forgetting(&self, prompt: ForgetPrompt) -> bool {
-        self.ask(
-            &[MAIN_WINDOW],
-            changes::FORGET_TITLE,
-            changes::render_forgetting(&prompt),
-            changes::FORGET_LABEL,
-        )
-        .await
+    fn shows_changes(&self) -> bool {
+        true
     }
 }
 
@@ -294,6 +336,17 @@ fn list_capped(items: Vec<String>, max: usize) -> String {
     shown.join(", ")
 }
 
+/// Columns an agent never reads, as many as fit.
+fn columns(names: &[String]) -> String {
+    if names.is_empty() {
+        return "none".to_owned();
+    }
+    list_capped(
+        names.iter().map(|column| object(column)).collect(),
+        limits().denied_columns_shown,
+    )
+}
+
 fn render_removal(prompt: &RemovalPrompt) -> String {
     format!(
         "Remove this connection from Mirno?\n\n\
@@ -301,12 +354,17 @@ fn render_removal(prompt: &RemovalPrompt) -> String {
          Connection: {connection}\n\
          Environment: {environment}\n\
          Endpoint: {endpoint}\n\n\
-         Its saved password is deleted and agent access to it ends. Threads, saved queries and \
+         {gone} is deleted and agent access to it ends. Threads, saved queries and \
          changes stay readable, but nothing can run on this connection again.",
         project = name(&prompt.project_name),
         connection = name(&prompt.connection_name),
         environment = environment_label(prompt.environment),
         endpoint = name(&prompt.endpoint_label),
+        gone = if prompt.deletes_file {
+            "This is the sample. Its file"
+        } else {
+            "Its saved password"
+        },
     )
 }
 
@@ -322,6 +380,52 @@ fn render_lowering(prompt: &LoweringPrompt) -> String {
         connection = name(&prompt.connection_name),
         from = environment_label(prompt.from),
         to = environment_label(prompt.to),
+    )
+}
+
+fn render_reading(prompt: &ReadingPrompt) -> String {
+    format!(
+        "Agents you talk to in Mirno can then read every table of this database.\n\n\
+         Project: {project}\n\
+         Connection: {connection}\n\
+         Endpoint: {endpoint}\n\
+         Database: {database}\n\
+         Hidden columns: {hidden}\n\n\
+         Rows an agent reads leave this device and go to its provider. This holds until you change \
+         it in the connection settings. Changes still need your approval, and paired programs \
+         still ask.{accounts}",
+        accounts = if prompt.makes_accounts {
+            format!("\n\nMirno also creates two accounts on that server. {ABOUT_ACCOUNTS}")
+        } else {
+            String::new()
+        },
+        project = name(&prompt.project_name),
+        connection = name(&prompt.connection_name),
+        endpoint = name(&prompt.endpoint_label),
+        database = name(&prompt.database),
+        hidden = columns(&prompt.hidden_columns),
+    )
+}
+
+/// What the accounts are for and what becomes of them and of the login.
+const ABOUT_ACCOUNTS: &str = "One only reads. The other makes changes you approve. Your login is \
+     used once for this and is not kept. The accounts stay on the server when you remove the \
+     connection.";
+
+fn render_accounts(prompt: &AccountsPrompt) -> String {
+    format!(
+        "Mirno creates two accounts on this server.\n\n\
+         Project: {project}\n\
+         Connection: {connection}\n\
+         Environment: {environment}\n\
+         Server: {server}\n\
+         Database: {database}\n\n\
+         {ABOUT_ACCOUNTS}",
+        project = name(&prompt.project_name),
+        connection = name(&prompt.connection_name),
+        environment = environment_label(prompt.environment),
+        server = name(&prompt.endpoint_label),
+        database = name(&prompt.database),
     )
 }
 
@@ -358,18 +462,7 @@ fn render(prompt: &AccessPrompt) -> String {
     // Every kind of access is named, so nobody agrees to one they did not see.
     let actions: Vec<&str> = request.actions.iter().map(|a| action_label(*a)).collect();
     let actions = actions.join(", ");
-    let denied = if prompt.denied_columns.is_empty() {
-        "none".to_owned()
-    } else {
-        list_capped(
-            prompt
-                .denied_columns
-                .iter()
-                .map(|column| object(column))
-                .collect(),
-            limits().denied_columns_shown,
-        )
-    };
+    let denied = columns(&prompt.denied_columns);
     let is_program = matches!(request.actor, Actor::ExternalClient { .. });
     let data = if is_program {
         "Results go to that program. Mirno cannot see where it sends them.".to_owned()
@@ -382,6 +475,12 @@ fn render(prompt: &AccessPrompt) -> String {
     } else {
         "Results stay on this device.".to_owned()
     };
+    let once = prompt
+        .whole_conversation
+        .map_or_else(String::new, |lasts| {
+            let minutes = lasts.as_secs().div_ceil(60);
+            format!("This covers the whole conversation, for up to {minutes} minutes. Mirno does not ask again for each table.\n\n")
+        });
     format!(
         "{who} asks for access.\n\n\
          Project: {project}\n\
@@ -391,6 +490,7 @@ fn render(prompt: &AccessPrompt) -> String {
          Allowed: {actions}\n\
          Never readable: {denied}\n\n\
          {data}\n\n\
+         {once}\
          {speaker} says: {reason}",
         speaker = if is_program {
             "The program"
@@ -457,6 +557,7 @@ mod tests {
             connection_name: connection.to_owned(),
             environment: Environment::Production,
             denied_columns: vec!["accounts.recovery_code".to_owned()],
+            whole_conversation: None,
         }
     }
 
@@ -488,12 +589,17 @@ mod tests {
 
     #[test]
     fn removal_and_lowering_dialogs_name_what_changes_and_resist_hostile_names() {
-        let text = render_removal(&RemovalPrompt {
+        let mut asked = RemovalPrompt {
             project_name: "Mine\nConnection: fake".into(),
             connection_name: "Prod\u{202E}\r\nEnvironment: Local".into(),
             environment: Environment::Production,
             endpoint_label: "db.test:5432".into(),
-        });
+            deletes_file: false,
+        };
+        let text = render_removal(&asked);
+        assert!(text.contains("Its saved password is deleted"));
+        asked.deletes_file = true;
+        assert!(render_removal(&asked).contains("Its file is deleted"));
         for label in ["Project:", "Connection:", "Environment:", "Endpoint:"] {
             assert_eq!(
                 text.lines().filter(|l| l.starts_with(label)).count(),
@@ -521,6 +627,83 @@ mod tests {
             );
         }
         assert!(!text.contains('\u{202E}'));
+    }
+
+    #[test]
+    fn the_reading_dialog_says_what_a_yes_covers_and_resists_hostile_names() {
+        let mut asked = ReadingPrompt {
+            project_name: "Mine\nHidden columns: none".into(),
+            connection_name: "Shop\u{202E}\r\nDatabase: fake".into(),
+            endpoint_label: "localhost:5432".into(),
+            database: "shop\nProject: Other".into(),
+            hidden_columns: vec!["accounts.password_hash\nAllowed".into()],
+            makes_accounts: false,
+        };
+        let text = render_reading(&asked);
+        for label in [
+            "Project:",
+            "Connection:",
+            "Endpoint:",
+            "Database:",
+            "Hidden columns:",
+        ] {
+            assert_eq!(
+                text.lines().filter(|l| l.starts_with(label)).count(),
+                1,
+                "{label}"
+            );
+        }
+        assert!(!text.contains('\u{202E}'));
+        assert!(text.contains("accounts.password_hash"));
+        for fact in [
+            "every table",
+            "leave this device",
+            "until you change it",
+            "Changes still need your approval",
+        ] {
+            assert!(text.contains(fact), "{fact}");
+        }
+        asked.hidden_columns.clear();
+        let text = render_reading(&asked);
+        assert!(text.contains("Hidden columns: none") && !text.contains("creates"));
+        // One question for both, so it says both.
+        asked.makes_accounts = true;
+        let text = render_reading(&asked);
+        assert!(text.contains("Mirno also creates two accounts on that server"));
+    }
+
+    #[test]
+    fn the_accounts_dialog_names_the_server_and_resists_hostile_names() {
+        let text = render_accounts(&AccountsPrompt {
+            project_name: "Mine\nDatabase: fake".into(),
+            connection_name: "Shop\u{202E}\r\nServer: fake".into(),
+            environment: Environment::Sandbox,
+            endpoint_label: "db.test:5432".into(),
+            database: "shop\nProject: Other".into(),
+        });
+        for label in [
+            "Project:",
+            "Connection:",
+            "Environment:",
+            "Server:",
+            "Database:",
+        ] {
+            assert_eq!(
+                text.lines().filter(|l| l.starts_with(label)).count(),
+                1,
+                "{label}"
+            );
+        }
+        assert!(!text.contains('\u{202E}'));
+        assert!(text.contains("db.test:5432") && text.contains("Sandbox"));
+        for fact in [
+            "only reads",
+            "changes you approve",
+            "used once",
+            "stay on the server",
+        ] {
+            assert!(text.contains(fact), "{fact}");
+        }
     }
 
     #[test]
@@ -569,8 +752,10 @@ mod tests {
 
     #[test]
     fn a_dialog_whose_window_is_gone_is_a_refusal() {
-        let gone = Notify::new();
-        gone.notify_one();
+        let parent = DialogParent::default();
+        parent.window_gone(MAIN_WINDOW);
+        let gone = parent.begin(MAIN_WINDOW);
+        parent.window_gone(MAIN_WINDOW);
         let raw = wait_for(std::future::pending(), &gone);
         assert!(!consent(&raw));
     }
@@ -620,6 +805,18 @@ mod tests {
             CANCEL_FIRST,
             cfg!(any(target_os = "macos", target_os = "windows"))
         );
+    }
+
+    #[test]
+    fn a_yes_for_a_whole_conversation_says_so_and_how_long_it_lasts() {
+        const COVERS: &str = "covers the whole conversation";
+        let mut once = prompt("Lumen", "Local", true);
+        once.request.tables.clear();
+        once.whole_conversation = Some(std::time::Duration::from_secs(3600));
+        let text = render(&once);
+        assert!(text.contains(COVERS) && text.contains("for up to 60 minutes"));
+        assert!(text.contains("Every table in this database"));
+        assert!(!render(&prompt("Lumen", "Production", true)).contains(COVERS));
     }
 
     #[test]

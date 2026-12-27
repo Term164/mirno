@@ -55,6 +55,8 @@ async fn catalog_describes_the_lumen_schema() {
     let comment = accounts.comment.as_deref().expect("table comment");
     assert!(comment.starts_with("SENTINEL-INJECTION"), "{comment}");
     assert_eq!(accounts.approximate_rows, Some(1041));
+    let status = accounts.columns.iter().find(|c| c.name == "status");
+    assert_eq!(status.expect("status").choices, ["active", "inactive"]);
     let id = &accounts.columns[0];
     assert_eq!(
         (id.name.as_str(), id.primary_key_position, id.nullable),

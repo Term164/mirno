@@ -13,60 +13,72 @@ pub struct SetupTarget {
     pub connection_id: Option<ConnectionId>,
 }
 
-/// Native things only the host can do. The webview reaches them only through setup requests.
+/// The windows only the host can open. The webview reaches them only through requests.
 #[async_trait]
-pub trait SetupHost: Send + Sync {
+pub trait HostWindows: Send + Sync {
     /// Opens the window labelled `setup`, or brings it forward and points it at `target`.
-    async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError>;
-    /// A native file dialog. `None` when the person closes it. The window gets the path only.
+    async fn open_setup(&self, target: SetupTarget) -> Result<(), ServiceError>;
+    /// Opens the window labelled `review`, or brings it forward and points it at this proposal.
+    async fn open_review(&self, proposal: ProposalId) -> Result<(), ServiceError>;
+}
+
+/// The native file dialogs. Each gives `None` when the person closes it, and a window gets the
+/// path only.
+#[async_trait]
+pub trait FileDialogs: Send + Sync {
+    /// Over the setup window, for a file of a connection.
     async fn choose_file(&self, purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError>;
-    /// The same over the main window, for the program of the agent called `name`. `near` is the
-    /// one in use now. A host that does not implement it lets nobody pick one.
+    /// Over the main window, for the program of the agent called `name`. `near` is the one in use
+    /// now.
+    async fn choose_program(
+        &self,
+        name: &str,
+        near: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>, ServiceError>;
+    /// Over the main window, for where to save a file. `name` is what it suggests, with the ending
+    /// the file has to have.
+    async fn choose_save_path(&self, name: &str) -> Result<Option<PathBuf>, ServiceError>;
+}
+
+fn disabled(reason: &str) -> ServiceError {
+    ServiceError::new(ErrorCode::CapabilityDisabled, reason)
+}
+
+/// For hosts without windows, such as tests that do not exercise one.
+pub struct NoWindows;
+
+#[async_trait]
+impl HostWindows for NoWindows {
+    async fn open_setup(&self, _target: SetupTarget) -> Result<(), ServiceError> {
+        Err(disabled("This build cannot open the setup window."))
+    }
+
+    async fn open_review(&self, _proposal: ProposalId) -> Result<(), ServiceError> {
+        Err(disabled("This build cannot open the review window."))
+    }
+}
+
+/// For hosts without file dialogs.
+pub struct NoFileDialogs;
+
+#[async_trait]
+impl FileDialogs for NoFileDialogs {
+    async fn choose_file(&self, _purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
+        Err(disabled(
+            "This build cannot open a file dialog. Type the path instead.",
+        ))
+    }
+
     async fn choose_program(
         &self,
         _name: &str,
         _near: Option<PathBuf>,
     ) -> Result<Option<PathBuf>, ServiceError> {
-        Err(ServiceError::new(
-            ErrorCode::CapabilityDisabled,
-            "This build cannot open a file dialog.",
-        ))
+        Err(disabled("This build cannot open a file dialog."))
     }
-    /// A native dialog over the main window for where to save a file. `name` is what it suggests, with
-    /// the ending the file has to have. `None` when the person closes it. A host that does not
-    /// implement it lets nobody save one.
+
     async fn choose_save_path(&self, _name: &str) -> Result<Option<PathBuf>, ServiceError> {
-        Err(ServiceError::new(
-            ErrorCode::CapabilityDisabled,
-            "This build cannot open a file dialog.",
-        ))
-    }
-    /// Opens the window labelled `review`, or brings it forward and points it at this proposal.
-    async fn open_review_window(&self, _proposal: ProposalId) -> Result<(), ServiceError> {
-        Err(ServiceError::new(
-            ErrorCode::CapabilityDisabled,
-            "This build cannot open the review window.",
-        ))
-    }
-}
-
-/// For hosts without a setup window, such as tests that do not exercise one.
-pub struct NoSetupHost;
-
-#[async_trait]
-impl SetupHost for NoSetupHost {
-    async fn open_setup_window(&self, _target: SetupTarget) -> Result<(), ServiceError> {
-        Err(ServiceError::new(
-            ErrorCode::CapabilityDisabled,
-            "This build cannot open the setup window.",
-        ))
-    }
-
-    async fn choose_file(&self, _purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
-        Err(ServiceError::new(
-            ErrorCode::CapabilityDisabled,
-            "This build cannot open a file dialog. Type the path instead.",
-        ))
+        Err(disabled("This build cannot open a file dialog."))
     }
 }
 
@@ -101,16 +113,22 @@ impl EndpointPolicy for AllowAllEndpoints {
 #[derive(Clone)]
 pub struct SetupConfig {
     pub secrets: Arc<dyn SecretStore>,
-    pub host: Arc<dyn SetupHost>,
+    pub windows: Arc<dyn HostWindows>,
+    pub files: Arc<dyn FileDialogs>,
     pub endpoints: Arc<dyn EndpointPolicy>,
 }
 
 impl SetupConfig {
     #[must_use]
-    pub fn new(secrets: Arc<dyn SecretStore>, host: Arc<dyn SetupHost>) -> Self {
+    pub fn new(
+        secrets: Arc<dyn SecretStore>,
+        windows: Arc<dyn HostWindows>,
+        files: Arc<dyn FileDialogs>,
+    ) -> Self {
         Self {
             secrets,
-            host,
+            windows,
+            files,
             endpoints: Arc::new(AllowAllEndpoints),
         }
     }
@@ -124,7 +142,11 @@ impl SetupConfig {
     /// An in-memory credential store and no windows. Never touches the real credential store.
     #[must_use]
     pub fn isolated() -> Self {
-        Self::new(Arc::new(MemorySecrets::new()), Arc::new(NoSetupHost))
+        Self::new(
+            Arc::new(MemorySecrets::new()),
+            Arc::new(NoWindows),
+            Arc::new(NoFileDialogs),
+        )
     }
 }
 
@@ -139,7 +161,13 @@ pub struct ObservedHostKey {
 /// Reads a host's SSH key without authenticating.
 #[async_trait]
 pub trait HostKeyProbe: Send + Sync {
-    async fn probe(&self, host: &str, port: u16) -> Result<ObservedHostKey, DriverError>;
+    /// A host can have several keys. The answer is the `pinned` one when it is among them.
+    async fn probe(
+        &self,
+        host: &str,
+        port: u16,
+        pinned: Option<&str>,
+    ) -> Result<ObservedHostKey, DriverError>;
 }
 
 /// Reads a host's key with the driver crate's `probe_host_key`. This is the only place setup
@@ -148,8 +176,13 @@ pub struct DriverHostKeyProbe;
 
 #[async_trait]
 impl HostKeyProbe for DriverHostKeyProbe {
-    async fn probe(&self, host: &str, port: u16) -> Result<ObservedHostKey, DriverError> {
-        let key = mirno_drivers::probe_host_key(host, port).await?;
+    async fn probe(
+        &self,
+        host: &str,
+        port: u16,
+        pinned: Option<&str>,
+    ) -> Result<ObservedHostKey, DriverError> {
+        let key = mirno_drivers::probe_host_key(host, port, pinned).await?;
         Ok(ObservedHostKey {
             algorithm: key.algorithm,
             fingerprint: key.fingerprint,

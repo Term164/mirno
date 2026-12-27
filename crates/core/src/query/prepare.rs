@@ -3,7 +3,7 @@
 use crate::{
     Service,
     access::Authorization,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
     service::WorkGuard,
@@ -90,7 +90,7 @@ pub(crate) fn denied_columns(
         );
         for found in known
             .iter()
-            .filter(|t| RestrictedColumns::same_table(&t.name, table))
+            .filter(|t| RestrictedColumns::same_name(&t.name, table))
         {
             deny(
                 Some(TableRef {
@@ -132,7 +132,7 @@ impl Service {
                     actor: request.actor,
                     rt: Some(rt),
                     request_id: request.request_id,
-                    authorization: "none",
+                    allowed_by: AllowedBy::Nothing,
                     elapsed: Duration::ZERO,
                     rows: None,
                     outcome: Outcome::Refused(error.code),
@@ -225,6 +225,7 @@ mod tests {
 
     fn known(schema: &str, name: &str) -> CatalogTable {
         CatalogTable {
+            has_restricted_columns: false,
             schema: schema.to_owned(),
             name: name.to_owned(),
             kind: RelationKind::Table,
@@ -232,6 +233,7 @@ mod tests {
             indexes: vec![],
             foreign_keys: vec![],
             triggers: vec![],
+            checks: Vec::new(),
             approximate_rows: None,
             comment: None,
         }

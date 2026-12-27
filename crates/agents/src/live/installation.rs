@@ -2,11 +2,11 @@
 
 use super::{process::Launch, program};
 use crate::{
-    ProgramChoice,
+    ProgramChoice, Prompt,
     platform::{SUPPORTED, can_run},
 };
 use mirno_contracts::{
-    AgentProgram, ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderStatus,
+    AgentProgram, ErrorCode, NextAction, Provider, ProviderModel, ProviderSetup, ProviderStatus,
     ServiceError, defaults, defaults::LiveAgent,
 };
 use std::{
@@ -19,8 +19,15 @@ pub(super) struct Installation {
     pub settings: &'static LiveAgent,
     pub folders: Vec<PathBuf>,
     pub choice: ProgramChoice,
-    /// What the program offers. Known from the settings, or only once Mirno has asked the program.
-    models: RwLock<Vec<String>>,
+    /// What the program offers. Empty until Mirno has asked it.
+    models: RwLock<Vec<ProviderModel>>,
+}
+
+/// Which model answers and how hard it thinks, both as the program lists them. What is `None` is
+/// left to the program.
+pub(super) struct ModelChoice {
+    pub id: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// A program that is there and recent enough.
@@ -35,7 +42,7 @@ impl Installation {
             settings,
             folders: program::folders(&defaults().agents.search_folders),
             choice: ProgramChoice::default(),
-            models: RwLock::new(settings.models.clone()),
+            models: RwLock::default(),
         }
     }
 
@@ -155,39 +162,62 @@ impl Installation {
         })
     }
 
-    pub(super) fn models(&self) -> Vec<String> {
+    /// The program is named with its folder, because the terminal of a person may not look there
+    /// right after it was installed.
+    fn described_setup(&self) -> Option<ProviderSetup> {
+        let picked = self.choice()?.get();
+        let setup = &self.settings.setup;
+        let home = std::env::home_dir();
+        Some(ProviderSetup {
+            install: setup.install.clone(),
+            sign_in: self
+                .find(picked)
+                .map(|path| program::command(&path, &setup.sign_in, home.as_deref())),
+            account: setup.account.clone(),
+        })
+    }
+
+    pub(super) fn models(&self) -> Vec<ProviderModel> {
         self.models
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    pub(super) fn set_models(&self, models: Vec<String>) {
+    pub(super) fn set_models(&self, models: Vec<ProviderModel>) {
         *self.models.write().unwrap_or_else(PoisonError::into_inner) = models;
     }
 
-    /// The model a person chose for an answer, if it is still one the program offers. One that is
-    /// not is refused, so that the answer does not come from another model without a word.
-    pub(super) fn model_for(
-        &self,
-        chosen: Option<&String>,
-    ) -> Result<Option<String>, ServiceError> {
-        let Some(chosen) = chosen else {
-            return Ok(None);
+    /// The model and the thinking level a person chose for an answer, if the program still offers
+    /// them. Anything else is refused, so that the answer does not come from another model without
+    /// a word.
+    pub(super) fn model_for(&self, prompt: &Prompt) -> Result<ModelChoice, ServiceError> {
+        let models = self.models();
+        let name = &self.settings.name;
+        let refused = |message: String| {
+            Err(ServiceError::new(ErrorCode::ProviderUnavailable, message)
+                .with_action(NextAction::OpenProviderSetup))
         };
-        if self.models().contains(chosen) {
-            return Ok(Some(chosen.clone()));
+        let model = match &prompt.model {
+            Some(id) => models.iter().find(|model| model.id == *id),
+            None => models.first(),
+        };
+        if let (Some(id), None) = (&prompt.model, model) {
+            return refused(format!(
+                "{name} does not offer the model {id} any more. Choose another model, then ask again."
+            ));
         }
-        Err(
-            ServiceError::new(
-                ErrorCode::ProviderUnavailable,
-                format!(
-                    "{} does not offer the model {chosen} any more. Choose another model, then ask again.",
-                    self.settings.name
-                ),
-            )
-            .with_action(NextAction::OpenProviderSetup),
-        )
+        if let Some(effort) = &prompt.effort
+            && !model.is_some_and(|model| model.efforts.contains(effort))
+        {
+            return refused(format!(
+                "{name} does not offer this thinking level for the model. Choose another one, then ask again."
+            ));
+        }
+        Ok(ModelChoice {
+            id: prompt.model.clone(),
+            effort: prompt.effort.clone(),
+        })
     }
 
     pub(super) fn described(&self, status: ProviderStatus) -> Provider {
@@ -195,19 +225,12 @@ impl Installation {
             id: self.settings.id.clone(),
             name: self.settings.name.clone(),
             status,
-            capabilities: ProviderCapabilities {
-                resume: true,
-                partial_text: true,
-                interrupt: true,
-                isolated: true,
-            },
+            capabilities: self.settings.capabilities.clone(),
             program: self.described_program(),
-            leaves_device: true,
+            setup: self.described_setup(),
+            leaves_device: self.settings.leaves_device,
             models: self.models(),
-            disclosure: Some(
-                "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
-                    .to_owned(),
-            ),
+            disclosure: Some(self.settings.disclosure.clone()),
             examples: Vec::new(),
         }
     }

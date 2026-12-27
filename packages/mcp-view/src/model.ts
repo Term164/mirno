@@ -10,6 +10,7 @@
 import type {
   Cell,
   ChartSpec,
+  ChartType,
   ColumnType,
   Environment,
   Permission,
@@ -20,6 +21,7 @@ import type {
   ViewPage,
   ViewTicket,
 } from "@mirno/contracts";
+import { CHART_NEEDS } from "@mirno/views/plain";
 
 export const RESULT_SCHEMA: ResultSchema = "mirno.result/1";
 export const TICKET_META_KEY = "mirno/ticket";
@@ -178,10 +180,16 @@ function parseChart(value: unknown): ChartSpec | null {
   const title = str(value["title"]);
   const measure = str(value["measure"]);
   const series = str(value["seriesColumnId"]);
-  if (chart !== "bar" && chart !== "line") return null;
-  if (x === null || y === null || title === null || measure === null) return null;
-  const spec: ChartSpec = { chart, xColumnId: x, yColumnId: y, title, measure };
-  return series === null ? spec : { ...spec, seriesColumnId: series };
+  if (chart === null || !Object.hasOwn(CHART_NEEDS, chart)) return null;
+  if (y === null || title === null || measure === null) return null;
+  return {
+    chart: chart as ChartType,
+    yColumnId: y,
+    title,
+    measure,
+    ...(x === null ? {} : { xColumnId: x }),
+    ...(series === null ? {} : { seriesColumnId: series }),
+  };
 }
 
 function errorText(result: Obj): { message: string; code: string | null } {

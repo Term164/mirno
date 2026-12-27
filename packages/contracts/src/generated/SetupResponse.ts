@@ -3,6 +3,7 @@ import type { CheckReport } from "./CheckReport";
 import type { Connection } from "./Connection";
 import type { ConnectionDraft } from "./ConnectionDraft";
 import type { ConnectionId } from "./ConnectionId";
+import type { CreatedAccounts } from "./CreatedAccounts";
 import type { IdentityFinding } from "./IdentityFinding";
 import type { Project } from "./Project";
 import type { SecretStates } from "./SecretStates";
@@ -36,6 +37,10 @@ export type SetupResponse =
        * was known yet, so the next connection decides which database this is.
        */
       identity: IdentityFinding;
+      /**
+       * `None` when none were asked for.
+       */
+      accounts: CreatedAccounts | null;
     }
   | { kind: "removeConnection"; connectionId: ConnectionId }
   | { kind: "createProject"; project: Project }

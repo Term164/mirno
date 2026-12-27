@@ -9,10 +9,20 @@
   /* Fixed brand field. The site hero and the icon use it in every theme. */
   --mirno-deep-water: #102528;
 
+  /* Every character is drawn as it is written, so what a person reads is what runs. */
+  font-variant-ligatures: none;
+
   /* Type */
   --mirno-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mirno-font-display: "DM Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --mirno-font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --mirno-font-system-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --mirno-font-jetbrains: "JetBrains Mono Variable", var(--mirno-font-system-mono);
+  /* SQL, names, values and timings. The settings can put another font here. */
+  --mirno-font-mono: var(--mirno-font-jetbrains);
+  /* The same, but never a font from a file, which can draw any letter as any other. */
+  --mirno-font-exact: var(--mirno-font-jetbrains);
+  /* Where SQL is written, a person can have != and >= drawn as one symbol. */
+  --mirno-code-ligatures: none;
 
   --mirno-text-ui: 13px;
   --mirno-leading-ui: 20px;
@@ -64,6 +74,8 @@
   --mirno-duration-hover: 100ms;
   --mirno-duration-pane: 160ms;
   --mirno-duration-chart: 200ms;
+  /* The sun of the welcome, once. */
+  --mirno-duration-rise: 900ms;
   --mirno-ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -79,6 +91,7 @@
     --mirno-duration-hover: 0ms;
     --mirno-duration-pane: 0ms;
     --mirno-duration-chart: 0ms;
+    --mirno-duration-rise: 0ms;
   }
 
   *,
@@ -108,4 +121,9 @@
 .mirno-focusable:focus-visible {
   outline: var(--mirno-ring) solid var(--mirno-focus);
   outline-offset: 1px;
+}
+
+/* What a person decides about: a change, a receipt, a request for access. */
+.mirno-exact {
+  --mirno-font-mono: var(--mirno-font-exact);
 }

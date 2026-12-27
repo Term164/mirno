@@ -1,9 +1,16 @@
 //! A plain TCP connection with a bounded wait and a reason when it fails.
 
-use super::failure::{self, Hop};
+use super::{
+    bare_host,
+    failure::{self, Hop},
+    limits::TCP_NEXT_ADDRESS_AFTER,
+};
 use crate::{DriverError, ServerEndpoint, TlsPolicy};
 use std::{io, net::SocketAddr, time::Duration};
-use tokio::net::{TcpSocket, TcpStream, lookup_host};
+use tokio::{
+    net::{TcpSocket, TcpStream, lookup_host},
+    task::JoinSet,
+};
 
 /// Which addresses a name may be connected to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,7 +48,7 @@ pub(super) async fn resolve(
     hop: Hop,
     reach: Reach,
 ) -> Result<Vec<SocketAddr>, DriverError> {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let host = bare_host(host);
     let found: Vec<SocketAddr> = lookup_host((host, port))
         .await
         .map_err(|_| failure::name_not_found(hop))?
@@ -75,17 +82,49 @@ async fn connect_any(
     reach: Reach,
 ) -> Result<TcpStream, DriverError> {
     let addresses = resolve(host, port, hop, reach).await?;
+    first_to_answer(addresses, connect_address)
+        .await
+        .map_err(|error| match error {
+            Some(error) => failure::io_failure(&error, hop),
+            None => failure::name_not_found(hop),
+        })
+}
+
+/// Tries the addresses in their order. The next one starts when the one before it failed or has
+/// been silent for a moment, so an address that never answers does not use up the time of one
+/// that would. The first connection wins and the others are given up.
+async fn first_to_answer<T, F>(
+    addresses: Vec<SocketAddr>,
+    connect: impl Fn(SocketAddr) -> F,
+) -> Result<T, Option<io::Error>>
+where
+    T: Send + 'static,
+    F: Future<Output = io::Result<T>> + Send + 'static,
+{
+    let mut waiting = addresses.into_iter();
+    let mut attempts = JoinSet::new();
     let mut last = None;
-    for address in addresses {
-        match connect_address(address).await {
-            Ok(stream) => return Ok(stream),
-            Err(error) => last = Some(error),
+    loop {
+        let next = waiting.next();
+        let more = next.is_some();
+        if let Some(address) = next {
+            attempts.spawn(connect(address));
+        }
+        let ended = if more && waiting.len() > 0 {
+            match tokio::time::timeout(TCP_NEXT_ADDRESS_AFTER, attempts.join_next()).await {
+                Ok(ended) => ended,
+                Err(_) => continue,
+            }
+        } else {
+            attempts.join_next().await
+        };
+        match ended {
+            Some(Ok(Ok(stream))) => return Ok(stream),
+            Some(Ok(Err(error))) => last = Some(error),
+            Some(Err(_)) => {}
+            None => return Err(last),
         }
     }
-    Err(match last {
-        Some(error) => failure::io_failure(&error, hop),
-        None => failure::name_not_found(hop),
-    })
 }
 
 async fn connect_address(address: SocketAddr) -> io::Result<TcpStream> {
@@ -137,5 +176,36 @@ mod tests {
             .await
             .expect("loopback");
         assert!(found.iter().all(|a| a.ip().is_loopback()));
+    }
+
+    #[tokio::test]
+    async fn an_address_that_never_answers_does_not_use_up_the_time_of_the_next() {
+        let list = addresses(&["192.0.2.1:1", "192.0.2.2:1", "192.0.2.3:1"]);
+        let started = tokio::time::Instant::now();
+        let found = first_to_answer(list.clone(), |address| async move {
+            match address.ip().to_string().as_str() {
+                "192.0.2.1" => std::future::pending().await,
+                "192.0.2.2" => Err(io::Error::from(io::ErrorKind::ConnectionRefused)),
+                _ => Ok(address),
+            }
+        })
+        .await
+        .expect("the last one answers");
+        assert_eq!(found, list[2]);
+        assert!(started.elapsed() < TCP_NEXT_ADDRESS_AFTER * 8);
+    }
+
+    #[tokio::test]
+    async fn when_no_address_answers_the_last_reason_is_told() {
+        let list = addresses(&["192.0.2.1:1", "192.0.2.2:1"]);
+        let error = first_to_answer(list, |_| async {
+            Err::<(), _>(io::Error::from(io::ErrorKind::ConnectionRefused))
+        })
+        .await
+        .expect_err("refused");
+        assert_eq!(
+            error.map(|error| error.kind()),
+            Some(io::ErrorKind::ConnectionRefused)
+        );
     }
 }

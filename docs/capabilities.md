@@ -4,21 +4,32 @@ What Mirno can do on each database, which versions were tested, and the limits t
 
 ## On each database
 
-| Capability                              | SQLite                            | PostgreSQL                                       | MySQL                                             |
-| --------------------------------------- | --------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
-| Browse tables, keys and indexes         | Yes                               | Yes, one schema for each connection              | Yes. Triggers are not shown to a reader           |
-| Run a read, and stop it                 | Yes                               | Yes                                              | Yes                                               |
-| Plan of a statement, without running it | `EXPLAIN QUERY PLAN`              | `EXPLAIN`, never `ANALYZE`                       | `EXPLAIN`, never `ANALYZE`                        |
-| Reads by agents and programs            | Yes, held by the engine itself    | With an account that can only read               | With an account that can only read                |
-| Restricted columns                      | Yes, also behind a view           | When the account cannot read them                | When the account cannot read them                 |
-| Change rows after a review              | Yes, when the file can be written | With a second account, on the main server, on 18 | With a second account, on the main server, on 8.4 |
-| Undo a change for seven days            | Wherever a change is possible     | Wherever a change is possible                    | Wherever a change is possible                     |
-| Test a change on a dump first           | Yes                               | Yes                                              | Yes                                               |
-| Encrypted connection                    | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
+| Capability                                       | SQLite                            | PostgreSQL                                       | MySQL                                             |
+| ------------------------------------------------ | --------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
+| Browse tables, views, keys, indexes, check rules | Yes                               | Yes                                              | Yes                                               |
+| Browse triggers                                  | Yes                               | Yes                                              | With an account that has rights on them           |
+| Browse functions and procedures                  | SQLite keeps none                 | Yes                                              | With an account that has rights on them           |
+| Browse types and sequences                       | SQLite has none                   | Enum types, domains and sequences                | Enum columns are shown at the column              |
+| Read the code of a view                          | Yes                               | Yes                                              | With the right `SHOW VIEW`                        |
+| Map of the foreign keys                          | Yes                               | Yes                                              | Yes                                               |
+| Follow a row to the rows it is connected to      | Yes                               | Yes                                              | Yes                                               |
+| Run a read, and stop it                          | Yes                               | Yes                                              | Yes                                               |
+| Plan of a statement, without running it          | `EXPLAIN QUERY PLAN`              | `EXPLAIN`, never `ANALYZE`                       | `EXPLAIN`, never `ANALYZE`                        |
+| Reads by agents and programs                     | Yes, held by the engine itself    | With an account that can only read               | With an account that can only read                |
+| Restricted columns                               | Yes, also behind a view           | When the account cannot read them                | When the account cannot read them                 |
+| Change rows after a review                       | Yes, when the file can be written | With a second account, on the main server, on 18 | With a second account, on the main server, on 8.4 |
+| Undo a change for seven days                     | Wherever a change is possible     | Wherever a change is possible                    | Wherever a change is possible                     |
+| Test a change on a dump first                    | Yes                               | Yes                                              | Yes                                               |
+| Encrypted connection                             | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
 
 - **Reading** always means one statement that cannot change anything. A person's own query is held to that as well. A tab can hold several statements, and **Run** takes the one under the cursor or the selection.
-- **A first look at a table** from the Explorer is such a read: all columns, at most 100 rows.
-- **Changing** means one `UPDATE` of at most 100 rows in one table with a primary key. [Changing data](changes.md#what-can-be-changed) lists what is refused. Inserting, deleting and changing definitions are not offered on any engine. They can be drafted and copied.
+- **A MySQL account that can only read** usually has no rights on functions and triggers. MySQL then hides them, and the Explorer says that some may be missing.
+- **The code** of a view, a function or a trigger can be read and copied. Mirno does not run a function from the Explorer. An agent sees the names of functions, not their code.
+- **The map** shows foreign keys, and nothing where a database has none. It holds at most 60 tables. A click on one keeps it and the tables next to it. A database with 31 tables or more starts as up to 16 areas of related tables. You can name them, and an agent can suggest names from the names of the tables. The Explorer lists the tables by the same areas.
+- **A table from the Explorer** is such a read: all columns, 500 rows at a time, in the order of its key. When the table has more, **Next** and **Previous** go through it, and sorting and filtering ask the database for other rows. Without a key the order is not fixed, so pages can share rows or miss some. **Export** saves the rows that are shown.
+- **Following a row** uses the foreign keys, so a table without one shows only the row itself. Mirno reads the first 5 connected rows of each table, and **Open all as a table** shows the rest. Where no index helps, it reads only when you choose **Look**, and says why. It does not follow a restricted column.
+- **The schema of a PostgreSQL connection** is where names without a schema are looked up. The Explorer lists every schema the account can see.
+- **Changing** means one `UPDATE` of at most 100 rows in one table with a primary key. [Changing data](changes.md#what-can-be-changed) lists what is refused. On a Local connection it can also mean one `INSERT` or one `DELETE` of at most 100 rows, on every engine. Elsewhere those, and changes of definitions everywhere, can be drafted and copied.
 - **Reader accounts** and the account for changes are explained in [accounts for Mirno](accounts.md).
 - Mirno changes data only on the server versions it was tested on. On any other version it reads, and the connection says why it does not change anything. A way back that was made before an upgrade of the server cannot be used after it, until the new version is tested too.
 - Changes are off everywhere when Mirno cannot keep its own file encrypted, because the way back could not be kept either.
@@ -27,13 +38,17 @@ What Mirno can do on each database, which versions were tested, and the limits t
 
 A person sets the environment of a connection. A new one is Unknown until then.
 
-| Environment     | An agent that stays on this computer | An agent with a remote model, or a paired program | Values in saved queries |
-| --------------- | ------------------------------------ | ------------------------------------------------- | ----------------------- |
-| Local           | Reads without asking                 | Asks                                              | Kept, encrypted         |
-| Sandbox         | Asks                                 | Asks                                              | Kept, encrypted         |
-| Production dump | Asks                                 | Asks                                              | Not kept                |
-| Production      | Asks                                 | Asks                                              | Not kept                |
-| Unknown         | Asks, like production                | Asks, like production                             | Not kept                |
+| Environment     | An agent that stays on this computer | An agent with a remote model, or a paired program                                                   | Values in saved queries |
+| --------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------- | ----------------------- |
+| Local           | Reads without asking                 | An agent asks once in a conversation or never, as the person decided. A program asks for each table | Kept, encrypted         |
+| Sandbox         | Asks                                 | Asks                                                                                                | Kept, encrypted         |
+| Production dump | Asks                                 | Asks                                                                                                | Not kept                |
+| Production      | Asks                                 | Asks                                                                                                | Not kept                |
+| Unknown         | Asks, like production                | Asks, like production                                                                               | Not kept                |
+
+On a Local connection an agent with a remote model asks once in a conversation, for every table. Its access ends after an hour. The person can let agents read without asking there, which a system dialog confirms once when the database is not on this computer. In every other environment, and for a paired program, the question names the tables.
+
+Any connection can be closed to agents and programs. They then do not see it.
 
 Claude Code and Codex use a remote model. The only agent that stays on this computer is the simulated one in the sample data. Moving a connection from Production or Unknown to another environment needs a system dialog. Every change needs a review and a system dialog, in every environment.
 
@@ -60,10 +75,15 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 - The SQL check refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
 - A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
-- SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
+- SQLite identity checks do not notice an in-place overwrite that keeps the same file and header. Between two connections they do not notice an exact copy of the whole disk in the place of the first one either.
 - A value longer than 4 KiB is shown up to there and can be loaded in full up to 1 MiB, while its result is kept and as long as the long values of the result stay below 16 MiB together.
 - **Copy table** copies all rows as they are shown, for a spreadsheet. **Export** saves every row of a finished result as CSV, as CSV for spreadsheets or as JSON. That is at most the rows Mirno read, see the limits of a query. Very long text can be cut and binary values are only described, and Mirno says how many. The file holds every column of the result, also restricted ones, and Mirno does not encrypt it. There is no Excel file.
+- A chart shows a limited number of things: 30 categories, 3 series of bars, 4 parts of a whole, 6 lines, 2,000 points, or 31 by 30 fields of a heatmap. Beyond that Mirno says what to change in the query. A histogram is made from the rows that were read, not from the whole table.
+- The buttons of the **Chart** tab come from the names and types of the columns and the rows that are loaded. Whether a chart answers the question is up to the agent, so look at its SQL, which is one click away.
 - More about servers is in [PostgreSQL and MySQL](server-engines.md#known-limits).
+
+- **Fix it for me** is offered when other SQL could solve the problem, not when a connection is lost or a value is missing. Whether the correction means what you meant is up to you, so its SQL stands above its rows.
+- A question about SQL is refused when the SQL and its parameters are longer than 8,000 characters, or have the name of a restricted column anywhere in them.
 
 ### Changing
 
@@ -73,12 +93,15 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 
 - See the limits of [agents](agents.md#limits) and of [paired programs](programs.md#limits).
 - A view has not been looked at in T3 Code itself, and the window coming forward for a program has not been seen in the native app.
-- Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex. Therefore an official build must wait for the owner and a lawyer.
+- Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex.
 
 ### The app
 
-- There are no installers yet, and nothing is signed.
+- There is a download for macOS on Apple silicon only. It opens on macOS 14 or later and has been tried on 27.3. There is none for Windows, Linux or Macs with an Intel processor.
+- Mirno does not update itself. It looks for a newer version when you ask, and leads to its page.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
+- The menu bar with its Help menu is there on macOS only. Elsewhere the same is in **Settings → Help**.
+- The update check uses no proxy.
 - The native windows and dialogs were only seen on macOS. On Linux, Enter presses Allow because Allow has the default focus.
 - It was not tried with a screen reader. See [accessibility](accessibility.md).
 

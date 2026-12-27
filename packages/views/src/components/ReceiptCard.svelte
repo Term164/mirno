@@ -34,7 +34,7 @@
   const copy = $derived(receiptCopy(receipt, placeLabel(environment, connectionName)));
 </script>
 
-<section class="receipt" aria-label="Receipt: {receipt.title}">
+<section class="receipt mirno-exact" aria-label="Receipt: {receipt.title}">
   <header>
     <h2>{receipt.title}</h2>
     <TargetBadge {environment} {permission} {snapshotAt} name={connectionName} showName whereOnly />

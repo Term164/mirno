@@ -1,11 +1,16 @@
 import {
   limitsFromDefaults,
+  mayCreateAccounts,
+  mayReadWithoutAsking,
   toServiceError,
   type CheckReport,
   type Connection,
   type ConnectionId,
+  type CreatedAccounts,
   type Dialect,
+  type Environment,
   type FilePurpose,
+  type FoundTable,
   type HostKeyFinding,
   type IdentityFinding,
   type Project,
@@ -18,31 +23,31 @@ import {
   type SetupRequestOf,
   type SetupResponseOf,
 } from "@mirno/contracts";
+import { counted } from "@mirno/views/plain";
+import { readConnectionUrl } from "./url";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
-import { CheckSession } from "./check.svelte";
+import { CheckSession, type CheckKeys } from "./check.svelte";
+import { HiddenColumns } from "./columns.svelte";
+import { FieldProblems } from "./fields.svelte";
 import { HostKeyPins } from "./pins.svelte";
 import { ProjectEditor } from "./projects.svelte";
 import { SecretFields } from "./secrets.svelte";
 import { checkedNote, checkSummary } from "./text";
 import {
-  SECRET_KINDS,
   blankValues,
-  fieldInUse,
   fromDraft,
   isLowering,
-  newRestrictedRow,
+  isOnThisComputer,
+  opensReading,
   portAfterEngineChange,
   toDraft,
-  usesSecret,
-  validateSecrets,
-  validateValues,
-  type FieldErrors,
   type FormValues,
-  type SecretInput,
-  type SecretKind,
 } from "./form";
+import { SECRET_KINDS, usesSecret, type SecretInput, type SecretKind } from "./secret-input";
+import { validateSecrets, validateValues, type FieldErrors } from "./validate";
+import { SetupWizard } from "./wizard.svelte";
 
 export interface SetupTarget {
   projectId: ProjectId | null;
@@ -51,14 +56,31 @@ export interface SetupTarget {
 
 export type SetupPhase = "loading" | "ready" | "failed";
 /** What the page is waiting for the host to ask the person, in a dialog of its own. */
-export type NativeWait = "none" | "lowering" | "removal";
+export type NativeWait = "none" | "lowering" | "reading" | "accounts" | "removal";
+
+/**
+ * How agents get an account that can only read, when the one that signed in is not: Mirno creates
+ * it, the person signs in with a login that lets Mirno do so, it needs a place for the password
+ * first, or a database administrator runs the script.
+ */
+export type AccountWay = "create" | "signIn" | "store" | "script";
 
 export interface SavedNotice {
   connection: Connection;
   revisionChanged: boolean;
   created: boolean;
-  /** `willBeLearned` after an edit means Mirno remembers the database it finds at the new address. */
+  /** The connection has another name than before. */
+  renamed: boolean;
+  /** `willBeLearned` after an edit means Mirno remembers the database it finds at this address. */
   identity: IdentityFinding;
+  /** What Mirno created on the server with this save. */
+  accounts: CreatedAccounts | null;
+}
+
+/** Why the last save or removal did not happen. */
+export interface FailedStep {
+  step: "save" | "removal";
+  error: ServiceError;
 }
 
 function errorOf(error: unknown): ServiceError {
@@ -112,18 +134,26 @@ export class SetupState {
   readonly secrets = new SecretFields();
   readonly checkSession = new CheckSession();
   sessionOnly = $state(false);
+  /** Mirno creates the accounts it needs, unless the person wants to do that. */
+  wantsAccounts = $state(true);
 
-  touched = $state<Record<string, boolean>>({});
-  attempted = $state(false);
-  /** Errors from a request that concerned one field, such as a file chooser. */
-  fieldProblems = $state<Record<string, string>>({});
-
+  /** What the checks of the window find, for `fields`. */
+  found: FieldErrors = $derived.by(() => ({
+    ...validateValues(this.values, this.limits, {
+      projectRequired: !this.editing,
+      environmentRequired: this.guided,
+    }),
+    ...validateSecrets(this.values, this.secrets.inputs, this.limits),
+  }));
+  readonly fields = new FieldProblems(this);
   readonly projectEditor = new ProjectEditor(this);
+  readonly columns = new HiddenColumns(this);
+  readonly wizard = new SetupWizard(this);
 
   saving = $state(false);
   removing = $state(false);
   wait = $state<NativeWait>("none");
-  saveError = $state.raw<ServiceError | null>(null);
+  failed = $state.raw<FailedStep | null>(null);
   saved = $state.raw<SavedNotice | null>(null);
   removed = $state.raw<{ name: string } | null>(null);
 
@@ -132,16 +162,12 @@ export class SetupState {
   choosing = $state<FilePurpose | null>(null);
   /** Moves focus to the name after a project was made or renamed. */
   readonly focusName = new FocusSignal();
-  /** Moves focus to the first field with a problem. */
-  readonly focusProblem = new FocusSignal();
   /** Moves focus to the alert that explains a failed save or removal. */
   readonly focusAlert = new FocusSignal();
   /** Moves focus to the start of the check results. */
   readonly focusResults = new FocusSignal();
 
   #stopLink: (() => void) | null = null;
-  /** The fields left since the pointer went down, or null while it is up. */
-  #leftWhilePressed: string[] | null = null;
 
   constructor(client: SetupClient, target: SetupTarget) {
     this.client = client;
@@ -191,6 +217,7 @@ export class SetupState {
   #adopt(values: FormValues): void {
     this.values = values;
     this.pins.adopt(values);
+    this.columns.adopt();
     this.#markSaved(values, null);
   }
 
@@ -229,6 +256,16 @@ export class SetupState {
     return this.values.connectionId !== null;
   }
 
+  /** A new connection is made step by step. A stored one is edited on one page. */
+  get guided(): boolean {
+    return !this.editing;
+  }
+
+  /** The new connection is saved and nothing was typed since. */
+  get finished(): boolean {
+    return this.saved?.created === true && !this.unsaved;
+  }
+
   get userProjects(): Project[] {
     return this.projects.filter((project) => !project.sampleData);
   }
@@ -245,60 +282,112 @@ export class SetupState {
       : false;
   }
 
-  /** Only a problem with a field in use can block. A hidden field's old answer waits for its return. */
-  errors: FieldErrors = $derived.by(() => {
-    const inUse = Object.fromEntries(
-      Object.entries(this.fieldProblems).filter(([field]) => fieldInUse(this.values, field)),
-    );
-    return {
-      ...validateValues(this.values, this.limits, { projectRequired: !this.editing }),
-      ...validateSecrets(this.values, this.secrets.inputs, this.limits),
-      ...inUse,
-    };
-  });
+  /** Whether a save lets agents read something new without a question, which the host confirms. */
+  get opensReading(): boolean {
+    return opensReading(this.editing ? this.original : null, this.values);
+  }
 
-  /** The problem to show beside a field: after the person leaves it or tries to continue. */
-  problem(field: string): string | null {
-    if (!(this.attempted || this.touched[field])) {
-      return fieldInUse(this.values, field) ? (this.fieldProblems[field] ?? null) : null;
-    }
-    return this.errors[field] ?? null;
+  /** For a server on this computer. The person chose it, and the test says whether it works. */
+  async testWithoutEncryption(): Promise<void> {
+    this.values.tls = "loopbackOnly";
+    await this.check();
+  }
+
+  get onThisComputer(): boolean {
+    return isOnThisComputer(this.values);
+  }
+
+  /** Secrets of this connection stay in memory only. */
+  get #keepsNothing(): boolean {
+    return this.sessionOnly || !this.secureStorage.available;
+  }
+
+  get accountWay(): AccountWay {
+    if (this.values.engine === "sqlite" || !mayCreateAccounts(this.values.environment))
+      return "script";
+    if (this.connectionReport?.accountCreation.kind !== "possible") return "signIn";
+    return this.#keepsNothing ? "store" : "create";
+  }
+
+  /** Whether the next save creates the accounts. Only agents need them. */
+  get createsAccounts(): boolean {
+    return (
+      this.wantsAccounts &&
+      this.values.agentReads !== "never" &&
+      this.connectionReport?.agentAccess.kind === "refused" &&
+      this.accountWay === "create"
+    );
   }
 
   /**
-   * The person left a field, so its problem may show. A message moves what is below it. While the
-   * pointer is down that would lose the click that is being made, so it waits for `released`.
+   * Fills in the form from a connection URL that was pasted or typed as the host. Returns whether
+   * the text was one. It can hold a password, so it never stays in the host field.
    */
-  touch(field: string): void {
-    if (this.#leftWhilePressed) this.#leftWhilePressed.push(field);
-    else if (!this.touched[field]) this.touched[field] = true;
-  }
-
-  pressed(): void {
-    this.#leftWhilePressed ??= [];
-  }
-
-  released(): void {
-    const left = this.#leftWhilePressed ?? [];
-    this.#leftWhilePressed = null;
-    for (const field of left) this.touch(field);
-  }
-
-  clearProblem(field: string): void {
-    if (this.fieldProblems[field]) {
-      const { [field]: _gone, ...rest } = this.fieldProblems;
-      this.fieldProblems = rest;
+  takeUrl(text: string): boolean {
+    const read = readConnectionUrl(text);
+    if (!read) return false;
+    if (read.kind === "unreadable") {
+      this.fields.fail("host", read);
+      return true;
     }
+    const { values, password } = read.parts;
+    if (this.editing && values.engine !== this.values.engine) {
+      this.fields.fail("host", {
+        message:
+          "This connection URL is for another engine, and the engine cannot change. Add a new connection for it.",
+      });
+      return true;
+    }
+    this.fields.clear("host");
+    Object.assign(this.values, values);
+    // What was typed before belongs to the server before. It must not go to this one.
+    this.secrets.choose("password", "keep");
+    this.secrets.choose("changePassword", "keep");
+    if (password) {
+      this.secrets.choose("password", "set");
+      this.secrets.type("password", password);
+    }
+    announcer.say(
+      password
+        ? "Filled in from the URL, with the password."
+        : "Filled in from the URL. It has no password.",
+    );
+    return true;
   }
 
-  formKey: string = $derived.by(() => {
-    const draft = this.draft;
-    return JSON.stringify([
-      draft.endpoint,
-      draft.restrictedColumns,
-      SECRET_KINDS.map((kind) => (usesSecret(this.values, kind) ? this.secrets.edits(kind) : 0)),
-    ]);
+  /**
+   * What a check looks at. The environment is part of it, because the rights the account for
+   * changes needs depend on it. The name is not.
+   */
+  #keys: CheckKeys = $derived.by(() => {
+    const { endpoint, environment, restrictedColumns } = this.draft;
+    const secrets = SECRET_KINDS.map((kind) =>
+      usesSecret(this.values, kind) ? this.secrets.edits(kind) : 0,
+    );
+    return {
+      form: JSON.stringify([endpoint, environment, restrictedColumns, secrets]),
+      connection: JSON.stringify([endpoint, secrets]),
+      endpoint: JSON.stringify(endpoint),
+    };
   });
+
+  get formKey(): string {
+    return this.#keys.form;
+  }
+
+  get endpointKey(): string {
+    return this.#keys.endpoint;
+  }
+
+  /** The last report, when it is about the address and accounts in the form now. */
+  get connectionReport(): CheckReport | null {
+    return this.checkSession.forConnection(this.#keys.connection);
+  }
+
+  /** What agents could read in this database, or null when no check has read it. */
+  get tables(): FoundTable[] | null {
+    return this.checkSession.tablesOf(this.endpointKey);
+  }
 
   /** The report matches what is in the form now. */
   get reportFresh(): boolean {
@@ -309,8 +398,11 @@ export class SetupState {
     return this.checkSession.fresh(this.formKey);
   }
 
-  dirty: boolean = $derived(
-    JSON.stringify(this.values) !== this.#initial || this.pins.changed || this.secrets.touched,
+  /** The form holds input that nobody saved. A form that is not there yet, or no more, has none. */
+  unsaved: boolean = $derived(
+    this.phase === "ready" &&
+      this.removed === null &&
+      (JSON.stringify(this.values) !== this.#initial || this.pins.changed || this.secrets.touched),
   );
 
   /** Whether exactly the values in the form were checked, in words for the footer. */
@@ -324,7 +416,7 @@ export class SetupState {
 
   /** A changed connection can be loaded again. A taken name cannot be helped that way. */
   get reloadOffered(): boolean {
-    return this.saveError?.code === "CONFLICT" && this.editing;
+    return this.failed?.error.code === "CONFLICT" && this.editing;
   }
 
   get busy(): boolean {
@@ -345,7 +437,7 @@ export class SetupState {
     const step = this.#stepBlocker();
     if (step) return step;
     if (this.values.engine !== "sqlite" && this.values.ssh && this.pins.key === "") {
-      return "Check the connection and confirm the SSH host key first.";
+      return "Test the connection and confirm the SSH host key first.";
     }
     const report = this.freshReport;
     if (report?.outcome === "needsHostKey") {
@@ -353,7 +445,7 @@ export class SetupState {
     }
     if (report?.identity === "different" && this.checkSession.differentChoice !== "use") {
       return this.checkSession.differentChoice === "decline"
-        ? "You chose not to use the other database. Change the address and check again."
+        ? "You chose not to use the other database. Change the address and test again."
         : "Choose whether to use the other database before saving.";
     }
     return null;
@@ -372,38 +464,34 @@ export class SetupState {
     this.values.engine = engine;
   }
 
-  addRestricted(): void {
-    if (this.values.restricted.length >= this.limits.restrictedColumnsMax) return;
-    this.values.restricted.push(newRestrictedRow());
+  /** A name is taken only in its project, so the news of that goes with the choice. */
+  chooseProject(id: ProjectId | null): void {
+    if (id === this.values.projectId) return;
+    this.values.projectId = id;
+    this.fields.clear("name");
+    if (this.failed?.error.code === "NAME_TAKEN") this.failed = null;
   }
 
-  removeRestricted(key: number): void {
-    this.values.restricted = this.values.restricted.filter((row) => row.key !== key);
+  /** Whether a secret that is held goes with the next save, because the form has no use for it. */
+  dropsSecret(kind: SecretKind): boolean {
+    return this.secrets.state(kind) !== "notSet" && !usesSecret(this.values, kind);
+  }
+
+  /** Reading without a question belongs to a local database, so another answer ends it. */
+  chooseEnvironment(environment: Environment): void {
+    this.values.environment = environment;
+    if (this.values.agentReads === "withoutAsking" && !mayReadWithoutAsking(environment))
+      this.values.agentReads = "ask";
   }
 
   typeSecret(kind: SecretKind, text: string): void {
-    this.clearProblem(kind);
+    this.fields.clear(kind);
     this.secrets.type(kind, text);
   }
 
   chooseSecretOption(kind: SecretKind, change: "keep" | "clear" | "set"): void {
-    this.clearProblem(kind);
+    this.fields.clear(kind);
     this.secrets.choose(kind, change);
-  }
-
-  /* ---------- projects ---------- */
-
-  /** Puts a message beside a field without saying it aloud. */
-  setProblem(field: string, message: string): void {
-    this.fieldProblems = { ...this.fieldProblems, [field]: message };
-    this.touched[field] = true;
-  }
-
-  /** Shows a failure beside the field it concerned and says it aloud. */
-  problemFor(field: string, detail: ServiceError): void {
-    this.fieldProblems = { ...this.fieldProblems, [field]: detail.message };
-    this.touched[field] = true;
-    announcer.say(detail.message, "assertive");
   }
 
   /* ---------- files ---------- */
@@ -412,11 +500,11 @@ export class SetupState {
     if (this.choosing) return;
     const field = FILE_FIELD[purpose];
     this.choosing = purpose;
-    this.clearProblem(field);
+    this.fields.clear(field);
     try {
       const sent = await this.send({ kind: "chooseFile", purpose });
       if (!sent.ok) {
-        this.problemFor(field, sent.error);
+        this.fields.fail(field, sent.error);
         return;
       }
       const { path } = sent.response;
@@ -424,7 +512,7 @@ export class SetupState {
         if (purpose === "sqliteFile") this.values.sqlitePath = path;
         else if (purpose === "caFile") this.values.caFile = path;
         else this.values.sshKeyPath = path;
-        this.touched[field] = true;
+        this.fields.leave(field);
       }
     } finally {
       this.choosing = null;
@@ -433,17 +521,31 @@ export class SetupState {
 
   /* ---------- check ---------- */
 
+  /** Whether the fields the person has come to are filled in well. Shows what is not. */
+  validate(): boolean {
+    return this.#validateOrFocus((field) => !this.guided || this.wizard.hasReached(field));
+  }
+
   /** True when the early checks pass. Otherwise the problems show and focus moves to the first. */
-  #validateOrFocus(): boolean {
-    this.attempted = true;
-    const count = Object.keys(this.errors).length;
-    if (count === 0) return true;
-    this.focusProblem.request();
+  #validateOrFocus(concerns: (field: string) => boolean): boolean {
+    const problems = Object.keys(this.fields.all).filter(concerns);
+    const count = problems.length;
+    if (count === 0) {
+      this.fields.attempted = true;
+      return true;
+    }
+    this.#showProblems(problems);
     announcer.say(
-      `${count} ${count === 1 ? "field needs" : "fields need"} attention before this can go on.`,
+      `${counted(count, "field needs", "fields need")} attention before this can go on.`,
       "assertive",
     );
     return false;
+  }
+
+  /** Shows the problems, on the step that has the first of them. */
+  #showProblems(fields: readonly string[]): void {
+    if (this.guided) this.wizard.reveal(fields);
+    this.fields.showAll();
   }
 
   /**
@@ -453,33 +555,23 @@ export class SetupState {
   #secretRefused(detail: ServiceError): boolean {
     const kind = REFUSED_SECRET[detail.code];
     if (!kind) return false;
-    this.fieldProblems = { ...this.fieldProblems, [kind]: detail.message };
-    this.touched[kind] = true;
+    this.fields.fail(kind, detail);
     this.secrets.demandNew(kind);
-    this.attempted = true;
-    this.focusProblem.request();
-    announcer.say(detail.message, "assertive");
+    this.#showProblems([kind]);
     return true;
   }
 
-  /** The service decides again at every attempt, so an earlier refusal never lingers. */
-  #forgetSecretProblems(): void {
-    this.fieldProblems = Object.fromEntries(
-      Object.entries(this.fieldProblems).filter(
-        ([field]) => !SECRET_KINDS.some((kind) => kind === field),
-      ),
-    );
-  }
-
-  async check(): Promise<void> {
+  /** Connects and says what was found. `quietly` leaves the focus where it is. */
+  async check({ quietly = false } = {}): Promise<void> {
     if (this.checkBlocker) return;
-    this.#forgetSecretProblems();
-    if (!this.#validateOrFocus()) return;
+    // The service decides again at every attempt, so an earlier refusal never lingers.
+    this.fields.clear(...SECRET_KINDS);
+    if (!this.validate()) return;
     const session = this.checkSession;
     session.checking = true;
     session.error = null;
-    this.saveError = null;
-    const key = this.formKey;
+    this.failed = null;
+    const keys = this.#keys;
     try {
       const sent = await this.send({
         kind: "checkDraft",
@@ -493,12 +585,12 @@ export class SetupState {
         }
         return;
       }
-      session.record(sent.response.report, key);
+      session.record(sent.response.report, keys);
       announcer.say(
         checkSummary(sent.response.report),
         sent.response.report.outcome === "failed" ? "assertive" : "polite",
       );
-      this.focusResults.request();
+      if (!quietly) this.focusResults.request();
     } finally {
       session.checking = false;
     }
@@ -510,8 +602,8 @@ export class SetupState {
     if (!finding || this.busy) return;
     if (this.pins.changedFrom(finding) !== null && !this.checkSession.keyChangeConfirmed) return;
     this.pins.pin(finding.fingerprint);
-    this.touched["sshHost"] = true;
-    await this.check();
+    this.fields.leave("sshHost");
+    await (this.guided && this.wizard.step === "connect" ? this.wizard.resume() : this.check());
   }
 
   /* ---------- save and remove ---------- */
@@ -519,17 +611,18 @@ export class SetupState {
   async save(): Promise<void> {
     const blocker = this.saveBlocker;
     if (blocker) {
-      this.attempted = true;
+      this.fields.attempted = true;
       announcer.say(blocker, "assertive");
       return;
     }
-    this.#forgetSecretProblems();
-    if (!this.#validateOrFocus()) return;
+    this.fields.clear(...SECRET_KINDS);
+    if (!this.#validateOrFocus(() => true)) return;
     this.saving = true;
-    this.saveError = null;
+    this.failed = null;
     this.saved = null;
-    this.wait = this.lowering ? "lowering" : "none";
+    this.wait = this.#saveWait();
     const wasNew = !this.editing;
+    const nameBefore = this.original?.name.trim();
     const fresh = this.freshReport;
     // What the report showed, so only that database is accepted.
     const accepted =
@@ -546,7 +639,8 @@ export class SetupState {
         draft: this.draft,
         secrets: this.secrets.changes(sentValues, sentSecrets),
         acceptDatabase: accepted?.identityToken ?? null,
-        keepSecretsForSessionOnly: this.sessionOnly || !this.secureStorage.available,
+        keepSecretsForSessionOnly: this.#keepsNothing,
+        createAccounts: this.createsAccounts,
       });
       if (!sent.ok) {
         this.#saveFailed(sent.error);
@@ -559,22 +653,29 @@ export class SetupState {
         target.connectionId = connection.id;
         target.projectId = connection.projectId;
         target.baseRevision = connection.revision;
+        if (response.accounts) {
+          target.user = response.accounts.reader;
+          target.changeUser = response.accounts.change ?? target.changeUser;
+        }
       }
       this.secrets.states = response.secrets;
       this.secrets.dropSent(sentSecrets);
       this.#markSaved(sentValues, sentPins);
+      this.columns.keep();
       // The typed secrets are gone from the form, so its key changed without an edit. The report
       // still holds only when it is about exactly what was saved.
-      this.checkSession.rekey(checkedAsSent ? this.formKey : null);
+      this.checkSession.rekey(checkedAsSent ? this.#keys : null);
       this.saved = {
         connection,
         revisionChanged: response.revisionChanged,
         created: wasNew,
+        renamed: connection.name !== nameBefore,
         identity: response.identity,
+        accounts: response.accounts,
       };
-      // The decision was made for this report and is carried out. Another check says what
-      // answers now.
-      if (accepted) this.checkSession.clear();
+      // The decision was made for this report and is carried out, or the connection signs in with
+      // other accounts now. Another check says what holds from here on.
+      if (accepted || response.accounts) this.checkSession.clear();
       this.checkSession.differentChoice = null;
       announcer.say(`Saved ${connection.name}.`);
     } finally {
@@ -583,14 +684,19 @@ export class SetupState {
     }
   }
 
+  /** What the host asks the person about when this form is saved. */
+  #saveWait(): NativeWait {
+    if (this.lowering) return "lowering";
+    if (this.opensReading) return "reading";
+    return this.createsAccounts && !this.onThisComputer ? "accounts" : "none";
+  }
+
   #saveFailed(detail: ServiceError): void {
     if (this.#secretRefused(detail)) return;
-    this.saveError = detail;
+    this.failed = { step: "save", error: detail };
     if (detail.code === "NAME_TAKEN") {
-      this.fieldProblems = { ...this.fieldProblems, name: detail.message };
-      this.touched["name"] = true;
-      this.attempted = true;
-      this.focusProblem.request();
+      this.fields.tell("name", detail.message);
+      this.#showProblems(["name"]);
     } else {
       this.focusAlert.request();
     }
@@ -602,11 +708,11 @@ export class SetupState {
     if (!id || this.busy) return;
     this.removing = true;
     this.wait = "removal";
-    this.saveError = null;
+    this.failed = null;
     try {
       const sent = await this.send({ kind: "removeConnection", connectionId: id });
       if (!sent.ok) {
-        this.saveError = sent.error;
+        this.failed = { step: "removal", error: sent.error };
         this.focusAlert.request();
         announcer.say(sent.error.message, "assertive");
         return;
@@ -625,11 +731,9 @@ export class SetupState {
   async reload(): Promise<void> {
     this.secrets.drop();
     this.checkSession.clear();
-    this.saveError = null;
+    this.failed = null;
     this.saved = null;
-    this.attempted = false;
-    this.touched = {};
-    this.fieldProblems = {};
+    this.fields.reset();
     await this.load();
   }
 
@@ -637,7 +741,7 @@ export class SetupState {
 
   /** Asks before dropping input. Returns true when the window may close now. */
   requestClose(): boolean {
-    if (this.dirty && !this.removed) {
+    if (this.unsaved) {
       this.closeAsk = true;
       return false;
     }

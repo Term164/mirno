@@ -22,7 +22,7 @@
 <section aria-labelledby="keys-grid">
   <h3 id="keys-grid">In a result</h3>
   <ul>
-    {#each keyHelpLines(true) as line (line)}<li>{line}</li>{/each}
+    {#each keyHelpLines({ editing: true, following: true }) as line (line)}<li>{line}</li>{/each}
   </ul>
 </section>
 <section aria-labelledby="keys-other">

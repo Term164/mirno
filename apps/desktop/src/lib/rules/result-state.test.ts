@@ -92,6 +92,17 @@ describe("resultNotices", () => {
     expect(resultNotices(base({ runError }))[0]?.spec.buttons).toEqual([]);
   });
 
+  it("offers no review for a change that has none, and says what can be changed", () => {
+    const runError = { code: "SQL_NOT_READ_ONLY" as const, message: "CREATE was refused." };
+    const [refused] = resultNotices(base({ runError }));
+    expect(refused?.spec.buttons).toEqual([]);
+    expect(refused?.spec.body).toBe(
+      "CREATE was refused. Mirno changes rows with an UPDATE, an INSERT or a DELETE, and nothing else.",
+    );
+    const [update] = resultNotices(base({ runError, canPropose: true }));
+    expect(update?.spec.body).toBe("CREATE was refused.");
+  });
+
   it("marks rows that were read before a change and offers to read again", () => {
     const changedSince = { title: "Fix a name", rows: 2, at: "2026-12-22T09:05:00Z" };
     const [notice] = resultNotices(base({ changedSince }));

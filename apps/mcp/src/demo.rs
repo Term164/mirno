@@ -336,7 +336,7 @@ fn signup_change() -> ViewPage {
         truncated: false,
         chart: Some(ChartSpec {
             chart: ChartType::Bar,
-            x_column_id: "country".to_owned(),
+            x_column_id: Some("country".to_owned()),
             y_column_id: "absolute_change".to_owned(),
             series_column_id: None,
             title: "Change in signups by country".to_owned(),
@@ -401,7 +401,7 @@ fn weekly_signups() -> ViewPage {
         truncated: false,
         chart: Some(ChartSpec {
             chart: ChartType::Line,
-            x_column_id: "week_start".to_owned(),
+            x_column_id: Some("week_start".to_owned()),
             y_column_id: "signups".to_owned(),
             series_column_id: Some("country".to_owned()),
             title: "Weekly signups by country".to_owned(),

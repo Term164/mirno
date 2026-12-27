@@ -25,14 +25,24 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     proposeChange: () => note("propose")(),
     newTab: note("newTab"),
     closeTab: note("closeTab"),
+    hasClosedTab: false,
+    reopenTab: note("reopenTab"),
     showTabs: note("showTabs"),
     addConnection: note("addConnection"),
     newThread: note("newThread"),
+    askAgent: note("askAgent"),
+    chooseModel: note("chooseModel"),
+    hasProvider: true,
+    accessWaits: false,
+    answerAccess: note("answerAccess"),
+    hideTabs: note("hideTabs"),
     attachActiveTab: note("attach"),
     togglePane: note("toggle"),
     togglePalette: note("palette"),
     showRailView: note("rail"),
     openSettings: note("settings"),
+    checkForUpdate: note("check"),
+    hasReleases: true,
     closeOverlay: () => false,
     modalOpen: () => false,
     ...overrides,
@@ -94,7 +104,9 @@ describe("the command list", () => {
   });
 
   it("proposes only a statement that would change something, and never runs it", async () => {
-    expect(buildCommands(fake().context).proposeChange.disabled).toMatch(/changes nothing/);
+    expect(buildCommands(fake().context).proposeChange.disabled).toMatch(
+      /no change of rows at the cursor/,
+    );
     expect(buildCommands(fake({}, null).context).proposeChange.disabled).toMatch(/SQL tab/);
     const { context, calls } = fake({}, { writeAtCaret: "UPDATE a SET b = 1" });
     const command = buildCommands(context).proposeChange;
@@ -115,6 +127,25 @@ describe("the command list", () => {
     expect(handleWindowKey(buildCommands(none.context), event)).toBe(true);
     expect(event.defaultPrevented).toBe(true);
     expect(none.calls).toEqual([]);
+  });
+
+  it("lets a person choose a model where there is a program to ask", async () => {
+    const { context, calls } = fake();
+    const command = buildCommands(context).chooseModel;
+    expect(command.shortcut).toBe("chooseModel");
+    await command.run();
+    expect(calls).toEqual(["chooseModel"]);
+    const without = buildCommands(fake({ hasProvider: false }).context);
+    expect(without.chooseModel.disabled).toBe("No provider is set up.");
+  });
+
+  it("goes to a request for access only while one waits", async () => {
+    const waiting = fake({ accessWaits: true });
+    await buildCommands(waiting.context).answerAccess.run();
+    expect(waiting.calls).toEqual(["answerAccess"]);
+    expect(buildCommands(fake().context).answerAccess.disabled).toBe(
+      "Nobody is asking for access.",
+    );
   });
 
   it("can stop only what runs", () => {

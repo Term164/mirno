@@ -20,15 +20,18 @@ pub use claude::ClaudeCode;
 pub use codex::Codex;
 
 use crate::{
-    AgentProvider,
+    AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost,
     platform::{SUPPORTED, UNSUPPORTED},
 };
-use mirno_contracts::defaults;
+use async_trait::async_trait;
+use installation::{Installation, ModelChoice};
+use mirno_contracts::{ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults};
 use mirno_link::{Gateway, LinkServer};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::sync::{mpsc, watch};
 
 /// What every live provider needs from the host.
 pub struct Surroundings {
@@ -67,6 +70,55 @@ impl Surroundings {
     fn ready(&self) -> Result<(&LinkServer, &Path), String> {
         Ok((self.gateway.link()?, self.folder()?))
     }
+}
+
+/// What differs between the programs. How they are found, shown and picked is the same for all.
+#[async_trait]
+trait LiveProgram: Send + Sync {
+    fn installation(&self) -> &Installation;
+    /// Whether it is there, recent enough and signed in.
+    async fn status(&self) -> ProviderStatus;
+    /// One answer, from a model the program offers.
+    async fn answer(
+        &self,
+        prompt: Prompt,
+        model: ModelChoice,
+        tools: Arc<dyn ToolHost>,
+        events: mpsc::Sender<ProviderEvent>,
+        stop: watch::Receiver<bool>,
+    ) -> Result<TurnOutcome, ServiceError>;
+}
+
+#[async_trait]
+impl<P: LiveProgram> AgentProvider for P {
+    fn at_start(&self) -> Option<Provider> {
+        Some(self.installation().described(ProviderStatus::Checking))
+    }
+
+    fn program_choice(&self) -> Option<&ProgramChoice> {
+        self.installation().choice()
+    }
+
+    async fn discover(&self) -> Provider {
+        let status = self.status().await;
+        self.installation().described(status)
+    }
+
+    async fn prompt(
+        &self,
+        prompt: Prompt,
+        tools: Arc<dyn ToolHost>,
+        events: mpsc::Sender<ProviderEvent>,
+        stop: watch::Receiver<bool>,
+    ) -> Result<TurnOutcome, ServiceError> {
+        let model = self.installation().model_for(&prompt)?;
+        self.answer(prompt, model, tools, events, stop).await
+    }
+}
+
+/// Why no answer can start here.
+fn unavailable(reason: impl Into<String>) -> ServiceError {
+    ServiceError::new(ErrorCode::ProviderUnavailable, reason)
 }
 
 /// Every live provider this version supports.

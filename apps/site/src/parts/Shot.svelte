@@ -3,7 +3,7 @@
 
   interface Props {
     /** A picture that `pnpm screenshots` takes, without its theme. */
-    name: "gain" | "access" | "review" | "receipt";
+    name: "gain" | "map" | "row" | "access" | "review" | "receipt";
     alt: string;
     /** How wide it is drawn above the width of a phone, for the `sizes` of its files. */
     drawn: string;

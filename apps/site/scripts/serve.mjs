@@ -40,10 +40,10 @@ function headersOf(folder) {
 }
 
 /**
- * Builds with the repository public or private. Vite refuses a second build of the same site, so
+ * Builds the site in one of its states, see vite.config.ts. Vite refuses a second build of the same site, so
  * that two do not write into one folder. Here each has a folder of its own.
  */
-export async function build(repository) {
+export async function build(state) {
   const temporary = mkdtempSync(join(tmpdir(), "mirno-site-"));
   built.push(temporary);
   const folder = join(temporary, "dist");
@@ -53,7 +53,7 @@ export async function build(repository) {
     [vite, "build", "--outDir", folder, "--bypass-lock"],
     {
       cwd: site,
-      env: { ...process.env, MIRNO_SITE_REPOSITORY: repository, TMPDIR: temporary },
+      env: { ...process.env, MIRNO_SITE_STATE: state, TMPDIR: temporary },
     },
   );
   return folder;

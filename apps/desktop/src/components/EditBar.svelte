@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Pencil } from "@lucide/svelte";
-  import { EDIT_KEY, editedText } from "@mirno/views";
+  import { editedText } from "@mirno/views";
   import { useApp } from "../context";
   import type { ResultSet } from "../lib/state/results.svelte";
 
@@ -44,10 +44,6 @@
       </button>
     </span>
   </div>
-{:else if cells.rules?.kind === "editable"}
-  <p class="bar hint">
-    Double-click a cell or press {EDIT_KEY} to edit it. A review comes before any save.
-  </p>
 {/if}
 
 <style>
@@ -57,9 +53,6 @@
     padding: var(--mirno-space-1) var(--mirno-space-3);
     border-top: 1px solid var(--mirno-rule);
     font-size: var(--mirno-text-meta);
-  }
-  .hint {
-    color: var(--mirno-muted);
   }
   .edited {
     display: flex;

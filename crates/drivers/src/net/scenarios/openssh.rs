@@ -51,7 +51,7 @@ async fn openssh_shows_the_key_we_pin_and_forwards_with_a_key_file() {
     let sshd = Sshd::start(echo_server.address.port()).await;
 
     // The probe and the tool agree on the fingerprint of the key OpenSSH prefers.
-    let shown = probe_with("127.0.0.1", sshd.port, &quick())
+    let shown = probe_with("127.0.0.1", sshd.port, None, &quick())
         .await
         .expect("a key");
     let by_tool = keys::fingerprint_by_tool(&sshd.dir.path().join("host0.pub"));

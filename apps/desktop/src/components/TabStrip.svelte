@@ -13,13 +13,14 @@
   const app = useApp();
   const ui = useUi();
   const commands = useCommands();
+  const reopenTab = $derived(commands.get("reopenTab"));
   let renaming = $state<string | null>(null);
-  let strip: HTMLElement;
+  let strip: HTMLElement | undefined;
   let list: HTMLElement;
   /** Tabs with a new result whose mark is scrolled out of the strip. */
   let newOutOfView = $state(0);
 
-  const isNew = (tab: Tab): boolean => tab.kind === "query" && tab.unseen && !tab.busy;
+  const isNew = (tab: Tab): boolean => tab.unseen && !tab.busy;
 
   const label = (tab: Tab): string => tab.label(app.tabLookup);
   const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));
@@ -36,7 +37,7 @@
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     show();
     const watcher = new ResizeObserver(show);
-    watcher.observe(strip);
+    if (strip) watcher.observe(strip);
     return () => watcher.disconnect();
   });
 
@@ -82,16 +83,18 @@
     }
   }
 
-  /** Closes a tab. The focus that goes with it moves to the tab in front, or to "New SQL tab". */
+  /**
+   * Closes a tab. The focus that goes with it moves to the tab in front. After the last tab the
+   * strip is gone and the conversation has the window, so it moves to the question field.
+   */
   async function close(id: string): Promise<void> {
-    const hadFocus = strip.contains(document.activeElement);
+    const hadFocus = strip?.contains(document.activeElement);
     await app.queries.closeTab(id);
     await tick();
     if (!hadFocus || document.activeElement !== document.body) return;
-    const next =
-      strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
-      strip.querySelector<HTMLElement>(":scope > button");
-    next?.focus();
+    const next = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (next) next.focus();
+    else ui.composerFocus.request();
   }
 
   async function commit(id: string, text: string): Promise<void> {
@@ -215,6 +218,14 @@
               </DropdownMenu.Item>
             {/each}
           </DropdownMenu.Group>
+          {#if !reopenTab.disabled}
+            <DropdownMenu.Separator class="mirno-menu-sep" />
+            <DropdownMenu.Item class="mirno-menu-item" onSelect={() => void reopenTab.run()}>
+              <span class="check"></span>
+              <span class="item-text">{reopenTab.label}</span>
+              <span class="item-meta">{reopenTab.shortcutLabel}</span>
+            </DropdownMenu.Item>
+          {/if}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

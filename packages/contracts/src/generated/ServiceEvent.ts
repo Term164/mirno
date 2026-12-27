@@ -5,6 +5,7 @@ import type { ClientId } from "./ClientId";
 import type { Connection } from "./Connection";
 import type { ConnectionId } from "./ConnectionId";
 import type { Grant } from "./Grant";
+import type { MenuAction } from "./MenuAction";
 import type { PairedClient } from "./PairedClient";
 import type { Project } from "./Project";
 import type { Proposal } from "./Proposal";
@@ -30,4 +31,5 @@ export type ServiceEvent =
   | { kind: "receipt"; receipt: Receipt }
   | { kind: "project"; project: Project }
   | { kind: "connectionRemoved"; connectionId: ConnectionId }
-  | { kind: "providers"; providers: Array<Provider> };
+  | { kind: "providers"; providers: Array<Provider> }
+  | { kind: "menu"; action: MenuAction };

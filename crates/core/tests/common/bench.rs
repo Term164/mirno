@@ -210,7 +210,7 @@ impl Bench {
     pub async fn editing(&self, result: &ResultId) -> Result<ResultEditing, ServiceError> {
         let result_id = result.clone();
         match self.h.req(Request::GetEditing { result_id }).await? {
-            Response::GetEditing { editing } => Ok(editing),
+            Response::GetEditing { editing, .. } => Ok(editing),
             other => panic!("{other:?}"),
         }
     }
@@ -223,6 +223,42 @@ impl Bench {
         let result_id = result.clone();
         match self.h.req(Request::DraftEdits { result_id, edits }).await? {
             Response::DraftEdits { proposal } => Ok(proposal),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub async fn add_row(
+        &self,
+        result: &ResultId,
+        values: &[(&str, Option<&str>)],
+    ) -> Result<Proposal, ServiceError> {
+        let request = Request::DraftNewRow {
+            result_id: result.clone(),
+            values: values
+                .iter()
+                .map(|(column, value)| NewValue {
+                    column: (*column).to_owned(),
+                    value: value.map(str::to_owned),
+                })
+                .collect(),
+        };
+        match self.h.req(request).await? {
+            Response::DraftNewRow { proposal } => Ok(proposal),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub async fn delete_rows(
+        &self,
+        result: &ResultId,
+        rows: &[u32],
+    ) -> Result<Proposal, ServiceError> {
+        let request = Request::DraftDeletion {
+            result_id: result.clone(),
+            rows: rows.to_vec(),
+        };
+        match self.h.req(request).await? {
+            Response::DraftDeletion { proposal } => Ok(proposal),
             other => panic!("{other:?}"),
         }
     }

@@ -108,8 +108,13 @@ export const reviewHandlers = {
     return { kind: "testOnDump", proposal: test };
   },
   openReview: (service, request) => {
-    proposalOf(service, request.proposalId);
-    return { kind: "openReview" };
+    const { target } = proposalOf(service, request.proposalId);
+    const connection = service.connections.find((c) => c.id === target.connectionId);
+    // A connection that was removed counts as one that nobody classified.
+    return {
+      kind: "openReview",
+      window: isStrictEnvironment(connection?.environment ?? "unclassified"),
+    };
   },
   listReceipts: (service, request) => ({
     kind: "listReceipts",

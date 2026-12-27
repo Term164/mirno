@@ -4,6 +4,10 @@ use std::time::Duration;
 
 /// Name lookup and TCP connect together, for one host.
 pub(super) const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Silence from one address of a host before the next one is tried beside it.
+pub(super) const TCP_NEXT_ADDRESS_AFTER: Duration = Duration::from_millis(250);
+/// Addresses of a host given to a client library that tries them one after the other.
+pub(super) const ROUTE_ADDRESSES_MAX: usize = 4;
 /// From the first byte to an agreed host key, across every host key attempt.
 pub(super) const SSH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// All login attempts together.

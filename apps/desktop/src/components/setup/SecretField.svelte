@@ -1,6 +1,7 @@
 <script lang="ts">
+  import FieldError from "./FieldError.svelte";
   import { CircleAlert, Info } from "@lucide/svelte";
-  import { secretName, type SecretKind } from "../../lib/setup/form";
+  import { secretName, type SecretKind } from "../../lib/setup/secret-input";
   import { useSetup } from "../../lib/setup/context";
   import { secretStateText } from "../../lib/setup/text";
 
@@ -15,26 +16,33 @@
   const setup = useSetup();
   const state = $derived(setup.secrets.state(kind));
   const input = $derived(setup.secrets.input(kind));
-  const problem = $derived(setup.problem(kind));
+  const problem = $derived(setup.fields.of(kind));
   const showInput = $derived(state === "notSet" || input.change === "set");
   const name = $derived(secretName(kind));
+  /** That a connection nobody saved yet has no saved secret goes without saying. */
+  const told = $derived(state !== "notSet" || setup.editing);
 
   const describedby = $derived(
-    [`${id}-state`, problem ? `${id}-error` : null].filter(Boolean).join(" "),
+    [told ? `${id}-state` : null, problem ? `${id}-error` : null].filter(Boolean).join(" ") ||
+      undefined,
   );
 </script>
 
-<div class="secret" role="group" aria-labelledby="{id}-label" aria-describedby={describedby}>
-  <span id="{id}-label" class="label">{label}</span>
+<div class="secret" role="group" aria-label={label} aria-describedby={describedby}>
+  {#if state !== "notSet"}
+    <span class="label">{label}</span>
+  {/if}
 
-  <p id="{id}-state" class="state" data-state={state}>
-    {#if state === "missing" || state === "unavailable"}
-      <CircleAlert size={14} aria-hidden="true" />
-    {:else}
-      <Info size={14} aria-hidden="true" />
-    {/if}
-    <span>{secretStateText(kind, state)}</span>
-  </p>
+  {#if told}
+    <p id="{id}-state" class="state" data-state={state}>
+      {#if state === "missing" || state === "unavailable"}
+        <CircleAlert size={14} aria-hidden="true" />
+      {:else}
+        <Info size={14} aria-hidden="true" />
+      {/if}
+      <span>{secretStateText(kind, state)}</span>
+    </p>
+  {/if}
 
   {#if state !== "notSet"}
     <div class="options" role="radiogroup" aria-label="What to do with the {name}">
@@ -90,16 +98,13 @@
         aria-describedby={describedby}
         value={input.text}
         oninput={(event) => setup.typeSecret(kind, event.currentTarget.value)}
-        onblur={() => setup.touch(kind)}
+        onblur={() => setup.fields.leave(kind)}
       />
     </div>
   {/if}
 
   {#if problem}
-    <p id="{id}-error" class="error">
-      <CircleAlert size={14} aria-hidden="true" />
-      <span>{problem}</span>
-    </p>
+    <FieldError id="{id}-error" message={problem} />
   {/if}
 </div>
 
@@ -136,16 +141,5 @@
   }
   .entry-label {
     font-weight: 600;
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

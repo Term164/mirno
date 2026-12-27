@@ -7,18 +7,45 @@ use std::sync::LazyLock;
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
     pub product: Product,
+    pub help: Help,
     pub limits: Limits,
+    pub charts: Charts,
+    pub store: Store,
     pub simulator: Simulator,
     pub agents: Agents,
     pub link: Link,
     pub pairing: Pairing,
     pub grants: Grants,
     pub setup: Setup,
+    pub sample: Sample,
     pub changes: Changes,
     pub windows: Windows,
     pub layout: Layout,
     pub dev_server: DevServer,
     pub bridge: Bridge,
+}
+
+/// The made-up database for a person who wants to look around first. It is written when they ask.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample {
+    pub name: String,
+    /// Names the project that is made for it where a person has none yet. Their own databases can
+    /// go there later. Beside other projects it is named like the sample.
+    pub project_name: String,
+    /// In Mirno's data folder.
+    pub file_name: String,
+}
+
+/// How much one chart shows. The windows hold to it, and agents are told.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Charts {
+    pub categories_max: usize,
+    pub bar_series_max: usize,
+    pub stack_series_max: usize,
+    pub line_series_max: usize,
+    pub scatter_points_max: usize,
 }
 
 /// Where the page is served from during development.
@@ -49,12 +76,52 @@ pub struct Bridge {
     pub token_min_chars: usize,
 }
 
+/// Mirno's own file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Store {
+    /// How long to wait for another process that holds the file.
+    pub busy_wait_ms: u64,
+    /// Pause between attempts when the engine has no memory left.
+    pub memory_retry_ms: u64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Product {
     pub name: String,
     pub slug: String,
     pub development_identifier: String,
+    pub repository: Repository,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Repository {
+    pub url: String,
+    pub branch: String,
+    /// Whether everyone can open it. Until then nothing links to it, and no newer version is
+    /// looked for.
+    pub public: bool,
+}
+
+/// Where help is, and what Mirno writes down about its own work.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Help {
+    /// These follow the address of the repository.
+    pub guide_path: String,
+    pub releases_path: String,
+    /// Leads on to the page of the newest release, whose address ends in its version.
+    pub newest_release_path: String,
+    pub problem_path: String,
+    pub update_timeout_ms: u64,
+    /// The head of the answer is a few thousand bytes.
+    pub update_answer_max_bytes: u64,
+    pub log_file: String,
+    /// A longer file is set aside and a new one begins. One is kept beside the file in use.
+    pub log_max_bytes: u64,
+    /// How many of the last lines go into a problem report.
+    pub report_log_lines: usize,
 }
 
 /// Agents a person installed, which Mirno starts for an answer.
@@ -84,12 +151,27 @@ pub struct LiveAgent {
     pub name: String,
     pub program: String,
     pub minimum_version: String,
+    pub setup: LiveAgentSetup,
     /// Variables of the person's environment that only this program gets, on top of the common
     /// list. Each program is told where its own settings are and where the other's are not.
     pub environment: Vec<String>,
-    /// The first one is used until a person chooses another. Empty for a program that lists its
-    /// models itself.
-    pub models: Vec<String>,
+    pub capabilities: crate::ProviderCapabilities,
+    /// Whether what it reads goes to a provider outside this computer.
+    pub leaves_device: bool,
+    /// What a person reads about its tools before the first question.
+    pub disclosure: String,
+}
+
+/// How a person gets a program and signs in to it. Mirno shows the commands and never runs them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveAgentSetup {
+    /// The command its maker documents for macOS and Linux.
+    pub install: String,
+    /// What follows the name of the program to sign in.
+    pub sign_in: Vec<String>,
+    /// Which account it needs, as a sentence.
+    pub account: String,
 }
 
 /// The private socket other programs reach Mirno through.
@@ -193,11 +275,26 @@ pub struct LongValueLimits {
     pub result_max_bytes: usize,
 }
 
+/// Names for the areas of a map.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AreaNameLimits {
+    pub name_max_chars: usize,
+    /// Most names one connection keeps.
+    pub kept_max: usize,
+    /// Most areas one question is about.
+    pub areas_max: usize,
+    /// Most tables of one area that an agent hears of.
+    pub tables_told_max: usize,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
     pub agent: QueryBudget,
     pub manual: QueryBudget,
+    /// One read of a row that a person follows, or of the rows connected to it.
+    pub follow: QueryBudget,
     pub metadata: MetadataBudget,
     pub shutdown: ShutdownBudget,
     pub dialogs: DialogLimits,
@@ -213,12 +310,25 @@ pub struct Limits {
     pub agent_history_max_chars: usize,
     /// Longest summary of what another agent answered.
     pub agent_summary_max_chars: usize,
+    /// Longest SQL of an attached tab that goes along with a question.
+    pub attached_sql_max_chars: usize,
     /// Most tables one schema search returns to an agent.
     pub search_result_tables: usize,
+    /// Most function names one schema search returns to an agent.
+    pub search_result_routines: usize,
+    /// Most tables one map of relationships shows.
+    pub map_tables_max: usize,
+    pub area_names: AreaNameLimits,
+    /// How much of the code of one view, function or trigger is shown.
+    pub definition_max_bytes: usize,
     /// Results whose rows are gone but which can still say so.
     pub result_handles_max: usize,
     /// How much of the first prompt becomes the thread title.
     pub thread_title_max_chars: usize,
+    /// Longest name of a table or column inside a sentence.
+    pub names_in_text_max_chars: usize,
+    /// Longest key of a row inside a sentence. The rows below it show it in full.
+    pub keys_in_text_max_chars: usize,
     /// Longest name Mirno gives a file with the rows of a result, without its ending.
     pub export_name_max_chars: usize,
     /// Longest title or measure of a chart.
@@ -283,6 +393,11 @@ pub struct Setup {
     /// Longest password or passphrase.
     pub entry_max_chars: usize,
     pub restricted_columns_max: usize,
+    /// Words that make the setup window suggest hiding a column. Words of one entry follow each
+    /// other in the name, however the name writes them.
+    pub sensitive_column_names: Vec<String>,
+    /// How many columns the window lists at once when a person looks for one to hide.
+    pub columns_listed_max: usize,
     pub projects_max: usize,
     pub connections_max: usize,
     /// The whole of one check: reading the SSH host key, connecting and reading the catalog.
@@ -298,6 +413,9 @@ pub struct Setup {
     pub script_user: String,
     /// The account for changes that the other script creates.
     pub script_change_user: String,
+    /// How many random characters follow those names in an account Mirno makes itself, so that it
+    /// never meets one that exists.
+    pub account_suffix_chars: usize,
     /// Written into the account script where the password belongs. Not valid SQL, so the script
     /// fails until the administrator replaces it.
     pub script_password_placeholder: String,

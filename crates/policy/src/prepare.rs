@@ -102,7 +102,7 @@ fn placeholder_index(text: &str) -> Option<u32> {
 }
 
 /// Refuses text whose length or lexical form already rules out a reliable reading.
-fn refuse_unreliable_text(dialect: Dialect, sql: &str) -> Result<(), ServiceError> {
+pub(crate) fn refuse_unreliable_text(dialect: Dialect, sql: &str) -> Result<(), ServiceError> {
     if sql.len() > MAX_STATEMENT_BYTES {
         return Err(too_long());
     }
@@ -133,7 +133,7 @@ fn server_runs_comment() -> ServiceError {
     )
 }
 
-fn tokenize(dialect: Dialect, sql: &str) -> Result<Vec<Token>, ServiceError> {
+pub(crate) fn tokenize(dialect: Dialect, sql: &str) -> Result<Vec<Token>, ServiceError> {
     let tokens = Tokenizer::new(DialectRules::of(dialect).parser().as_ref(), sql)
         .tokenize()
         .map_err(|_| not_understood("The SQL has an unfinished string, comment or quoted name."))?;

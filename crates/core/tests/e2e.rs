@@ -4,7 +4,7 @@ use common::TestConfirmation;
 use mirno_agents::simulator::{SIMULATOR_ID, Simulator};
 use mirno_contracts::*;
 use mirno_core::{ConnectionSeed, FixedClock, Service, ServiceConfig, ServiceOptions};
-use mirno_drivers::{Credentials, Endpoint};
+use mirno_drivers::{Credentials, DriverError, Endpoint};
 use mirno_fixtures as fixtures;
 use std::sync::Arc;
 
@@ -39,6 +39,7 @@ async fn start_with(
             schema: c.schema.clone(),
             snapshot_at: c.snapshot_at.clone(),
             restricted_columns: c.restricted_columns.clone(),
+            agent_reads: AgentReads::Ask,
         })
         .collect();
     let confirm = TestConfirmation::new(true);
@@ -51,6 +52,7 @@ async fn start_with(
         connections: seeds,
         providers: vec![Arc::new(Simulator::default())],
         confirmation: confirm.clone(),
+        help: Arc::new(mirno_core::NoHelpHost),
         setup: mirno_core::SetupConfig::isolated(),
         gateway: Arc::new(mirno_core::Gateway::closed("No link in this test.")),
     };
@@ -102,9 +104,11 @@ async fn the_signup_question_on_production_end_to_end() {
             connection_id: "con_lumen_production".into(),
             provider_id: SIMULATOR_ID.into(),
             model: None,
+            effort: None,
             text: prompt,
             summary: None,
             attachments: vec![],
+            about: None,
         },
     )
     .await
@@ -325,11 +329,12 @@ impl mirno_core::Connector for Spy {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &mirno_drivers::ServerIdentity,
+        rights: mirno_drivers::WriteRights,
         set: mirno_drivers::ChangeSet,
         limits: mirno_drivers::WriteLimits,
     ) -> Result<Box<dyn mirno_drivers::ChangeWriter>, mirno_drivers::DriverError> {
         mirno_core::DriverConnector
-            .open_writer(endpoint, credentials, expected, set, limits)
+            .open_writer(endpoint, credentials, expected, rights, set, limits)
             .await
     }
 
@@ -338,9 +343,22 @@ impl mirno_core::Connector for Spy {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &mirno_drivers::ServerIdentity,
+        rights: mirno_drivers::WriteRights,
     ) -> Result<(), mirno_drivers::DriverError> {
         mirno_core::DriverConnector
-            .check_writer(endpoint, credentials, expected)
+            .check_writer(endpoint, credentials, expected, rights)
+            .await
+    }
+
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &mirno_drivers::ServerIdentity,
+        statements: &mirno_drivers::AccountStatements,
+    ) -> Result<(), DriverError> {
+        mirno_core::DriverConnector
+            .run_account_statements(endpoint, credentials, expected, statements)
             .await
     }
 
@@ -379,6 +397,19 @@ impl mirno_drivers::Session for SpySession {
         timeout: std::time::Duration,
     ) -> Result<Vec<CatalogTable>, mirno_drivers::DriverError> {
         self.inner.catalog(timeout).await
+    }
+    async fn objects(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<mirno_contracts::DatabaseObjects, mirno_drivers::DriverError> {
+        self.inner.objects(timeout).await
+    }
+    async fn definition(
+        &mut self,
+        object: mirno_contracts::DefinedObject,
+        timeout: std::time::Duration,
+    ) -> Result<Option<String>, mirno_drivers::DriverError> {
+        self.inner.definition(object, timeout).await
     }
     async fn explain(
         &mut self,

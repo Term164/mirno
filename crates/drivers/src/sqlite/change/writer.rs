@@ -1,7 +1,7 @@
 //! Writes one approved change set to a file.
 //!
 //! The connection lives on a thread of its own for this one change. An authorizer lets it read,
-//! begin and end a transaction, and update the columns of the set in the table of the set. The
+//! begin and end a transaction, and change the table of the set in the one way the set does. The
 //! thread undoes everything unless it is told to commit.
 
 use super::super::{
@@ -11,26 +11,31 @@ use super::super::{
     uri::{self, Access},
 };
 use super::{
-    rows::{RowReader, bound},
-    shape::{Chosen, Shape},
+    resolve::refers,
+    rows::{Found, RowReader, bound, owned, stored},
+    shape::{Shape, guarded},
 };
 use crate::{
-    ChangeSet, ChangeWriter, CommitOutcome, DriverError, NotApplied, RowState, ServerIdentity,
-    WriteLimits,
-    change::common::{Confirmed, cannot_write, ended_early, not_as_reviewed, took_too_long},
+    ChangeSet, ChangeWriter, ChangedRow, CommitOutcome, DriverError, NotApplied, ServerIdentity,
+    StoredValue, WriteLimits,
+    change::{
+        common::{Confirmed, Unfit, cannot_write, ended_early, not_as_reviewed, took_too_long},
+        table::{Referrer, Table, WholeRow, all_after, all_before, as_added},
+    },
     messages::change as say,
 };
 use async_trait::async_trait;
-use mirno_contracts::ErrorCode;
+use mirno_contracts::{ChangeAction, ErrorCode};
 use rusqlite::{
     Connection, ErrorCode as Sq, OpenFlags,
     hooks::{AuthAction, AuthContext, Authorization},
+    limits::Limit,
     params_from_iter,
 };
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -51,7 +56,7 @@ const DURABLE_PRAGMAS: &[&str] = &[
 ];
 
 enum Step {
-    Apply(oneshot::Sender<Result<(), NotApplied>>),
+    Apply(oneshot::Sender<Result<ChangeSet, NotApplied>>),
     Commit(oneshot::Sender<CommitOutcome>),
 }
 
@@ -94,7 +99,7 @@ pub(in crate::sqlite) async fn open(
 
 #[async_trait]
 impl ChangeWriter for SqliteWriter {
-    async fn apply(&mut self) -> Result<(), NotApplied> {
+    async fn apply(&mut self) -> Result<ChangeSet, NotApplied> {
         let (reply, answer) = oneshot::channel();
         self.steps
             .send(Step::Apply(reply))
@@ -136,15 +141,38 @@ struct Worker {
     configured: PathBuf,
     fingerprint: identity::Fingerprint,
     set: ChangeSet,
+    /// See [`Reach`].
+    reach: Arc<Reach>,
     limits: WriteLimits,
     /// Every row is as the set says, and the transaction is open.
     applied: bool,
 }
 
+/// The tables that foreign keys lead to from the one whose rows are deleted. SQLite reads what it
+/// would do to their rows along with the statement, so those parts must be allowed for it to be
+/// read at all. No such row exists when it runs, and every row that is written is counted.
+type Reach = OnceLock<Vec<String>>;
+
 /// The statements this connection may run.
-fn authorize(context: &AuthContext<'_>, starting: &AtomicBool, set: &ChangeSet) -> Authorization {
+fn authorize(
+    context: &AuthContext<'_>,
+    starting: &AtomicBool,
+    set: &ChangeSet,
+    reach: &Reach,
+) -> Authorization {
+    let in_schema = context.database_name == Some(set.table.schema.as_str());
+    let is_reached = |table: &str| {
+        set.action == ChangeAction::Delete
+            && in_schema
+            && reach
+                .get()
+                .is_some_and(|tables| tables.iter().any(|name| name == table))
+    };
     let allowed = match context.action {
-        AuthAction::Select | AuthAction::Read { .. } | AuthAction::Transaction { .. } => true,
+        AuthAction::Select
+        | AuthAction::Read { .. }
+        | AuthAction::Recursive
+        | AuthAction::Transaction { .. } => true,
         AuthAction::Function { function_name } => guard::function_allowed(function_name),
         AuthAction::Pragma { pragma_name, .. } => {
             let is = |name: &&str| name.eq_ignore_ascii_case(pragma_name);
@@ -157,10 +185,16 @@ fn authorize(context: &AuthContext<'_>, starting: &AtomicBool, set: &ChangeSet) 
             table_name,
             column_name,
         } => {
-            table_name == set.table.name
-                && context.database_name == Some(set.table.schema.as_str())
+            set.action == ChangeAction::Update
+                && in_schema
+                && table_name == set.table.name
                 && set.changed_columns.iter().any(|name| name == column_name)
+                || is_reached(table_name)
         }
+        AuthAction::Insert { table_name } => {
+            set.action == ChangeAction::Insert && in_schema && table_name == set.table.name
+        }
+        AuthAction::Delete { table_name } => is_reached(table_name),
         _ => false,
     };
     if allowed {
@@ -214,10 +248,12 @@ impl Worker {
         limits: WriteLimits,
     ) -> Result<Self, DriverError> {
         let starting = Arc::new(AtomicBool::new(true));
+        let reach = Arc::new(Reach::new());
         let (db, fingerprint) = open_file(&configured, limits.lock, |db| {
             let (starting, set) = (Arc::clone(&starting), set.clone());
+            let reach = Arc::clone(&reach);
             db.authorizer(Some(move |context: AuthContext<'_>| {
-                authorize(&context, &starting, &set)
+                authorize(&context, &starting, &set, &reach)
             }))?;
             guard::bound(db)?;
             db.execute_batch(DURABLE)
@@ -234,6 +270,7 @@ impl Worker {
             configured,
             fingerprint,
             set,
+            reach,
             limits,
             applied: false,
         })
@@ -269,7 +306,7 @@ impl Worker {
         }
     }
 
-    fn apply(&mut self) -> Result<(), NotApplied> {
+    fn apply(&mut self) -> Result<ChangeSet, NotApplied> {
         if self.applied || !self.db.is_autocommit() {
             return Err(ended_early().into());
         }
@@ -282,67 +319,147 @@ impl Worker {
         outcome
     }
 
-    fn write(&self) -> Result<(), NotApplied> {
+    fn write(&self) -> Result<ChangeSet, NotApplied> {
         let (db, set) = (&self.db, &self.set);
-        let engine = |error: rusqlite::Error| NotApplied::Failed(write_error(&error));
-        // Takes the lock at once, so nobody can write between the comparison and the update.
+        // Takes the lock at once, so nobody can write between the comparison and the change.
         db.execute_batch("BEGIN IMMEDIATE").map_err(engine)?;
         identity::verify(&self.configured, &self.fingerprint, db)?;
         let Ok(shape) = Shape::load(db, &set.table).map_err(engine)? else {
             return Err(NotApplied::TableChanged);
         };
-        let Ok(changed) = shape.changeable(db, &set.changed_columns).map_err(engine)? else {
+        let Some(changed) = shape.columns_of(db, set).map_err(engine)? else {
             return Err(NotApplied::TableChanged);
         };
         if shape.definition != set.definition {
             return Err(NotApplied::TableChanged);
         }
-        let sql = Confirmed::of(set.sql.as_str(), &set.sql, &shape.update_row(&changed))?;
+        let built = shape.write_row(set.action, &changed, &set.filled_in);
+        let stored = guarded(&set.sql);
+        let sql = Confirmed::of(stored.as_ref(), &stored, &built)?;
         let mut reader = RowReader::new(db, &shape).map_err(engine)?;
-        let before = reader
-            .compare(set, changed.positions(), usize::MAX)
-            .map_err(engine)?;
-        if before.iter().any(|row| row.state != RowState::Before) {
-            return Err(NotApplied::Conflict(before));
+        // Rows that get their keys from the database are not there for certain.
+        if !set.gives_keys() {
+            let before = reader
+                .compare(set, changed.positions(), self.limits.value_max_bytes)
+                .map_err(engine)?;
+            all_before(before)?;
         }
-        self.update(&changed, &sql).map_err(|error| match error {
-            Some(error) => engine(error),
-            None => not_as_reviewed().into(),
-        })?;
-        let after = reader
-            .compare(set, changed.positions(), usize::MAX)
-            .map_err(engine)?;
-        if after.iter().any(|row| row.state != RowState::After) {
-            return Err(not_as_reviewed().into());
-        }
+        let made = if set.action == ChangeAction::Insert {
+            let keys = self.add(&sql)?;
+            self.read_added(&shape, &mut reader, changed.positions(), keys)?
+        } else {
+            self.write_rows(&shape, &sql)?;
+            let after = reader
+                .compare(set, changed.positions(), self.limits.value_max_bytes)
+                .map_err(engine)?;
+            all_after(&after)?;
+            set.clone()
+        };
         identity::verify(&self.configured, &self.fingerprint, db)?;
-        Ok(())
+        Ok(made)
     }
 
-    /// `None` when the database changed another number of rows than it was told to. A foreign key
-    /// that reaches further would show here.
-    fn update(
-        &self,
-        changed: &Chosen,
-        sql: &Confirmed<&str>,
-    ) -> Result<(), Option<rusqlite::Error>> {
-        debug_assert_eq!(changed.positions().len(), self.set.changed_columns.len());
-        let before = self.db.total_changes();
-        let mut statement = self.db.prepare(sql.get()).map_err(Some)?;
-        for row in &self.set.rows {
-            let written = statement
-                .execute(params_from_iter(
-                    row.after.iter().chain(&row.key).map(bound),
-                ))
-                .map_err(Some)?;
-            if written != 1 {
-                return Err(None);
-            }
+    /// Fails when the database wrote another number of rows than it was told to. A foreign key that
+    /// reaches further would show here.
+    fn counted(&self, before: u64) -> Result<(), NotApplied> {
+        if self.db.total_changes() - before == self.set.rows.len() as u64 {
+            Ok(())
+        } else {
+            Err(not_as_reviewed().into())
         }
-        let total = self.db.total_changes() - before;
-        (total == self.set.rows.len() as u64)
-            .then_some(())
-            .ok_or(None)
+    }
+
+    /// Updates or deletes each row by its key.
+    fn write_rows(&self, shape: &Shape, sql: &Confirmed<&str>) -> Result<(), NotApplied> {
+        let (db, set) = (&self.db, &self.set);
+        let deletes = set.action == ChangeAction::Delete;
+        let referrers = if deletes {
+            // What a foreign key would do to other rows counts as a trigger, also when there is no
+            // such row. One step is enough, because there is none.
+            db.set_limit(Limit::SQLITE_LIMIT_TRIGGER_DEPTH, 1)
+                .map_err(engine)?;
+            let _ = self.reach.set(shape.reached(db).map_err(engine)?);
+            shape.referrers(db).map_err(engine)?
+        } else {
+            Vec::new()
+        };
+        let before = db.total_changes();
+        let mut statement = db.prepare(sql.get()).map_err(engine)?;
+        let write = |row: &ChangedRow| -> Result<(), NotApplied> {
+            still_free(db, &referrers, row)?;
+            let values = set.parameters(row).into_iter().map(bound);
+            match statement.execute(params_from_iter(values)) {
+                Ok(1) => Ok(()),
+                Ok(_) => Err(not_as_reviewed().into()),
+                Err(error) => Err(engine(error)),
+            }
+        };
+        if deletes {
+            // The other way round than they are added, so a row goes after those that refer to it.
+            set.rows.iter().rev().try_for_each(write)?;
+        } else {
+            set.rows.iter().try_for_each(write)?;
+        }
+        self.counted(before)
+    }
+
+    /// Adds each row and gives the keys they have.
+    fn add(&self, sql: &Confirmed<&str>) -> Result<Vec<Vec<StoredValue>>, NotApplied> {
+        let (db, set) = (&self.db, &self.set);
+        let before = db.total_changes();
+        let mut statement = db.prepare(sql.get()).map_err(engine)?;
+        let mut keys = Vec::with_capacity(set.rows.len());
+        for row in &set.rows {
+            let values = params_from_iter(set.parameters(row).into_iter().map(bound));
+            if !set.gives_keys() {
+                statement.execute(values).map_err(engine)?;
+                keys.push(row.key.clone());
+                continue;
+            }
+            let answered: Vec<_> = statement
+                .query_map(values, |answer| {
+                    (0..set.key_columns.len())
+                        .map(|at| answer.get_ref(at).map(owned))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .and_then(Iterator::collect)
+                .map_err(engine)?;
+            let [key] = answered.as_slice() else {
+                return Err(not_as_reviewed().into());
+            };
+            let key: Option<Vec<StoredValue>> =
+                key.iter().map(|value| stored(value, usize::MAX)).collect();
+            keys.push(key.ok_or_else(|| cannot_write(say::KEY_NOT_SHOWN))?);
+        }
+        self.counted(before)?;
+        Ok(keys)
+    }
+
+    /// Reads the rows that were added and puts them where the reviewed ones stood.
+    fn read_added(
+        &self,
+        shape: &Shape,
+        reader: &mut RowReader<'_>,
+        rest: &[usize],
+        keys: Vec<Vec<StoredValue>>,
+    ) -> Result<ChangeSet, NotApplied> {
+        let set = &self.set;
+        let mut found = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let Found::One(row) = reader.read(key).map_err(engine)? else {
+                return Err(not_as_reviewed().into());
+            };
+            let values = row.picked(rest).into_iter().zip(&set.changed_columns);
+            found.push(Some(WholeRow {
+                values: values
+                    .map(|(value, name)| {
+                        stored(value, usize::MAX).ok_or_else(|| Unfit(say::filled_in_unseen(name)))
+                    })
+                    .collect(),
+                print: row.print(),
+            }));
+        }
+        Ok(as_added(set, keys, found, shape.insert_row(&[]))?)
     }
 
     fn commit(&mut self) -> CommitOutcome {
@@ -374,6 +491,21 @@ impl Worker {
             CommitOutcome::Unknown
         }
     }
+}
+
+/// Refuses to delete a row that another one refers to. What the table says would happen to that one
+/// was not reviewed.
+fn still_free(db: &Connection, referrers: &[Referrer], row: &ChangedRow) -> Result<(), NotApplied> {
+    for referrer in referrers {
+        if refers(db, referrer, std::slice::from_ref(row)).map_err(engine)? {
+            return Err(cannot_write(say::rows_refer(&referrer.table)).into());
+        }
+    }
+    Ok(())
+}
+
+fn engine(error: rusqlite::Error) -> NotApplied {
+    NotApplied::Failed(write_error(&error))
 }
 
 /// Never repeats the engine's text, which can quote values.

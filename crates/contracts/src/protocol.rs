@@ -1,10 +1,11 @@
 use crate::{
-    AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
-    CellEdit, ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan,
-    ExportFormat, Grant, GrantId, Message, PairedClient, Project, ProjectId, Proposal, ProposalId,
+    AccessRequest, AccessRequestId, AgentEvent, AreaName, Artifact, ArtifactId, Catalog,
+    CatalogTable, CellEdit, ChartSpec, ClientId, Connection, ConnectionId, DefinedObject, Dialect,
+    ErrorCode, ExplainPlan, ExportFormat, FoundRows, Grant, GrantId, HelpPlace, MenuAction,
+    Message, NewValue, ObjectDefinition, PairedClient, Project, ProjectId, Proposal, ProposalId,
     Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId,
-    ResultPage, SavedFile, SavedQuery, SavedQueryId, ServiceError, StatementSpan, SummaryDraft,
-    Thread, ThreadId, ThreadSummary, ViewTicket, contract,
+    ResultPage, RowLink, SavedFile, SavedQuery, SavedQueryId, ServiceError, StatementSpan, Subject,
+    SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary, UpdateCheck, ViewTicket, contract,
 };
 
 contract! {
@@ -30,6 +31,11 @@ contract! {
         Disconnect { connection_id: ConnectionId },
         SetDefaultConnection { project_id: ProjectId, connection_id: ConnectionId },
         GetCatalog { connection_id: ConnectionId, refresh: bool },
+        /// Reads how a view, a function or a trigger is defined. Nothing of it runs.
+        GetDefinition { connection_id: ConnectionId, object: DefinedObject },
+        GetAreaNames { connection_id: ConnectionId },
+        /// Replaces the names of these tables' areas and leaves the others. An empty name removes one.
+        NameAreas { connection_id: ConnectionId, names: Vec<AreaName> },
 
         ListThreads { project_id: ProjectId, search: Option<String> },
         CreateThread { project_id: ProjectId, title: Option<String> },
@@ -57,6 +63,10 @@ contract! {
         GetPage { result_id: ResultId, sequence: u32 },
         /// The whole text of a cell that is cut in its page. `row` counts over the whole result.
         GetCellValue { result_id: ResultId, row: u32, column_id: String },
+        /// Reads one row of a result as a whole, or with a `link` the rows it is connected to. The
+        /// service finds the row by its key in the result it kept, and the link has to be a foreign
+        /// key of the database.
+        FollowRow { result_id: ResultId, row: u32, link: Option<RowLink> },
         /// Saves every kept row as a file. The person names it in a dialog of the host, and no path is taken from here.
         SaveResult { result_id: ResultId, format: ExportFormat },
         ExplainArtifact { artifact_id: ArtifactId, sql: String, params: Vec<QueryParam> },
@@ -70,7 +80,8 @@ contract! {
         ChooseProgram { provider_id: String },
         /// Lets Mirno look for the program again.
         ForgetProgram { provider_id: String },
-        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId> },
+        /// `effort` is how hard the model thinks. Without a `model` or an `effort` the program chooses.
+        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, effort: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId>, #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] about: Option<Subject> },
         /// What a provider has not seen of a thread, because another one answered it.
         DraftSummary { thread_id: ThreadId, provider_id: String },
         StopTurn { thread_id: ThreadId },
@@ -94,16 +105,24 @@ contract! {
         /// Drafts the same change for a production dump, as a test of this one. An open test is
         /// used again. The preview of this one ends.
         TestOnDump { proposal_id: ProposalId, connection_id: ConnectionId },
-        /// Opens the trusted review window. Does not approve anything.
+        /// Asks for the review of a change. The service decides how: production has a window of its
+        /// own, and elsewhere the rows are read and the system dialog asks at once. The answer comes
+        /// after that dialog. Nothing in this request approves.
         OpenReview { proposal_id: ProposalId },
         ListReceipts { project_id: ProjectId },
         /// Keeps a change that a person wrote, as a draft. Nothing runs.
         DraftChange { connection_id: ConnectionId, title: String, sql: String },
-        /// Whether the cells of a result can be edited, and why not. It runs no query of the person.
+        /// Whether the cells of a result can be edited, and why not, and which table its rows are of.
+        /// It runs no query of the person.
         GetEditing { result_id: ResultId },
         /// Keeps edited cells of a result as a draft of one change. The service finds the rows by
         /// their keys in the result it kept, and nothing runs.
         DraftEdits { result_id: ResultId, edits: Vec<CellEdit> },
+        /// Keeps a new row for the table behind a result as a draft of a change. Nothing runs.
+        DraftNewRow { result_id: ResultId, values: Vec<NewValue> },
+        /// Keeps the deletion of rows of a result as a draft of one change, by their keys as in
+        /// `DraftEdits`. The rows are counted from zero. Nothing runs.
+        DraftDeletion { result_id: ResultId, rows: Vec<u32> },
         /// Drafts the way back from a receipt. It needs a review like any other change.
         RevertReceipt { receipt_id: ReceiptId },
         /// Reads the rows of a receipt with an unknown outcome. It decides nothing.
@@ -116,6 +135,15 @@ contract! {
         /// Asks the host to open the trusted setup window, for a new connection or for an
         /// existing one. It does nothing else: the window carries its own requests.
         OpenSetup { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
+        /// Adds the made-up database as a local connection, or finds the one that is there. It never
+        /// goes into a project that has connections.
+        AddSample,
+
+        /// Asks the public repository of Mirno for its newest version. Nothing else is sent, and only this request asks.
+        CheckForUpdate,
+        /// Reads what a person can share about a problem. It goes nowhere.
+        GetProblemReport,
+        OpenHelp { place: HelpPlace },
     }
 }
 
@@ -139,12 +167,16 @@ contract! {
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum Response {
         /// `access_requests` are the open questions of paired programs. Those of an agent are in
-        /// its conversation.
-        Bootstrap { app_version: String, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider>, access_requests: Vec<AccessRequest> },
+        /// its conversation. `public_pages` is whether everyone can open the pages of Mirno on the web.
+        Bootstrap { app_version: String, public_pages: bool, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider>, access_requests: Vec<AccessRequest> },
         Connect { connection: Connection },
         Disconnect { connection: Connection },
         SetDefaultConnection { project: Project },
         GetCatalog { catalog: Catalog },
+        GetDefinition { definition: ObjectDefinition },
+        GetAreaNames { names: Vec<AreaName> },
+        /// Every name the connection has now.
+        NameAreas { names: Vec<AreaName> },
 
         ListThreads { threads: Vec<ThreadSummary> },
         CreateThread { thread: ThreadSummary },
@@ -167,6 +199,7 @@ contract! {
         AcknowledgeBatch,
         GetPage { page: ResultPage },
         GetCellValue { value: String },
+        FollowRow { found: FoundRows },
         /// `None` when the person closed the dialog.
         SaveResult { saved: Option<SavedFile> },
         ExplainArtifact { plan: ExplainPlan },
@@ -196,16 +229,26 @@ contract! {
         DiscardProposal { proposal: Proposal },
         CopyProposal { proposal: Proposal },
         TestOnDump { proposal: Proposal },
-        OpenReview,
+        /// `window` is whether the review is in a window of its own.
+        OpenReview { window: bool },
         ListReceipts { receipts: Vec<Receipt> },
         DraftChange { proposal: Proposal },
-        GetEditing { editing: ResultEditing },
+        /// `rows_of` is the table when each row is one of it that can be found again by its key. It is
+        /// also there for rows that cannot be edited.
+        GetEditing { editing: ResultEditing, rows_of: Option<TableRef> },
         DraftEdits { proposal: Proposal },
+        DraftNewRow { proposal: Proposal },
+        DraftDeletion { proposal: Proposal },
         RevertReceipt { proposal: Proposal },
         CheckOutcome { receipt: Receipt },
         SettleOutcome { receipt: Receipt },
         ForgetRecovery { receipt: Receipt },
         OpenSetup,
+        AddSample { connection: Connection },
+
+        CheckForUpdate { update: UpdateCheck },
+        GetProblemReport { report: String },
+        OpenHelp,
     }
 }
 
@@ -237,6 +280,7 @@ contract! {
         ConnectionRemoved { connection_id: ConnectionId },
         /// Every provider, after Mirno looked for them again.
         Providers { providers: Vec<Provider> },
+        Menu { action: MenuAction },
     }
 }
 
@@ -285,6 +329,19 @@ contract! {
         SearchSchema { connection_id: ConnectionId, query: String },
         /// Read one table's columns, keys and indexes. Use it before you write SQL for a table.
         DescribeTable { connection_id: ConnectionId, schema: Option<String>, table: String },
+        /// Show the person how tables connect through their foreign keys, as a map. Name the tables to start from; the tables next to them are added. Without a name it shows all tables you may see. You get the connections as text.
+        ShowRelationships {
+            connection_id: ConnectionId,
+            /// Schema and name as `search_schema` gives them.
+            #[serde(default)]
+            tables: Vec<TableRef>,
+        },
+        /// Suggest names for areas of the map, when the person asks for them. They see the names and decide whether to use them.
+        SuggestAreaNames {
+            connection_id: ConnectionId,
+            /// One for each area, with the `schema` and `table` the area came with, and a name of one to three words.
+            names: Vec<AreaName>,
+        },
         /// Run one read-only SELECT statement. It opens as a tab the person can see. The answer holds a result id and, where a person allowed it, the first rows.
         RunReadQuery {
             connection_id: ConnectionId,
@@ -323,6 +380,8 @@ impl ToolCall {
             Self::ListTargets {} => "list_targets",
             Self::SearchSchema { .. } => "search_schema",
             Self::DescribeTable { .. } => "describe_table",
+            Self::ShowRelationships { .. } => "show_relationships",
+            Self::SuggestAreaNames { .. } => "suggest_area_names",
             Self::RunReadQuery { .. } => "run_read_query",
             Self::ExplainQuery { .. } => "explain_query",
             Self::ShowResult { .. } => "show_result",
@@ -339,12 +398,21 @@ impl ToolCall {
             Self::ListTargets {}
             | Self::SearchSchema { .. }
             | Self::DescribeTable { .. }
+            | Self::ShowRelationships { .. }
+            | Self::SuggestAreaNames { .. }
             | Self::RunReadQuery { .. }
             | Self::ExplainQuery { .. } => true,
             Self::ShowResult { .. } | Self::OpenWorkspace { .. } | Self::ProposeChange { .. } => {
                 false
             }
         }
+    }
+
+    /// Whether the call only means something in a conversation in Mirno. Paired programs are not
+    /// offered such a tool.
+    #[must_use]
+    pub fn is_conversation_only(&self) -> bool {
+        matches!(self, Self::SuggestAreaNames { .. })
     }
 }
 

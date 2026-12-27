@@ -6,6 +6,7 @@ import { fixture } from "./fixtures";
 import {
   fallbackScenario,
   fillText,
+  attachedChartScenario,
   scenarioFor,
   scenarios,
   signupsScenario,
@@ -13,8 +14,11 @@ import {
 
 describe("scenarios", () => {
   it("pick the scenario whose trigger matches, else the fallback", () => {
-    expect(scenarioFor("Which country gained the most signups?")).toBe(signupsScenario);
-    expect(scenarioFor("Tell me a joke")).toBe(fallbackScenario);
+    expect(scenarioFor("Which country gained the most signups?", false)).toBe(signupsScenario);
+    expect(scenarioFor("Tell me a joke", false)).toBe(fallbackScenario);
+    // A chart of a tab needs the tab.
+    expect(scenarioFor("Show signups as a chart", true)).toBe(attachedChartScenario);
+    expect(scenarioFor("Show signups as a chart", false)).toBe(signupsScenario);
     expect(scenarios.every((s) => s.steps.length > 0)).toBe(true);
   });
 
@@ -29,7 +33,7 @@ describe("scenarios", () => {
       steps: [{ kind: "say" as const, text: "Hi." }],
     };
     const transport = createMemoryTransport(fixture("fresh").seed, { agentDelayMs: 0 }, [custom]);
-    expect(scenarioFor("hello", [custom])).toBe(custom);
+    expect(scenarioFor("hello", false, [custom])).toBe(custom);
     expect(transport.service.log).toHaveLength(0);
   });
 });

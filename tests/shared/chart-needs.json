@@ -1,0 +1,38 @@
+{
+  "line": {
+    "x": true,
+    "series": "optional"
+  },
+  "area": {
+    "x": true,
+    "series": "optional"
+  },
+  "bar": {
+    "x": true,
+    "series": "optional"
+  },
+  "stacked": {
+    "x": true,
+    "series": "required"
+  },
+  "share": {
+    "x": true,
+    "series": "required"
+  },
+  "scatter": {
+    "x": true,
+    "series": "optional"
+  },
+  "histogram": {
+    "x": false,
+    "series": "none"
+  },
+  "heatmap": {
+    "x": true,
+    "series": "required"
+  },
+  "number": {
+    "x": false,
+    "series": "none"
+  }
+}

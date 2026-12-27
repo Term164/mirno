@@ -62,7 +62,10 @@ export function analyze(sql: string): StatementSpan[] {
     }
     if (/\s/.test(ch)) continue;
     if (start < 0) start = k;
-    if (ch === "?") params += 1;
+    if (ch === "?") {
+      const number = /^\d+/.exec(sql.slice(k + 1))?.[0];
+      params = number ? Math.max(params, Number(number)) : params + 1;
+    }
     if (ch === "$") {
       const digits = /^\d+/.exec(sql.slice(k + 1))?.[0];
       if (digits) maxDollar = Math.max(maxDollar, Number(digits));

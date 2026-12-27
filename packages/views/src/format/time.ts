@@ -6,6 +6,13 @@ export function formatDuration(ms: number): string {
   return `${minutes} min ${seconds} s`;
 }
 
+/** "4 s", or "1 min 5 s": how long something has gone on so far, in whole seconds. */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes} min ${seconds % 60} s` : `${seconds} s`;
+}
+
 /** "22 Dec 2026, 09:00 UTC". UTC keeps provenance identical for everyone reading it. */
 export function formatUtc(iso: string): string {
   const time = Date.parse(iso);

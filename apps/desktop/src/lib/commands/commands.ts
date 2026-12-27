@@ -12,11 +12,16 @@ export type CommandName =
   | "addConnection"
   | "newTab"
   | "closeTab"
+  | "reopenTab"
   | "showTabs"
   | "newThread"
+  | "askAgent"
+  | "hideTabs"
   | "attachSelection"
   | "toggleRail"
   | "toggleAgent"
+  | "chooseModel"
+  | "answerAccess"
   | "showExplorer"
   | "showThreads"
   | "showSaved"
@@ -24,7 +29,9 @@ export type CommandName =
   | "openSettings"
   | "openShortcuts"
   | "openPrograms"
-  | "openProviderSetup";
+  | "openProviderSetup"
+  | "checkForUpdate"
+  | "reportProblem";
 
 /** Where the key of a command is listened for. */
 export type KeyScope = "window" | "editor";
@@ -66,15 +73,33 @@ export interface CommandContext {
   newTab(): void | Promise<void>;
   /** Closes the tab in front, once it agrees. */
   closeTab(): void | Promise<void>;
+  /** Whether a closed tab can be opened again. */
+  readonly hasClosedTab: boolean;
+  reopenTab(): void | Promise<void>;
   /** Opens the list of all open tabs. */
   showTabs(): void;
   addConnection(): void | Promise<void>;
   newThread(): void | Promise<void>;
+  /** Shows the agent pane, with the caret in its field. */
+  askAgent(): void;
+  /** Whether there is a program that could answer. */
+  readonly hasProvider: boolean;
+  /** Opens the list of agents and models. */
+  chooseModel(): void;
+  /** Whether an agent or a program waits for an answer on access. */
+  readonly accessWaits: boolean;
+  /** Goes to that question, wherever it is. */
+  answerAccess(): void | Promise<void>;
+  /** Puts the open tabs aside, so the conversation has the window. */
+  hideTabs(): void;
   attachActiveTab(): void;
   togglePane(which: "rail" | "agent"): void;
   togglePalette(): void;
   showRailView(view: RailView): void;
   openSettings(section?: SettingsSection): void;
+  checkForUpdate(): void | Promise<void>;
+  /** Whether there is a public place to look for one. */
+  readonly hasReleases: boolean;
   /** Closes a pane shown over the work. Returns whether one was open. */
   closeOverlay(): boolean;
   /** A dialog, menu or list is open and owns the Escape key. */
@@ -169,6 +194,12 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       disabled: ctx.hasTab ? undefined : "No tab is open.",
       run: () => ctx.closeTab(),
     }),
+    reopenTab: define("reopenTab", {
+      label: "Reopen closed tab",
+      shortcut: "reopenTab",
+      disabled: ctx.hasClosedTab ? undefined : "No tab was closed.",
+      run: () => ctx.reopenTab(),
+    }),
     showTabs: define("showTabs", {
       label: "Show open tabs",
       disabled: ctx.hasTab ? undefined : "No tab is open.",
@@ -178,6 +209,24 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       label: "New thread",
       shortcut: "newThread",
       run: () => ctx.newThread(),
+    }),
+    askAgent: define("askAgent", { label: "Ask the agent", run: () => ctx.askAgent() }),
+    chooseModel: define("chooseModel", {
+      label: "Choose the agent and model",
+      shortcut: "chooseModel",
+      disabled: ctx.hasProvider ? undefined : "No provider is set up.",
+      run: () => ctx.chooseModel(),
+    }),
+    answerAccess: define("answerAccess", {
+      label: "Answer the request for access",
+      shortcut: "answerAccess",
+      disabled: ctx.accessWaits ? undefined : "Nobody is asking for access.",
+      run: () => ctx.answerAccess(),
+    }),
+    hideTabs: define("hideTabs", {
+      label: "Show only the conversation",
+      disabled: ctx.hasTab ? undefined : "The conversation has the window already.",
+      run: () => ctx.hideTabs(),
     }),
     attachSelection: define("attachSelection", {
       label: "Attach this tab to the message",
@@ -223,6 +272,18 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
     openPrograms: define("openPrograms", {
       label: "Pair a program",
       run: () => ctx.openSettings("programs"),
+    }),
+    checkForUpdate: define("checkForUpdate", {
+      label: "Check for updates",
+      inPalette: ctx.hasReleases,
+      run: () => {
+        ctx.openSettings("help");
+        return ctx.checkForUpdate();
+      },
+    }),
+    reportProblem: define("reportProblem", {
+      label: "Report a problem",
+      run: () => ctx.openSettings("help"),
     }),
   };
 }

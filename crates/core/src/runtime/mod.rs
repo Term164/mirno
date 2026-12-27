@@ -4,17 +4,18 @@ mod catalog;
 mod sessions;
 
 pub(crate) use catalog::Lookup;
-pub(crate) use sessions::Lease;
 use sessions::{Held, Pinned};
+pub(crate) use sessions::{Lease, Pin};
 
 use crate::{
     ConnectionSeed,
+    engine::{EngineRules, Schemas},
     restricted::RestrictedColumns,
     util::{Guard, internal},
 };
 use mirno_contracts::{
-    ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
-    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, Target,
+    AgentReads, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
+    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, TableRef, Target,
 };
 use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use mirno_policy::EnvironmentRules;
@@ -60,7 +61,7 @@ pub(crate) struct ConnRuntime {
     pub state: Mutex<RtState>,
     pub metadata: AsyncMutex<Option<Box<dyn Session>>>,
     pub idle_agents: Mutex<Vec<Held>>,
-    pub consoles: Mutex<HashMap<ArtifactId, Pinned>>,
+    pub consoles: Mutex<HashMap<Pin, Pinned>>,
     pub expected_identity: Mutex<Option<String>>,
 }
 
@@ -107,20 +108,6 @@ fn not_connected() -> Capabilities {
         explain: off(),
         transactional_writes: off(),
         recovery: off(),
-    }
-}
-
-/// The schema unqualified names resolve to: SQLite always exposes `main`, PostgreSQL falls back to
-/// `public`, and MySQL's schema is its database. Setup and the runtime both ask this.
-pub(crate) fn default_schema(
-    dialect: mirno_contracts::Dialect,
-    schema: Option<&str>,
-    database: &str,
-) -> String {
-    match dialect {
-        mirno_contracts::Dialect::Sqlite => "main".to_owned(),
-        mirno_contracts::Dialect::Postgres => schema.unwrap_or("public").to_owned(),
-        mirno_contracts::Dialect::Mysql => schema.unwrap_or(database).to_owned(),
     }
 }
 
@@ -202,19 +189,36 @@ impl ConnRuntime {
 
     /// The schema unqualified names resolve to.
     pub(crate) fn default_schema(&self) -> String {
-        default_schema(
-            self.seed.dialect,
-            self.seed.schema.as_deref(),
-            &self.seed.database,
-        )
+        self.engine()
+            .default_schema(self.seed.schema.as_deref(), &self.seed.database)
     }
 
-    /// Identifier comparison under the dialect's rules.
+    /// What differs on the engine behind this connection.
+    pub(crate) fn engine(&self) -> EngineRules {
+        EngineRules::of(self.seed.dialect)
+    }
+
+    /// Whether two names are the same to the database.
     pub(crate) fn same_name(&self, a: &str, b: &str) -> bool {
-        match self.seed.dialect {
-            mirno_contracts::Dialect::Postgres => a == b,
-            _ => a.eq_ignore_ascii_case(b),
-        }
+        self.engine().same_name(a, b)
+    }
+
+    /// The table that a name an agent wrote means: without a schema it is one of the default schema.
+    /// A name that is not known stays as it is.
+    pub(crate) fn known_as(&self, named: &TableRef, tables: &[TableRef]) -> TableRef {
+        let schema = if named.schema.is_empty() {
+            self.default_schema()
+        } else {
+            named.schema.clone()
+        };
+        tables
+            .iter()
+            .find(|t| self.same_name(&t.schema, &schema) && self.same_name(&t.name, &named.name))
+            .cloned()
+            .unwrap_or_else(|| TableRef {
+                schema,
+                name: named.name.clone(),
+            })
     }
 
     pub(crate) fn target(&self) -> Target {
@@ -229,6 +233,31 @@ impl ConnRuntime {
 
     pub(crate) fn rules(&self) -> EnvironmentRules {
         EnvironmentRules::of(self.seed.environment)
+    }
+
+    /// Whether the person let agents in Mirno read this connection without a question. The
+    /// environment is asked again here, so no stored setting can open another kind of database.
+    pub(crate) fn reads_without_asking(&self) -> bool {
+        self.seed.agent_reads == AgentReads::WithoutAsking && self.rules().may_read_without_asking
+    }
+
+    pub(crate) fn is_closed_to_agents(&self) -> bool {
+        self.seed.agent_reads == AgentReads::Never
+    }
+
+    /// Refuses agents and programs on a connection the person closed to them.
+    pub(crate) fn ensure_open_to_agents(&self) -> Result<(), ServiceError> {
+        if !self.is_closed_to_agents() {
+            return Ok(());
+        }
+        Err(ServiceError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "Agents cannot use {}. A person can change that in the connection settings.",
+                self.name()
+            ),
+        )
+        .with_action(NextAction::OpenConnectionSettings))
     }
 
     /// Whether bound values may stay on disk.
@@ -247,12 +276,13 @@ impl ConnRuntime {
             revision: self.record.revision,
             endpoint: self.seed.endpoint_label.clone(),
             database: self.seed.database.clone(),
-            schema: match self.seed.dialect {
-                mirno_contracts::Dialect::Sqlite => Some(self.default_schema()),
-                _ => self.seed.schema.clone(),
+            schema: match self.engine().schemas {
+                Schemas::One(name) => Some(name.to_owned()),
+                Schemas::Several(_) | Schemas::Database => self.seed.schema.clone(),
             },
             snapshot_at: self.seed.snapshot_at.clone(),
             permission: self.rules().permission,
+            agent_reads: self.seed.agent_reads,
             user_defined: self.user.is_some(),
             status: state.status.clone(),
             capabilities: state.capabilities.clone(),

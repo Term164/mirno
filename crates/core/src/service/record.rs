@@ -2,6 +2,7 @@
 
 use super::POLICY_VERSION;
 use crate::{ConnectionSeed, restricted::RestrictedColumns};
+use mirno_contracts::AgentReads;
 use mirno_store::ConnectionRecord;
 
 pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
@@ -17,6 +18,9 @@ pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
     // Only when there is one, so that a connection without it keeps its fingerprint.
     if let Some(login) = &seed.change_login {
         fingerprint.push_str(&format!("|changes:{:?}", login.user));
+    }
+    if seed.agent_reads != AgentReads::Ask {
+        fingerprint.push_str(&format!("|agents:{:?}", seed.agent_reads));
     }
     fingerprint
 }
@@ -42,13 +46,14 @@ pub(crate) fn record_for(seed: &ConnectionSeed, fingerprint: &str) -> Connection
         schema: seed.schema.clone(),
         snapshot_at: seed.snapshot_at.clone(),
         restricted_columns: seed.restricted_columns.clone(),
+        agent_reads: seed.agent_reads,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirno_contracts::ConnectionId;
+    use mirno_contracts::{AgentReads, ConnectionId};
 
     fn seed(restricted: &[(&str, &str)]) -> ConnectionSeed {
         ConnectionSeed {
@@ -70,6 +75,7 @@ mod tests {
                 .iter()
                 .map(|(t, c)| ((*t).to_owned(), (*c).to_owned()))
                 .collect(),
+            agent_reads: AgentReads::Ask,
         }
     }
 
@@ -86,5 +92,26 @@ mod tests {
             print(&[("a", "b"), ("C", "d")]),
             print(&[("c", "D"), ("a", "b")])
         );
+    }
+
+    #[test]
+    fn what_agents_may_do_is_part_of_the_fingerprint_once_it_was_decided() {
+        let print = |agent_reads| {
+            config_fingerprint(&ConnectionSeed {
+                agent_reads,
+                ..seed(&[])
+            })
+        };
+        let [ask, without_asking, never] = [
+            AgentReads::Ask,
+            AgentReads::WithoutAsking,
+            AgentReads::Never,
+        ]
+        .map(print);
+        assert_ne!(ask, without_asking);
+        assert_ne!(ask, never);
+        assert_ne!(without_asking, never);
+        // A connection from before the choice keeps its revision, and its grants with it.
+        assert!(!ask.contains("agents"), "{ask}");
     }
 }

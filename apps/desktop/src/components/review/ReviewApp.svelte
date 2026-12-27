@@ -240,7 +240,7 @@
           {actions}
         />
       {/if}
-      {#if shown.kind === "conflict" && review.busy !== "preview"}
+      {#if shown.kind === "conflict" && shown.rows.length > 0 && review.busy !== "preview"}
         <RowChanges rows={shown.rows} words={conflictWords(proposal)} label="Rows that differ" />
       {/if}
       {#if !subject.receipt}{@render evidence()}{/if}

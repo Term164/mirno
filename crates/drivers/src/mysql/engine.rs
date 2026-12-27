@@ -1,5 +1,8 @@
 //! Numbers and fixed texts the MySQL driver depends on, in one place.
 
+use crate::change::only_tested_on;
+use std::sync::LazyLock;
+
 /// Session `sql_mode` for every statement. Without `ANSI_QUOTES`, `PIPES_AS_CONCAT` and
 /// `NO_BACKSLASH_ESCAPES`, so SQL text means the same to the server as to any reader of it.
 pub(crate) const SQL_MODE: &str = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION";
@@ -10,7 +13,12 @@ pub(crate) const MIN_VERSION: (u32, u32, u32) = (8, 0, 16);
 /// to. Add a line only after the server tests passed on it. A line before 8.0.19 cannot work: named
 /// columns of a derived table and `CAST(... AS FLOAT)` and `CAST(... AS DOUBLE)` arrive by then.
 pub(crate) const CHANGE_VERSIONS: [(u32, u32); 1] = [(8, 4)];
-pub(crate) const CHANGE_VERSION_UNTESTED: &str = "Changing data was only tested on MySQL 8.4. This server runs another version, so Mirno only reads here.";
+pub(crate) static CHANGE_VERSION_UNTESTED: LazyLock<String> = LazyLock::new(|| {
+    only_tested_on(
+        "MySQL",
+        CHANGE_VERSIONS.map(|(major, minor)| format!("{major}.{minor}")),
+    )
+});
 /// How many rows of a change are read with one statement. More saves time on a slow line, and
 /// makes the text of the statement longer.
 pub(crate) const ROWS_PER_QUESTION: usize = 20;
@@ -23,9 +31,6 @@ pub(crate) const MAX_ROW_PACKET: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_LOCK_ROWS: usize = 2_000;
 /// Longest wait for a metadata lock held by another session, in seconds.
 pub(crate) const MAX_LOCK_WAIT_SECS: u64 = 5;
-/// Schemas that belong to the server. No connection may use one as its database.
-pub(crate) const SYSTEM_SCHEMAS: [&str; 4] =
-    ["mysql", "information_schema", "performance_schema", "sys"];
 /// The one system table an account must read, and the only one a statement may touch.
 pub(crate) const LOCK_SCHEMA: &str = "performance_schema";
 pub(crate) const LOCK_TABLE: &str = "metadata_locks";
@@ -63,5 +68,22 @@ mod tests {
         );
         assert!(sql.contains("time_zone = '+00:00'"), "{sql}");
         assert!(sql.contains(SQL_MODE), "{sql}");
+    }
+
+    /// The form for a connection refuses them early. The driver refuses them whatever it says.
+    #[test]
+    fn the_form_for_a_connection_knows_every_system_schema() {
+        let known = &mirno_contracts::defaults().setup.system_names;
+        for schema in mirno_policy::MYSQL_SYSTEM_SCHEMAS {
+            assert!(known.iter().any(|name| name == schema), "{schema}");
+        }
+    }
+
+    #[test]
+    fn the_reason_names_every_version_that_was_tested() {
+        assert_eq!(
+            *CHANGE_VERSION_UNTESTED,
+            "Changing data was only tested on MySQL 8.4. This server runs another version, so Mirno only reads here."
+        );
     }
 }

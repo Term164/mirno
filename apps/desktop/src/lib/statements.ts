@@ -2,7 +2,11 @@ import type { Classification, StatementSpan } from "@mirno/contracts";
 import { byteOffsetToIndex } from "./utf8";
 
 /** Why there is nothing to propose. */
-export const NO_CHANGE_AT_CARET = "The statement at the cursor changes nothing.";
+export const NO_CHANGE_AT_CARET = "There is no change of rows at the cursor to review.";
+/** What of everything that changes data can go through a review. The service says where. */
+export const REVIEWED_ACTIONS: ReadonlySet<string> = new Set(["update", "insert", "delete"]);
+export const ONLY_ROWS =
+  "Mirno changes rows with an UPDATE, an INSERT or a DELETE, and nothing else.";
 
 export interface LocatedStatement {
   /** UTF-16 range in the editor text. */
@@ -72,10 +76,13 @@ const total = (statements: readonly LocatedStatement[]): number =>
 export const parametersAt = (statements: readonly LocatedStatement[], caret: Caret): number =>
   parametersOf(statementAt(statements, caret.cursor));
 
-/** The statement at the caret when it would change data. */
+/** The statement at the caret when it is a change that can be reviewed. */
 export function writeAt(statements: readonly LocatedStatement[], caret: Caret): string | null {
   const statement = statementAt(statements, caret.cursor);
-  return statement?.classification.kind === "write" ? statement.sql : null;
+  const { classification } = statement ?? {};
+  return classification?.kind === "write" && REVIEWED_ACTIONS.has(classification.action)
+    ? (statement?.sql ?? null)
+    : null;
 }
 
 /** Picks what to run: the selection, or the statement the caret is in. */

@@ -20,6 +20,7 @@ export type UiPart =
   | { kind: "tool"; activity: ToolActivity }
   | { kind: "artifact"; artifactId: string; version: number | null; title: string }
   | { kind: "proposal"; proposalId: string; title: string }
+  | Extract<MessagePart, { kind: "map" | "areaNames" }>
   | { kind: "access"; request: AccessRequest }
   | { kind: "notice"; text: string };
 
@@ -68,6 +69,8 @@ export class Conversation {
   loaded = $state(false);
   activeTurn = $state.raw<{ turnId: TurnId; messageId: MessageId } | null>(null);
   stopping = $state(false);
+  /** An answer came that nobody has seen. Whatever shows the conversation takes it back. */
+  unseen = $state(false);
   /** The names of the providers, for the author of an answer that just started. */
   readonly #providerName: (id: string) => string | null;
   /** How many changes of each message the loaded thread holds. A finished message holds all. */
@@ -253,6 +256,8 @@ export class Conversation {
           m.turnId = event.turnId;
         });
         if (this.activeTurn?.turnId === event.turnId) this.activeTurn = null;
+        // The person who stopped it knows.
+        if (event.outcome !== "stopped") this.unseen = true;
         this.stopping = false;
         break;
       }

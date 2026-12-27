@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { defaults } from "@mirno/contracts";
+  import { defaults, type MenuAction } from "@mirno/contracts";
   import { Tooltip } from "bits-ui";
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { provideUi, useApp } from "../context";
   import { announcer } from "../lib/announce.svelte";
-  import { AGENT_RANGE, RAIL_RANGE, computeLayout, maxPaneWidth, resizePane } from "../lib/layout";
+  import { AGENT_RANGE, RAIL_RANGE, maxPaneWidth } from "../lib/layout";
   import { prefs } from "../lib/prefs.svelte";
   import { Commands, provideCommands } from "../lib/commands/commands.svelte";
+  import type { CommandName } from "../lib/commands/commands";
   import { UiState } from "../lib/state/ui.svelte";
   import AgentPane from "./AgentPane.svelte";
   import Center from "./Center.svelte";
@@ -16,9 +17,11 @@
   import SettingsDialog from "./SettingsDialog.svelte";
   import Splitter from "./Splitter.svelte";
   import StatusBar from "./StatusBar.svelte";
+  import Welcome from "./welcome/Welcome.svelte";
 
   const app = useApp();
-  const ui = new UiState();
+  const ui = new UiState(app);
+  const { layout } = ui;
   provideUi(ui);
 
   const commands = new Commands({
@@ -38,161 +41,212 @@
       const id = app.tabs.activeId;
       if (id) await app.queries.closeTab(id);
     },
-    showTabs: () => (ui.tabListOpen = true),
+    get hasClosedTab() {
+      return app.workspace.reopenable.length > 0;
+    },
+    reopenTab: () => app.queries.reopenTab(),
+    showTabs: () => {
+      app.tabs.show();
+      ui.tabListOpen = true;
+    },
     addConnection: () => app.openSetup({ projectId: app.addTarget }),
     newThread: () => newThread(),
-    attachActiveTab: () => attachCurrent(),
-    togglePane: (which) => toggle(which),
-    togglePalette: () => (ui.paletteOpen = !ui.paletteOpen),
-    showRailView: (view) => (ui.railView = view),
-    openSettings: (section) => ui.openSettings(section),
-    closeOverlay: () => {
-      if (!ui.overlay) return false;
-      ui.overlay = null;
-      return true;
+    askAgent: () => {
+      layout.show("agent");
+      ui.composerFocus.request();
     },
+    get hasProvider() {
+      return app.providers.list.length > 0;
+    },
+    chooseModel: () => {
+      layout.show("agent");
+      ui.modelPickerOpen = true;
+    },
+    get accessWaits() {
+      return app.access.next !== null;
+    },
+    answerAccess: () => answerAccess(),
+    hideTabs: () => {
+      app.tabs.hide();
+      layout.closeOverlay();
+      ui.composerFocus.request();
+    },
+    attachActiveTab: () => attachCurrent(),
+    togglePane: (pane) => (pane === "agent" ? toggleAgent() : layout.toggle(pane)),
+    togglePalette: () => (ui.paletteOpen = !ui.paletteOpen),
+    showRailView: (view) => {
+      ui.railView = view;
+      layout.show("rail");
+    },
+    openSettings: (section) => ui.openSettings(section),
+    checkForUpdate: () => app.help.check(),
+    get hasReleases() {
+      return app.help.publicPages;
+    },
+    closeOverlay: () => layout.closeOverlay(),
     modalOpen: () =>
       document.querySelector("[role='dialog'], [role='menu'], [role='listbox']") !== null,
   });
   provideCommands(commands);
 
   const { topBarPx, statusBarPx } = defaults.layout;
-  let width = $state(
-    typeof window === "undefined" ? defaults.layout.fallbackWidthPx : window.innerWidth,
-  );
+  const { home, panes, overlay, width } = $derived(layout);
+  $effect.pre(() => {
+    void layout.home;
+    untrack(() => layout.settle());
+  });
 
-  const layout = $derived(computeLayout(width, prefs.layout));
+  /** What the menu bar of the system asks for is a command like any other. */
+  const MENU: Record<MenuAction, CommandName> = {
+    checkForUpdate: "checkForUpdate",
+    reportProblem: "reportProblem",
+    showShortcuts: "openShortcuts",
+  };
 
-  $effect(() => app.workFocus.consume(() => (ui.overlay = null)));
-
-  function toggle(which: "rail" | "agent"): void {
-    const docked = which === "rail" ? layout.railDocked : layout.agentDocked;
-    const key = which === "rail" ? "railOpen" : "agentOpen";
-    if (docked) {
-      prefs.setLayout({ ...prefs.layout, [key]: false });
-      ui.overlay = null;
-      return;
-    }
-    const trial = computeLayout(width, { ...prefs.layout, [key]: true });
-    const fits = which === "rail" ? trial.railDocked : trial.agentDocked;
-    if (fits) {
-      prefs.setLayout({ ...prefs.layout, [key]: true });
-      ui.overlay = null;
-    } else {
-      ui.overlay = ui.overlay === which ? null : which;
-    }
-  }
-
-  function resize(which: "rail" | "agent", next: number): void {
-    prefs.setLayout(resizePane(prefs.layout, which, next, width, layout));
-  }
-
-  function showAgent(): void {
-    if (!layout.agentDocked && ui.overlay !== "agent") toggle("agent");
+  /** Shows the pane. Where the conversation has the window it is there already. */
+  function toggleAgent(): void {
+    if (home) ui.composerFocus.request();
+    else layout.toggle("agent");
   }
 
   async function newThread(): Promise<void> {
-    showAgent();
+    layout.show("agent");
     ui.railView = "threads";
     await app.threads.list.create();
     ui.composerFocus.request();
+  }
+
+  /** The card may be on the screen already, also in a tab. Otherwise its conversation is shown. */
+  async function answerAccess(): Promise<void> {
+    const card = app.access.next;
+    if (!card) return;
+    ui.answering = card.request.id;
+    await tick();
+    if (ui.answering === null || card.threadId === null) return;
+    await app.selectProject(card.request.target.projectId);
+    layout.show("agent");
+    await app.threads.conversations.open(card.threadId);
   }
 
   function attachCurrent(): void {
     const tab = app.tabs.activeQuery;
     if (!tab) return;
     app.threads.composer.attach(tab.artifactId);
-    showAgent();
+    layout.show("agent");
     ui.composerFocus.request();
     announcer.say(`Attached ${tab.title} to the message. Nothing has been sent.`);
   }
 
   onMount(() => {
-    const onResize = () => (width = window.innerWidth);
-    window.addEventListener("resize", onResize);
-    onResize();
-    return () => window.removeEventListener("resize", onResize);
+    layout.width = window.innerWidth;
+    return app.attachWindow({
+      showWork: () => void layout.closeOverlay(),
+      menu: (action) => void commands.get(MENU[action]).run(),
+    });
   });
-
-  const overlayRail = $derived(ui.overlay === "rail" && !layout.railDocked);
-  const overlayAgent = $derived(ui.overlay === "agent" && !layout.agentDocked);
 </script>
 
-<svelte:window onkeydown={(event) => commands.handleKey(event)} />
+<svelte:window
+  onkeydown={(event) => {
+    // The welcome covers all that a shortcut would act on.
+    if (!app.welcome.step) commands.handleKey(event);
+  }}
+  onresize={() => (layout.width = window.innerWidth)}
+/>
 
 <Tooltip.Provider
   delayDuration={defaults.tooltip.delayMs}
   skipDelayDuration={defaults.tooltip.skipDelayMs}
 >
-  <div class="shell" style:--top-h="{topBarPx}px" style:--status-h="{statusBarPx}px">
+  <div
+    class="shell"
+    inert={app.welcome.step !== null}
+    style:--top-h="{topBarPx}px"
+    style:--status-h="{statusBarPx}px"
+  >
     <div class="panes">
-      {#if layout.railDocked}
-        <aside class="rail" style:width="{layout.railPx}px" aria-label="Project">
-          <Rail docked onToggle={() => toggle("rail")} />
+      {#if panes.railDocked}
+        <aside class="rail" style:width="{panes.railPx}px" aria-label="Project">
+          <Rail docked onToggle={() => layout.toggle("rail")} />
           <Splitter
             pane="rail"
             label="Resize project pane"
-            value={layout.railPx}
+            value={panes.railPx}
             min={RAIL_RANGE.min}
-            max={maxPaneWidth("rail", width, layout)}
-            position={layout.railPx}
-            onChange={(next) => resize("rail", next)}
+            max={maxPaneWidth("rail", width, panes)}
+            position={panes.railPx}
+            onChange={(next) => layout.resize("rail", next)}
           />
         </aside>
       {/if}
-      <main class="center" style:width="{layout.centerPx}px" aria-label="Workspace">
-        <Center
-          railDocked={layout.railDocked}
-          agentDocked={layout.agentDocked}
-          railOpen={overlayRail}
-          agentOpen={overlayAgent}
-        />
-      </main>
-      {#if layout.agentDocked}
-        <aside class="agent" style:width="{layout.agentPx}px" aria-label="Agent">
-          <AgentPane docked onToggle={() => toggle("agent")} />
-          <Splitter
-            pane="agent"
-            label="Resize agent pane"
-            value={layout.agentPx}
-            min={AGENT_RANGE.min}
-            max={maxPaneWidth("agent", width, layout)}
-            position={width - layout.agentPx}
-            onChange={(next) => resize("agent", next)}
+      {#if !home}
+        <main class="center" style:width="{panes.centerPx}px" aria-label="Workspace">
+          <Center
+            railDocked={panes.railDocked}
+            agentDocked={panes.agentDocked}
+            railOpen={overlay === "rail"}
+            agentOpen={overlay === "agent"}
           />
-        </aside>
+        </main>
+      {/if}
+      {#if home || panes.agentDocked}
+        <!-- One element in both places, so that nothing typed or scrolled to is lost on the way. -->
+        <div
+          class={["agent", !home && "beside"]}
+          role={home ? "main" : "complementary"}
+          style:width="{home ? panes.centerPx : panes.agentPx}px"
+          aria-label="Agent"
+        >
+          <AgentPane
+            place={home ? "window" : "docked"}
+            railDocked={panes.railDocked}
+            railOpen={overlay === "rail"}
+            onToggle={() => toggleAgent()}
+          />
+          {#if !home}
+            <Splitter
+              pane="agent"
+              label="Resize agent pane"
+              value={panes.agentPx}
+              min={AGENT_RANGE.min}
+              max={maxPaneWidth("agent", width, panes)}
+              position={width - panes.agentPx}
+              onChange={(next) => layout.resize("agent", next)}
+            />
+          {/if}
+        </div>
       {/if}
 
-      {#if overlayRail}
+      {#if overlay === "rail"}
         <button
           type="button"
           class="scrim"
           aria-label="Close project pane"
           tabindex="-1"
-          onclick={() => (ui.overlay = null)}
+          onclick={() => layout.closeOverlay()}
         ></button>
         <aside
           class="overlay left"
-          style:width="{Math.min(prefs.layout.railPx, width - 48)}px"
+          style:width="{Math.min(prefs.layout.railPx, width - defaults.layout.overlayMarginPx)}px"
           aria-label="Project"
         >
-          <Rail docked={false} onToggle={() => (ui.overlay = null)} />
+          <Rail docked={false} onToggle={() => layout.closeOverlay()} />
         </aside>
       {/if}
-      {#if overlayAgent}
+      {#if overlay === "agent"}
         <button
           type="button"
           class="scrim"
           aria-label="Close agent pane"
           tabindex="-1"
-          onclick={() => (ui.overlay = null)}
+          onclick={() => layout.closeOverlay()}
         ></button>
         <aside
           class="overlay right"
-          style:width="{Math.min(prefs.layout.agentPx, width - 48)}px"
+          style:width="{Math.min(prefs.layout.agentPx, width - defaults.layout.overlayMarginPx)}px"
           aria-label="Agent"
         >
-          <AgentPane docked={false} onToggle={() => (ui.overlay = null)} />
+          <AgentPane place="overlay" onToggle={() => layout.closeOverlay()} />
         </aside>
       {/if}
       <ProgramRequests />
@@ -200,6 +254,7 @@
     <div class="status"><StatusBar /></div>
   </div>
 
+  {#if app.welcome.step}<Welcome step={app.welcome.step} />{/if}
   <CommandPalette />
   <SettingsDialog />
 
@@ -236,6 +291,8 @@
     flex: none;
     min-width: 0;
     background: var(--mirno-surface);
+  }
+  .agent.beside {
     border-left: 1px solid var(--mirno-rule);
   }
   .status {

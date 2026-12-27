@@ -27,9 +27,11 @@ async fn prompt_with(
         connection_id: connection.into(),
         provider_id: provider.into(),
         model: None,
+        effort: None,
         text: text.into(),
         summary: summary.map(str::to_owned),
         attachments: vec![],
+        about: None,
     })
     .await
 }
@@ -330,7 +332,7 @@ async fn show_result_validates_chart_columns_and_types() {
     };
     let chart = |x: &str, y: &str| ChartSpec {
         chart: ChartType::Bar,
-        x_column_id: x.into(),
+        x_column_id: Some(x.into()),
         y_column_id: y.into(),
         series_column_id: None,
         title: "T".into(),
@@ -346,6 +348,39 @@ async fn show_result_validates_chart_columns_and_types() {
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidRequest);
     }
+    // Each kind of chart says what it is missing, so an agent can correct the call.
+    let kinds = [
+        (ChartType::Line, false, "x column"),
+        (ChartType::Share, true, "series column"),
+        (ChartType::Heatmap, true, "series column"),
+        (ChartType::Number, false, "one row"),
+    ];
+    for (kind, with_x, missing) in kinds {
+        let bad = ChartSpec {
+            chart: kind,
+            x_column_id: with_x.then(|| "c1".into()),
+            ..chart("c1", "c0")
+        };
+        let error = host
+            .call(ToolCall::ShowResult {
+                result_id: summary.result_id.clone(),
+                chart: Some(bad),
+            })
+            .await
+            .unwrap_err();
+        assert!(error.message.contains(missing), "{}", error.message);
+    }
+    let histogram = ChartSpec {
+        chart: ChartType::Histogram,
+        x_column_id: None,
+        ..chart("c1", "c0")
+    };
+    host.call(ToolCall::ShowResult {
+        result_id: summary.result_id.clone(),
+        chart: Some(histogram),
+    })
+    .await
+    .unwrap();
     let ok = host
         .call(ToolCall::ShowResult {
             result_id: summary.result_id.clone(),
@@ -380,7 +415,7 @@ async fn show_result_validates_chart_columns_and_types() {
 fn chart_bad() -> ChartSpec {
     ChartSpec {
         chart: ChartType::Line,
-        x_column_id: "c0".into(),
+        x_column_id: Some("c0".into()),
         y_column_id: "c1".into(),
         series_column_id: None,
         title: "T".into(),
@@ -748,14 +783,21 @@ async fn a_tool_that_was_running_when_its_turn_ended_is_shown_as_cancelled() {
         match h.rx.recv().await.unwrap() {
             ServiceEvent::Agent {
                 event: AgentEvent::Tool { activity, .. },
-            } => shown.push(activity.state),
+            } => shown.push((activity.state, activity.summary)),
             ServiceEvent::Agent {
                 event: AgentEvent::TurnFinished { .. },
             } => break,
             _ => {}
         }
     }
-    assert_eq!(shown, [ToolState::Running, ToolState::Cancelled]);
+    let said = |state, summary: &str| (state, summary.to_owned());
+    assert_eq!(
+        shown,
+        [
+            said(ToolState::Running, "Reading a table definition"),
+            said(ToolState::Cancelled, "Stopped: reading a table definition"),
+        ]
+    );
 }
 
 /// Runs one turn that answers with `text` after an optional query, and returns what the provider

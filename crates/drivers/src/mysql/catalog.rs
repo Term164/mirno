@@ -5,15 +5,21 @@
 //! information schema lists only what the account has some right on, so a column the account may
 //! not read does not appear.
 
+use super::declared::{declared_type, enum_members, plain_condition};
 use super::engine;
 use super::rows::{ask, opt_text, opt_uint, text};
-use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
+use crate::cells::bounded_choices;
+use mirno_contracts::{
+    CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect,
+    RelationKind,
+};
 use mysql_async::{Conn, Error, Row};
 use std::collections::BTreeMap;
 
 const TABLES: &str = "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, TABLE_COMMENT \
     FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'VIEW')";
-const COLUMNS: &str = "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, GENERATION_EXPRESSION, COLUMN_COMMENT \
+const COLUMNS: &str = "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, GENERATION_EXPRESSION, COLUMN_COMMENT, \
+    COLUMN_DEFAULT IS NOT NULL OR EXTRA LIKE '%auto_increment%' \
     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION";
 const INDEXES: &str = "SELECT TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION, NON_UNIQUE \
     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX";
@@ -22,6 +28,11 @@ const FOREIGN_KEYS: &str = "SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, REF
     ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION";
 const TRIGGERS: &str = "SELECT EVENT_OBJECT_TABLE, TRIGGER_NAME \
     FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = ? ORDER BY EVENT_OBJECT_TABLE, ACTION_ORDER";
+const CHECKS: &str = "SELECT t.TABLE_NAME, c.CHECK_CLAUSE, t.CONSTRAINT_NAME \
+    FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c \
+      ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME \
+    WHERE t.TABLE_SCHEMA = ? AND t.CONSTRAINT_TYPE = 'CHECK' AND t.ENFORCED = 'YES' \
+    ORDER BY t.TABLE_NAME, t.CONSTRAINT_NAME";
 
 /// What a bounded list came back as.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +85,7 @@ pub(crate) async fn load(
     let index_rows = list!(INDEXES);
     let key_rows = list!(FOREIGN_KEYS);
     let trigger_rows = list!(TRIGGERS);
+    let check_rows = list!(CHECKS);
     if table_rows.len() + column_rows.len() + index_rows.len() > engine::MAX_CATALOG_ROWS {
         return Ok(Listed::TooMany);
     }
@@ -91,6 +103,16 @@ pub(crate) async fn load(
         }
     }
     add_foreign_keys(&mut tables, &key_rows, database);
+    add_choices(&mut tables, &check_rows);
+    for row in &check_rows {
+        if let Some(entry) = tables.get_mut(&text(row, 0)) {
+            let clause = text(row, 1);
+            entry.checks.push(CatalogCheck {
+                name: Some(text(row, 2)),
+                condition: plain_condition(&clause).unwrap_or(clause),
+            });
+        }
+    }
     for row in &trigger_rows {
         if let Some(entry) = tables.get_mut(&text(row, 0)) {
             entry.triggers.push(text(row, 1));
@@ -109,6 +131,7 @@ fn table_entries(rows: &[Row], database: &str) -> BTreeMap<String, CatalogTable>
         tables.insert(
             name.clone(),
             CatalogTable {
+                has_restricted_columns: false,
                 schema: database.to_owned(),
                 name,
                 kind: if view {
@@ -120,6 +143,7 @@ fn table_entries(rows: &[Row], database: &str) -> BTreeMap<String, CatalogTable>
                 indexes: Vec::new(),
                 foreign_keys: Vec::new(),
                 triggers: Vec::new(),
+                checks: Vec::new(),
                 approximate_rows: if view { None } else { opt_uint(row, 2) },
                 comment,
             },
@@ -179,16 +203,41 @@ fn add_columns(
             continue;
         };
         let name = text(row, 1);
+        let declared = text(row, 2);
         let generated = opt_text(row, 4).is_some_and(|e| !e.is_empty());
         entry.columns.push(CatalogColumn {
             primary_key_position: key_positions.get(&(table, name.clone())).copied(),
             name,
-            database_type: text(row, 2),
+            choices: bounded_choices(enum_members(&declared).unwrap_or_default()),
+            column_type: declared_type(&declared),
+            has_default: opt_uint(row, 6) == Some(1),
+            database_type: declared,
             nullable: text(row, 3) == "YES",
             generated,
             restricted: false,
             comment: opt_text(row, 5).filter(|c| !c.is_empty()),
         });
+    }
+}
+
+/// The lists of values in CHECK conditions. The members of an enum say more, so they stay.
+fn add_choices(tables: &mut BTreeMap<String, CatalogTable>, rows: &[Row]) {
+    for row in rows {
+        let Some(entry) = tables.get_mut(&text(row, 0)) else {
+            continue;
+        };
+        let found = plain_condition(&text(row, 1))
+            .and_then(|clause| mirno_policy::choices_of_condition(Dialect::Mysql, &clause));
+        let Some(found) = found else {
+            continue;
+        };
+        let column = entry
+            .columns
+            .iter_mut()
+            .find(|column| column.name.eq_ignore_ascii_case(&found.column));
+        if let Some(column) = column.filter(|column| column.choices.is_empty()) {
+            column.choices = bounded_choices(found.values);
+        }
     }
 }
 

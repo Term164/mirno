@@ -1,4 +1,6 @@
+import { closedToAgents } from "../../../rules/agent-reads";
 import { defaults, type Message, type Thread, type ThreadSummary } from "@mirno/contracts";
+import { checkSubject } from "../about";
 import { Failure, notFound } from "../failure";
 import { draftSummary } from "../summary";
 import type { Handlers } from "./types";
@@ -84,6 +86,7 @@ export const threadHandlers = {
     const thread = service.threads.find((t) => t.id === request.threadId);
     if (!thread) throw missing();
     const connection = service.connectionOf(request.connectionId);
+    if (connection.agentReads === "never") throw new Failure(closedToAgents(connection));
     if (service.agent.activeTurn(thread.id))
       throw busy("The agent is still answering. Stop it or wait for it to finish.");
     const summary = request.summary?.trim();
@@ -93,6 +96,7 @@ export const threadHandlers = {
         code: "INVALID_REQUEST",
         message: `The summary is too long. Shorten it to ${most} characters.`,
       });
+    if (request.about) checkSubject(service, connection, request.about);
     const message: Message = {
       id: service.id("msg"),
       threadId: thread.id,
@@ -124,6 +128,8 @@ export const threadHandlers = {
           request.providerId,
           message,
           request.text,
+          request.attachments,
+          request.about,
         ),
       0,
     );

@@ -1,9 +1,12 @@
-use super::{Fixture, quick};
+use super::{Fixture, USER, quick};
 use crate::{
     Credentials, DriverError,
     net::{
         ssh::{open_tunnel_with, probe_with},
-        testkit::keys::{self, Kind},
+        testkit::{
+            keys::{self, Kind},
+            ssh_server::{Spec, SshServer},
+        },
     },
 };
 use mirno_contracts::ErrorCode;
@@ -25,7 +28,7 @@ async fn echo_through(fixture: &Fixture, pin: &str) -> Result<Vec<u8>, DriverErr
 #[tokio::test]
 async fn the_probe_reads_the_key_and_leaves_without_logging_in() {
     let fixture = Fixture::start(&ALL).await;
-    let key = probe_with("127.0.0.1", fixture.server.port, &quick())
+    let key = probe_with("127.0.0.1", fixture.server.port, None, &quick())
         .await
         .expect("a key");
     assert_eq!(key.algorithm, "ssh-ed25519");
@@ -38,7 +41,7 @@ async fn the_probe_reads_the_key_and_leaves_without_logging_in() {
 async fn the_fingerprint_is_the_one_openssh_prints() {
     let fixture = Fixture::start(&[Kind::Ed25519]).await;
     let by_tool = keys::fingerprint_by_tool(&fixture.dir.path().join("host0.pub"));
-    let key = probe_with("127.0.0.1", fixture.server.port, &quick())
+    let key = probe_with("127.0.0.1", fixture.server.port, None, &quick())
         .await
         .expect("a key");
     assert_eq!(key.fingerprint, by_tool);
@@ -49,7 +52,7 @@ async fn the_key_the_probe_shows_is_the_key_the_connection_accepts() {
     // A server with all three key types must not look changed because another algorithm was
     // negotiated the second time.
     let fixture = Fixture::start(&ALL).await;
-    let shown = probe_with("127.0.0.1", fixture.server.port, &quick())
+    let shown = probe_with("127.0.0.1", fixture.server.port, None, &quick())
         .await
         .expect("a key");
     let connections = fixture.server.stats.connections.load(Ordering::SeqCst);
@@ -69,7 +72,7 @@ async fn the_key_the_probe_shows_is_the_key_the_connection_accepts() {
 #[tokio::test]
 async fn a_server_with_only_an_rsa_key_is_probed_and_pinned() {
     let fixture = Fixture::start(&[Kind::Rsa]).await;
-    let shown = probe_with("127.0.0.1", fixture.server.port, &quick())
+    let shown = probe_with("127.0.0.1", fixture.server.port, None, &quick())
         .await
         .expect("a key");
     assert_eq!(shown.algorithm, "ssh-rsa");
@@ -162,5 +165,55 @@ async fn a_pin_that_is_one_character_off_is_a_changed_key() {
         .await
         .expect_err("not the pin");
     assert_eq!(error.code, ErrorCode::IdentityMismatch);
+    assert_eq!(fixture.server.stats.login_requests(), 0);
+}
+
+#[tokio::test]
+async fn a_host_that_hangs_up_while_its_other_keys_are_asked_for_is_not_called_changed() {
+    let fixture = Fixture::start(&ALL).await;
+    let host_keys = (0..ALL.len())
+        .map(|index| keys::private(&fixture.dir.path().join(format!("host{index}")), None))
+        .collect();
+    let busy = SshServer::start(Spec {
+        host_keys,
+        authorized: vec![fixture.user_public.clone()],
+        user: USER.to_owned(),
+        serve_only: Some(1),
+        ..Spec::default()
+    })
+    .await;
+    // The pin is the last of its keys, so the first connection cannot settle it.
+    let mut server = fixture.endpoint(&fixture.pin(2));
+    if let Some(ssh) = server.ssh.as_mut() {
+        ssh.port = busy.port;
+    }
+    let tunnel = server.ssh.clone().expect("a tunnel");
+    let error = open_tunnel_with(&server, &tunnel, &Credentials::default(), &quick())
+        .await
+        .expect_err("hung up");
+    assert_eq!(error.code, ErrorCode::Disconnected, "{}", error.message);
+    assert!(error.message.contains("SSH host"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn the_probe_finds_the_pinned_key_behind_the_one_a_host_prefers() {
+    let fixture = Fixture::start(&ALL).await;
+    for index in 0..ALL.len() {
+        let pin = fixture.pin(index);
+        let key = probe_with("127.0.0.1", fixture.server.port, Some(&pin), &quick())
+            .await
+            .expect("a key");
+        assert_eq!(key.fingerprint, pin);
+    }
+    let other = Fixture::start(&[Kind::Ed25519]).await;
+    let key = probe_with(
+        "127.0.0.1",
+        fixture.server.port,
+        Some(&other.pin(0)),
+        &quick(),
+    )
+    .await
+    .expect("a key");
+    assert_eq!(key.fingerprint, fixture.pin(0), "the key to show a person");
     assert_eq!(fixture.server.stats.login_requests(), 0);
 }

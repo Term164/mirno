@@ -1,4 +1,4 @@
-import type { Actor, Catalog, Grant, GrantAction, TableRef } from "@mirno/contracts";
+import type { AccessRequest, Actor, Catalog, Grant, GrantAction, TableRef } from "@mirno/contracts";
 import { tableKey } from "../sql";
 
 /** A grant works until it is revoked or its time is up. */
@@ -55,6 +55,20 @@ export function tablesText(tables: readonly TableRef[]): string {
   return tables.length === 0
     ? "Every table the restricted reader can see"
     : tables.map(tableKey).join(", ");
+}
+
+/**
+ * Whether one yes covers everything the agent reads in its conversation. Mirno asks like this on a
+ * local database.
+ */
+export function coversConversation(
+  request: Pick<AccessRequest, "actor" | "tables" | "actions">,
+): boolean {
+  return (
+    request.actor.kind === "agent" &&
+    request.tables.length === 0 &&
+    request.actions.includes("runQuery")
+  );
 }
 
 export interface GrantDescription {

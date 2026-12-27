@@ -1,8 +1,14 @@
 <script lang="ts">
   import { TriangleAlert } from "@lucide/svelte";
   import type { ResultView } from "@mirno/contracts";
-  import { formatCount, formatDuration, roving } from "@mirno/views";
+  import { formatCount, formatDuration, formatUtc, pluralRows, roving } from "@mirno/views";
+  import { useApp } from "../context";
+  import { canDescribeChange } from "../lib/ask-about";
+  import { dateGroup } from "../lib/dates";
+  import { newRowColumns } from "../lib/state/new-row.svelte";
+  import { canBeAsked } from "../lib/rules/provider";
   import type { QueryTab } from "../lib/state/tabs.svelte";
+  import ResultDetails from "./ResultDetails.svelte";
 
   interface Props {
     tab: QueryTab;
@@ -10,7 +16,21 @@
 
   let { tab }: Props = $props();
 
-  const result = $derived(tab.activeResult);
+  const app = useApp();
+
+  const result = $derived(tab.shownResult);
+  const describes = $derived(
+    canDescribeChange(tab, app.connection(tab.connectionId), canBeAsked(app.providers.selected)),
+  );
+  const addsRows = $derived(newRowColumns(tab, app.connection(tab.connectionId)) !== null);
+
+  /** One of the two at a time. A row that was begun is kept for when the person comes back. */
+  function toggle(part: "row" | "change"): void {
+    const [row, change] = [tab.newRow.open, tab.asks.describingChange];
+    tab.newRow.open = part === "row" && !row;
+    tab.asks.describingChange = part === "change" && !change;
+  }
+
   const truncation = $derived(result?.summary?.truncated ?? null);
 
   const views: { id: ResultView; label: string }[] = [
@@ -23,7 +43,13 @@
     const summary = result?.summary;
     if (result?.status === "running") return `${formatCount(result.rows.loadedCount)} rows so far`;
     if (!summary) return null;
-    return `${formatCount(summary.rows)} ${summary.rows === 1 ? "row" : "rows"}`;
+    return pluralRows(summary.rows);
+  });
+
+  /** Said only when the rows are not from today. */
+  const ranEarlier = $derived.by(() => {
+    const at = result?.summary?.executedAt;
+    return at && dateGroup(at, app.clock.now) !== "Today" ? formatUtc(at) : null;
   });
 </script>
 
@@ -56,7 +82,7 @@
       </button>
     {/each}
   </div>
-  <p class="figures">
+  <div class="figures">
     {#if rowsText}<span>{rowsText}</span>{/if}
     {#if result?.summary}<span aria-hidden="true">·</span><span>
         {formatDuration(result.summary.elapsedMs)}
@@ -64,7 +90,29 @@
     {#if truncation}
       <span class="trunc"><TriangleAlert size={14} aria-hidden="true" /> Truncated</span>
     {/if}
-  </p>
+    {#if ranEarlier}<span aria-hidden="true">·</span><span>{ranEarlier}</span>{/if}
+    <ResultDetails {tab} />
+    {#if addsRows}
+      <button
+        type="button"
+        class="m-btn small"
+        aria-expanded={tab.newRow.open}
+        onclick={() => toggle("row")}
+      >
+        Add row
+      </button>
+    {/if}
+    {#if describes}
+      <button
+        type="button"
+        class="m-btn small"
+        aria-expanded={tab.asks.describingChange}
+        onclick={() => toggle("change")}
+      >
+        Describe a change
+      </button>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -72,8 +120,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0 16px;
     flex: none;
-    padding: 0 20px;
+    padding: 0 12px 0 20px;
     min-height: 40px;
   }
   .views {
@@ -94,17 +144,22 @@
     color: var(--mirno-ink);
   }
   .vtab[aria-selected="true"] {
-    color: var(--mirno-accent);
-    border-bottom-color: var(--mirno-accent);
+    color: var(--mirno-ink);
+    border-bottom-color: var(--mirno-muted);
     font-weight: 600;
   }
   .figures {
     display: flex;
+    flex-wrap: wrap;
+    margin-left: auto;
     align-items: center;
     gap: 8px;
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-meta);
     color: var(--mirno-muted);
+  }
+  .figures :global(.m-btn) {
+    font-family: var(--mirno-font-sans);
   }
   .trunc {
     display: inline-flex;

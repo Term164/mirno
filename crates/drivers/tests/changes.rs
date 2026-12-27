@@ -3,13 +3,17 @@
 //! conflict, a refusal or a process that was killed.
 
 mod common;
+mod file_changes;
 
 use common::{open, try_open};
-use mirno_contracts::{Cell, Dialect, ErrorCode, TableRef};
+use file_changes::{
+    LIMITS, VALUE_MAX, db, dump, endpoint, identity, ready, reason, request, resolve, sql, write,
+    writer,
+};
+use mirno_contracts::{Cell, ErrorCode, TableRef};
 use mirno_drivers::{
-    ChangeRequest, ChangeSet, ChangeWriter, CommitOutcome, Compared, Credentials, DeniedColumn,
-    DriverError, Endpoint, NotApplied, ReadScope, Resolved, RowState, ServerIdentity, WriteLimits,
-    finish_interrupted_write, open_writer,
+    ChangeSet, CommitOutcome, Compared, Credentials, DeniedColumn, NotApplied, Resolved, RowState,
+    WriteLimits, WriteRights, finish_interrupted_write, open_writer,
 };
 use rusqlite::Connection;
 use std::{
@@ -18,147 +22,6 @@ use std::{
     process::Command,
     time::Duration,
 };
-use tempfile::TempDir;
-
-const LIMITS: WriteLimits = WriteLimits {
-    lock: Duration::from_millis(200),
-    write: Duration::from_secs(5),
-    commit: Duration::from_secs(5),
-};
-const VALUE_MAX: usize = 100;
-
-struct Db {
-    _dir: TempDir,
-    path: PathBuf,
-}
-
-const SCHEMA: &str = "
-CREATE TABLE accounts (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
-  status TEXT NOT NULL CHECK (status IN ('active', 'inactive')),
-  seats INTEGER, score REAL, note TEXT, picture BLOB, code TEXT);
-INSERT INTO accounts VALUES
-  (104, 'Ana', 'active', 3, 1.5, NULL, x'00ff', 'S-104'),
-  (118, 'Bor', 'active', 5, 2.0, 'it''s', NULL, 'S-118'),
-  (203, 'Čo', 'active', 8, 0.1, '', NULL, 'S-203'),
-  (300, 'Dan', 'inactive', 1, 0.0, 'x', NULL, 'S-300');
-CREATE TABLE members (
-  team INTEGER NOT NULL, account TEXT NOT NULL REFERENCES accounts (name), role TEXT,
-  PRIMARY KEY (team, account));
-INSERT INTO members VALUES (1, 'Ana', 'owner'), (1, 'Bor', 'user'), (2, 'Ana', 'user');
-CREATE TABLE keyless (a TEXT);
-INSERT INTO keyless VALUES ('x');
-CREATE TABLE loose (k TEXT PRIMARY KEY, v);
-INSERT INTO loose VALUES (NULL, 1), ('a', 2), ('b', x'01');
-CREATE TABLE watched (id INTEGER PRIMARY KEY, v TEXT);
-INSERT INTO watched VALUES (1, 'x');
-CREATE TRIGGER watched_changed AFTER UPDATE ON watched BEGIN INSERT INTO keyless VALUES (NEW.v); END;
-CREATE TABLE computed (id INTEGER PRIMARY KEY, v INTEGER, twice INTEGER AS (v * 2));
-INSERT INTO computed (id, v) VALUES (1, 2);
-CREATE VIEW active AS SELECT * FROM accounts WHERE status = 'active';
-CREATE VIRTUAL TABLE places USING rtree(id, x0, x1);
-CREATE TABLE exact (id INTEGER PRIMARY KEY, n INT, a ANY) STRICT;
-INSERT INTO exact VALUES (1, 1, 'x');
-CREATE TABLE many (id INTEGER PRIMARY KEY, v INTEGER);
-WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 101)
-INSERT INTO many SELECT i, i FROM n;
-";
-
-fn db() -> Db {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("data.sqlite");
-    Connection::open(&path)
-        .unwrap()
-        .execute_batch(SCHEMA)
-        .unwrap();
-    Db { _dir: dir, path }
-}
-
-fn sql(path: &Path, text: &str) {
-    Connection::open(path).unwrap().execute_batch(text).unwrap();
-}
-
-/// Every row of a table as SQLite writes its values, so a lost bit shows.
-fn dump(path: &Path, table: &str) -> Vec<String> {
-    let db = Connection::open(path).unwrap();
-    let columns: Vec<String> = {
-        let mut statement = db
-            .prepare("SELECT name FROM pragma_table_info(?1)")
-            .unwrap();
-        statement
-            .query_map([table], |row| row.get::<_, String>(0))
-            .unwrap()
-            .map(|name| format!("typeof({0}) || quote({0})", name.unwrap()))
-            .collect()
-    };
-    let mut statement = db
-        .prepare(&format!(
-            "SELECT {} FROM {table} ORDER BY 1",
-            columns.join(" || ',' || ")
-        ))
-        .unwrap();
-    statement
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect()
-}
-
-fn request(text: &str) -> ChangeRequest {
-    ChangeRequest {
-        statement: mirno_policy::read_change(Dialect::Sqlite, text).unwrap(),
-        scope: ReadScope::default(),
-        rows_max: 100,
-        value_max_bytes: VALUE_MAX,
-        timeout: Duration::from_secs(5),
-    }
-}
-
-async fn resolve(path: &Path, text: &str) -> Result<Resolved, DriverError> {
-    open(path).await.resolve_change(request(text)).await
-}
-
-async fn ready(path: &Path, text: &str) -> ChangeSet {
-    match resolve(path, text).await.unwrap() {
-        Resolved::Ready { set, .. } => set,
-        Resolved::Refused { reason } => panic!("{text}: {reason}"),
-    }
-}
-
-async fn reason(path: &Path, text: &str) -> String {
-    match resolve(path, text).await.unwrap() {
-        Resolved::Refused { reason } => reason,
-        Resolved::Ready { .. } => panic!("{text} was accepted"),
-    }
-}
-
-async fn identity(path: &Path) -> ServerIdentity {
-    open(path).await.identity().clone()
-}
-
-fn endpoint(path: &Path) -> Endpoint {
-    Endpoint::Sqlite {
-        path: path.to_path_buf(),
-    }
-}
-
-async fn writer(path: &Path, set: &ChangeSet) -> Box<dyn ChangeWriter> {
-    open_writer(
-        &endpoint(path),
-        &Credentials::default(),
-        &identity(path).await,
-        set.clone(),
-        LIMITS,
-    )
-    .await
-    .unwrap()
-}
-
-async fn write(path: &Path, set: &ChangeSet) -> Result<CommitOutcome, NotApplied> {
-    let mut writer = writer(path, set).await;
-    writer.apply().await?;
-    Ok(writer.commit().await)
-}
 
 const DISABLE: &str = "UPDATE accounts SET status = 'inactive', seats = seats + 1 \
                        WHERE id IN (104, 118, 203)";
@@ -198,7 +61,7 @@ async fn a_preview_names_every_row_with_its_old_and_new_values_and_changes_nothi
     assert_eq!(shown, [row(104, 3), row(118, 5), row(203, 8)]);
     assert_eq!(
         set.sql,
-        "UPDATE \"main\".\"accounts\" SET \"status\" = ?1, \"seats\" = ?2 WHERE \"id\" = ?3"
+        "UPDATE OR ABORT \"main\".\"accounts\" SET \"status\" = ?1, \"seats\" = ?2 WHERE \"id\" = ?3"
     );
     assert_eq!(dump(&db.path, "accounts"), before);
 }
@@ -550,6 +413,26 @@ async fn a_change_is_applied_once() {
     assert_eq!(dump(&db.path, "accounts"), after);
 }
 
+/// What another program wrote in the meantime is shown, and kept, only up to a limit.
+#[tokio::test]
+async fn a_long_value_in_the_way_of_a_change_is_cut() {
+    let db = db();
+    let set = ready(&db.path, "UPDATE accounts SET note = 'n' WHERE id = 104").await;
+    sql(
+        &db.path,
+        "UPDATE accounts SET note = printf('%.*c', 100000, 'x') WHERE id = 104",
+    );
+    let Err(NotApplied::Conflict(rows)) = write(&db.path, &set).await else {
+        panic!("a changed row was written")
+    };
+    let values = rows[0].values.as_ref().unwrap();
+    assert!(
+        matches!(&values[0], Cell::Text { v, truncated: true, .. } if v.len() < 5_000),
+        "{} bytes",
+        values[0].weight()
+    );
+}
+
 /// A statement that was changed after the review is not run, whatever it would do.
 #[tokio::test]
 async fn a_statement_that_was_changed_after_the_review_is_not_run() {
@@ -632,6 +515,7 @@ async fn another_file_in_the_place_of_the_reviewed_one_is_not_written() {
         &endpoint(&one.path),
         &Credentials::default(),
         &reviewed,
+        WriteRights::UpdateRows,
         set,
         LIMITS,
     )
@@ -683,6 +567,7 @@ async fn a_commit_that_takes_too_long_still_gives_its_answer_later() {
         &endpoint(&db.path),
         &Credentials::default(),
         &reviewed,
+        WriteRights::UpdateRows,
         set.clone(),
         limits,
     )
@@ -712,6 +597,7 @@ async fn a_file_that_cannot_be_written_says_so_before_and_after_the_review() {
         &endpoint(&db.path),
         &Credentials::default(),
         &reviewed,
+        WriteRights::UpdateRows,
         set,
         LIMITS,
     )

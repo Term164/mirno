@@ -13,11 +13,29 @@ A person can connect with any account. Mirno still runs each query in a transact
 
 Why the account matters: Mirno checks SQL before it runs, but a check of text can miss something. An account that may not write cannot write, whatever the text says. The rules are in [PostgreSQL and MySQL](server-engines.md#who-may-connect).
 
+## Let Mirno create them
+
+On a connection marked Local, Test copy or Production dump, Mirno creates both accounts when you add it.
+
+1. Sign in with a login that may create accounts, such as `postgres` or `root`. A database on your own computer usually comes with one.
+2. Choose what agents may do, and which columns they never see.
+3. Leave **Create them when I add this connection** ticked and choose **Add connection**.
+
+Mirno signs in once with your login, creates the accounts, and keeps only their names and passwords. Your login is not stored. The names are `mirno_reader_…` and `mirno_writer_…`, each with an ending of its own, and the passwords are random. Nothing is saved when an account cannot be created, and an account that was already made is removed again.
+
+- When the server is on another computer or behind an SSH tunnel, your system asks you to confirm before Mirno creates anything.
+- Mirno stores the passwords in your system's credential store. Without it, or with **Keep for this session only**, it creates no accounts.
+- An existing connection gets its accounts the same way: open **Edit connection**, enter that login, choose **Test connection** and save. The accounts Mirno made before are replaced.
+- Removing a connection leaves its accounts on the server. Drop them there when nobody uses them.
+- PostgreSQL: tables that the same login creates later are included. MySQL: later tables are included as long as no column is hidden. With hidden columns the rights are given column by column, so create the accounts again after adding tables.
+
+On Production and on a connection that is not classified, Mirno creates no accounts. A database administrator runs the script.
+
 ## Let Mirno write the script
 
-1. Open **Add a connection** and enter the server with any account that sees the tables, for example your own.
-2. Under **Restricted columns**, name the columns that agents may never see.
-3. Choose **Check connection**. Below the result is a script for a read-only account, and one for an account for changes.
+1. Add the connection with any account that sees the tables, for example your own. Then open **Edit connection**.
+2. Under **Hide these columns from agents**, tick the columns that agents may never see.
+3. Choose **Test connection**. Below the result is a script for a read-only account, and one for an account for changes.
 4. Replace the placeholders and run the script as an administrator. Mirno never runs it.
 5. Enter the new accounts, check again and save. The check says **Agents can use this account** or gives the reason.
 
@@ -105,6 +123,10 @@ GRANT SELECT ON performance_schema.metadata_locks TO 'mirno_writer'@<CLIENT_HOST
 ```
 
 On MySQL a table with a restricted column can be read but not changed. [Why](changes.md#triggers-on-mysql).
+
+## Accounts for a Local connection
+
+On a Local connection Mirno also [adds and deletes rows](changes.md#adding-and-deleting-rows), so its script for changes gives `SELECT, INSERT, UPDATE, DELETE` in place of `SELECT, UPDATE`. On PostgreSQL it adds `GRANT USAGE ON ALL SEQUENCES`, which a numbered key needs for its next number. On any other connection an account with these rights is refused.
 
 ## When the check refuses the account
 

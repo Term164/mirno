@@ -5,6 +5,7 @@ use crate::{
     ConnectionSeed, Service, ServiceConfig, ServiceOptions,
     changes::ChangesState,
     events::Hub,
+    help::HelpDesk,
     results::{Overhead, ResultStore},
     runtime::{ConnRuntime, UserMeta},
     setup::{SetupState, logins},
@@ -12,7 +13,7 @@ use crate::{
         ActiveQueries, Clients, Connections, GrantDeadlines, PendingAccess, PrivateValues,
         Providers, Turns,
     },
-    util::{internal, stamp, store_error},
+    util::{broken_off, internal, stamp, store_error},
 };
 use mirno_contracts::{
     ConnectionId, ErrorCode, Project, ProjectId, Provider, ProviderStatus, ServiceError,
@@ -34,7 +35,7 @@ async fn open_store(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<St
     let path = data_dir.join(DATABASE_FILE);
     tokio::task::spawn_blocking(move || Store::open(&path, secrets.as_ref()))
         .await
-        .map_err(|e| internal("open store", &e))?
+        .map_err(|e| broken_off("open store", &e))?
         .map_err(|e| match e {
             StoreError::NewerSchema { .. } => ServiceError::new(ErrorCode::Conflict, e.to_string()),
             other => internal("open store", &other),
@@ -81,6 +82,7 @@ impl Service {
             connections,
             providers,
             confirmation,
+            help,
             setup,
             gateway,
         } = config;
@@ -93,17 +95,15 @@ impl Service {
             .collect();
         let started = stamp(clock.now());
         let upserts = store_samples(&store, projects, connections.clone(), started).await?;
-        let removed: HashSet<ConnectionId> = store
+        let removed = store
             .call(|db| db.removed_connection_ids())
             .await
-            .map_err(store_error)?
-            .into_iter()
-            .collect();
+            .map_err(store_error)?;
         let setup_state = SetupState::new(
             setup,
             options.host_keys,
             options.setup,
-            removed,
+            removed.iter().cloned().collect(),
             std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone()),
             sample_ids,
         );
@@ -133,6 +133,11 @@ impl Service {
             connector: options.connector,
             confirmation,
             setup: setup_state,
+            help: HelpDesk {
+                host: help,
+                help: options.help,
+                repository: options.repository,
+            },
             connections: Connections::default(),
             clients: Clients::new(gateway, options.pairing),
             changes: ChangesState::new(options.changes),
@@ -151,6 +156,8 @@ impl Service {
             service.install_stored(seed, upsert, None, &now).await?;
         }
         service.load_user_connections(&now).await?;
+        service.sweep_sample_file().await;
+        service.sweep_removed_connections(removed);
         service.close_changes_of_last_run().await?;
         service.load_clients().await?;
         service.load_agent_programs().await?;
@@ -183,6 +190,7 @@ impl Service {
             tracing::warn!("a stored connection has the id of a sample connection and was skipped");
             return Ok(());
         }
+        self.sweep_secrets(&record.id, &user.homes).await;
         if let Err(reason) = self.setup.config.endpoints.permit(&endpoint) {
             tracing::warn!(
                 reason = reason.0,
@@ -190,7 +198,6 @@ impl Service {
             );
             return Ok(());
         }
-        self.sweep_secrets(&record.id, &user.homes).await;
         let held = self
             .load_secrets(&record.id, &user.homes, &user.endpoint)
             .await;
@@ -212,6 +219,7 @@ impl Service {
             schema: record.schema,
             snapshot_at: None,
             restricted_columns: record.restricted_columns,
+            agent_reads: record.agent_reads,
         };
         let fresh = record_for(&seed, &user_fingerprint(&seed, user.epoch));
         // The address comes from the store, so it is the one the identity was learned at.

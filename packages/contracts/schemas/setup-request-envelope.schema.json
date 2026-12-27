@@ -74,7 +74,7 @@
           ]
         },
         {
-          "description": "Validates, then saves. Changing the endpoint, user, TLS, SSH, secrets, environment or\nrestricted columns moves the connection to a new revision: its grants end, its\nsessions close and its running queries stop. A new name alone does none of that.",
+          "description": "Validates, then saves. Letting agents read a database on another computer without asking\nneeds a native confirmation, and so does making accounts there.\nChanging the endpoint, user, TLS, SSH, secrets, environment, what agents may do or\nrestricted columns moves the connection to a new revision: its grants end, its\nsessions close and its running queries stop. A new name alone does none of that.",
           "type": "object",
           "properties": {
             "kind": {
@@ -97,6 +97,11 @@
             "keepSecretsForSessionOnly": {
               "description": "Keep new secrets in memory only. Needed when the credential store is unavailable.",
               "type": "boolean"
+            },
+            "createAccounts": {
+              "description": "Signs in once with this login, makes an account that only reads and, where the\nconnection has none, one for changes, and saves the connection with those. The\nlogin itself is not kept. Refused where production's rules apply. Nothing is saved\nand nothing stays on the server when the account that reads cannot be made.",
+              "type": "boolean",
+              "default": false
             }
           },
           "additionalProperties": false,
@@ -219,6 +224,11 @@
         },
         "endpoint": {
           "$ref": "#/$defs/DraftEndpoint"
+        },
+        "agentReads": {
+          "description": "Refused as `withoutAsking` unless the environment is `local`.",
+          "$ref": "#/$defs/AgentReads",
+          "default": "ask"
         },
         "restrictedColumns": {
           "description": "Values of these columns never reach agents or MCP clients.",
@@ -461,6 +471,26 @@
             "kind",
             "path"
           ]
+        }
+      ]
+    },
+    "AgentReads": {
+      "description": "What agents may do on a connection. The person decides it for each one.",
+      "oneOf": [
+        {
+          "description": "Agents in Mirno read every table without a question. Only for a local database, and\nonly after a yes outside the window. Paired programs still ask.",
+          "type": "string",
+          "const": "withoutAsking"
+        },
+        {
+          "description": "The person is asked before an agent or program reads anything.",
+          "type": "string",
+          "const": "ask"
+        },
+        {
+          "description": "No agent or program can use the connection.",
+          "type": "string",
+          "const": "never"
         }
       ]
     },

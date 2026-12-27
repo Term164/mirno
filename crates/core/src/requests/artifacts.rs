@@ -1,6 +1,7 @@
 use crate::{
     Service,
     artifacts::validate_chart,
+    runtime::Pin,
     util::{Guard, invalid, not_found, stamp},
 };
 use mirno_contracts::{
@@ -87,12 +88,7 @@ impl Service {
                 .ok_or_else(|| invalid("Run the query before adding a chart."))?;
             let page = self.first_page(&summary.result_id);
             let sample = page.as_ref().map(|p| p.rows.as_slice());
-            validate_chart(
-                chart,
-                &summary.columns,
-                sample,
-                self.limits.chart_text_max_chars,
-            )?;
+            validate_chart(chart, summary, sample, self.limits.chart_text_max_chars)?;
         }
         self.store_chart(id, version, chart).await
     }
@@ -140,7 +136,7 @@ impl Service {
     pub(super) async fn close_artifact(&self, id: ArtifactId) -> Result<(), ServiceError> {
         let artifact = self.load_artifact(&id).await?;
         if let Ok(rt) = self.runtime(&artifact.target.connection_id) {
-            rt.consoles.guard().remove(&id);
+            rt.consoles.guard().remove(&Pin::Tab(id.clone()));
         }
         self.db(move |db| db.set_artifact_closed(&id, true)).await
     }

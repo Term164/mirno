@@ -6,8 +6,9 @@ use super::{
     words,
 };
 use crate::{
-    ChangePrompt, Service,
-    util::{internal, not_found},
+    ChangePrompt, Question, ReviewedIn, Service,
+    state::Serial,
+    util::{broken_off, not_found},
 };
 use mirno_contracts::{
     ErrorCode, NextAction, PreviewId, Proposal, ProposalId, ProposalState, ServiceError,
@@ -53,9 +54,22 @@ impl Service {
         preview: &PreviewId,
     ) -> Result<bool, ServiceError> {
         let asking = self.changes.begin_asking()?;
+        let from = ReviewedIn::ReviewWindow;
+        self.ask_with(asking, from, request_id, id, preview).await
+    }
+
+    /// `asking` is held until the dialog has its answer.
+    pub(super) async fn ask_with(
+        self: &Arc<Self>,
+        asking: Serial<'_>,
+        reviewed_in: ReviewedIn,
+        request_id: &str,
+        id: &ProposalId,
+        preview: &PreviewId,
+    ) -> Result<bool, ServiceError> {
         let shown = self.approvable(id, preview).await?;
-        let prompt = self.change_prompt(&shown).await?;
-        if !self.confirm(self.confirmation.confirm_change(prompt)).await {
+        let prompt = self.change_prompt(&shown, reviewed_in).await?;
+        if !self.confirm(Question::Change(prompt)).await {
             return Ok(false);
         }
         // Everything is looked at again, because the dialog may have been open for a while.
@@ -77,7 +91,7 @@ impl Service {
         });
         applied
             .await
-            .map_err(|error| internal("change", &error))??;
+            .map_err(|error| broken_off("change", &error))??;
         Ok(true)
     }
 
@@ -106,18 +120,26 @@ impl Service {
         }
     }
 
-    async fn change_prompt(&self, preview: &Preview) -> Result<ChangePrompt, ServiceError> {
+    async fn change_prompt(
+        &self,
+        preview: &Preview,
+        reviewed_in: ReviewedIn,
+    ) -> Result<ChangePrompt, ServiceError> {
         let rt = &preview.rt;
         let project = self.project(&rt.seed.project_id).await?;
         Ok(ChangePrompt {
+            reviewed_in,
             project_name: project.name,
             connection_name: rt.name(),
             environment: rt.seed.environment,
             endpoint_label: rt.seed.endpoint_label.clone(),
             database: rt.seed.database.clone(),
             table: preview.set.table.clone(),
+            action: preview.set.action,
+            filled_in: preview.set.filled_in.clone(),
             rows: words::row_changes(&preview.set),
             retention_days: self.changes.limits.retention_days,
+            warnings: preview.warnings.clone(),
             is_revert: preview.reverts.is_some(),
         })
     }

@@ -120,147 +120,102 @@ fn position(db: &DbError) -> Option<u32> {
     }
 }
 
-/// The sentence and code for a SQLSTATE, and whether the session survives it.
-fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
-    use ErrorCode::{DatabaseError, Disconnected, PermissionDenied, SqlNotReadOnly};
-    match code {
-        "25006" => (SqlNotReadOnly, crate::messages::ONLY_READS, false),
-        "42501" => (
-            PermissionDenied,
+/// What is told about a SQLSTATE.
+struct Told {
+    code: ErrorCode,
+    sentence: &'static str,
+    session_lost: bool,
+    /// The sentence says nothing about the cause, so the SQLSTATE goes with it.
+    names_sqlstate: bool,
+}
+
+impl Told {
+    const fn new(code: ErrorCode, sentence: &'static str) -> Self {
+        Self {
+            code,
+            sentence,
+            session_lost: false,
+            names_sqlstate: false,
+        }
+    }
+
+    const fn database(sentence: &'static str) -> Self {
+        Self::new(ErrorCode::DatabaseError, sentence)
+    }
+
+    const fn lost(sentence: &'static str) -> Self {
+        Self {
+            session_lost: true,
+            ..Self::new(ErrorCode::Disconnected, sentence)
+        }
+    }
+
+    const fn unknown() -> Self {
+        Self {
+            names_sqlstate: true,
+            ..Self::database("The server could not run that statement.")
+        }
+    }
+}
+
+fn describe(sqlstate: &str) -> Told {
+    match sqlstate {
+        "25006" => Told::new(ErrorCode::SqlNotReadOnly, crate::messages::ONLY_READS),
+        "42501" => Told::new(
+            ErrorCode::PermissionDenied,
             "This account is not allowed to read that.",
-            false,
         ),
-        "42601" => (DatabaseError, "The statement has a syntax error.", false),
-        "42P01" => (
-            DatabaseError,
-            "A table or view in the statement does not exist.",
-            false,
-        ),
-        "42703" => (
-            DatabaseError,
-            "A column in the statement does not exist.",
-            false,
-        ),
-        "42883" => (
-            DatabaseError,
-            "A function or operator does not exist for those argument types.",
-            false,
-        ),
-        "42804" | "42846" => (
-            DatabaseError,
-            "A value has a type that does not fit where it is used.",
-            false,
-        ),
-        "42P02" => (
-            DatabaseError,
-            "The statement uses a parameter that was not given.",
-            false,
-        ),
-        "42P18" | "42P08" => (
-            DatabaseError,
-            "The type of a parameter could not be worked out. Add a cast.",
-            false,
-        ),
-        "42702" | "42725" | "42P09" => (
-            DatabaseError,
-            "A name in the statement is ambiguous.",
-            false,
-        ),
-        "42809" => (
-            DatabaseError,
-            "An object is not the kind of object the statement expects.",
-            false,
-        ),
-        c if c.starts_with("42") => (DatabaseError, "The statement is not valid.", false),
-        "22P02" => (
-            DatabaseError,
-            "A value has the wrong format for its type.",
-            false,
-        ),
-        "22003" => (
-            DatabaseError,
-            "A number is out of range for its type.",
-            false,
-        ),
-        "22012" => (DatabaseError, "Division by zero.", false),
-        "22P01" => (DatabaseError, "A calculation overflowed.", false),
-        "22007" | "22008" | "22009" => (DatabaseError, "A date or time value is not valid.", false),
-        "22001" => (
-            DatabaseError,
-            "A text value is too long for its type.",
-            false,
-        ),
-        "22021" | "22P05" => (
-            DatabaseError,
-            "A text value has bytes that are not valid text.",
-            false,
-        ),
-        "22023" => (
-            DatabaseError,
-            "A function received a value it does not accept.",
-            false,
-        ),
+        "42601" => Told::database("The statement has a syntax error."),
+        "42P01" => Told::database("A table or view in the statement does not exist."),
+        "42703" => Told::database("A column in the statement does not exist."),
+        "42883" => {
+            Told::database("A function or operator does not exist for those argument types.")
+        }
+        "42804" | "42846" => {
+            Told::database("A value has a type that does not fit where it is used.")
+        }
+        "42P02" => Told::database("The statement uses a parameter that was not given."),
+        "42P18" | "42P08" => {
+            Told::database("The type of a parameter could not be worked out. Add a cast.")
+        }
+        "42702" | "42725" | "42P09" => Told::database("A name in the statement is ambiguous."),
+        "42809" => Told::database("An object is not the kind of object the statement expects."),
+        c if c.starts_with("42") => Told::database("The statement is not valid."),
+        "22P02" => Told::database("A value has the wrong format for its type."),
+        "22003" => Told::database("A number is out of range for its type."),
+        "22012" => Told::database("Division by zero."),
+        "22P01" => Told::database("A calculation overflowed."),
+        "22007" | "22008" | "22009" => Told::database("A date or time value is not valid."),
+        "22001" => Told::database("A text value is too long for its type."),
+        "22021" | "22P05" => Told::database("A text value has bytes that are not valid text."),
+        "22023" => Told::database("A function received a value it does not accept."),
         "2200F" | "22030" | "22032" | "22035" | "22036" | "22037" | "22038" | "22039" | "2203A"
-        | "2203B" | "2203C" | "2203D" | "2203E" | "2203F" | "2203G" => (
-            DatabaseError,
+        | "2203B" | "2203C" | "2203D" | "2203E" | "2203F" | "2203G" => Told::database(
             "A JSON function received text that is not valid JSON or not a valid path.",
-            false,
         ),
-        c if c.starts_with("22") => (
-            DatabaseError,
-            "A value is not valid for the operation.",
-            false,
-        ),
-        "40001" | "40P01" => (
-            DatabaseError,
-            "The server stopped the statement because of a conflict. Try again.",
-            false,
-        ),
-        "53200" => (
-            DatabaseError,
-            "The server ran out of memory for that statement.",
-            false,
-        ),
-        "53100" => (DatabaseError, "The server ran out of disk space.", false),
-        "53300" => (DatabaseError, "The server has no free connections.", false),
-        c if c.starts_with("53") => (
-            DatabaseError,
-            "The statement went over a limit set on the server.",
-            false,
-        ),
-        c if c.starts_with("54") => (
-            DatabaseError,
-            "The statement is larger or more complex than the server allows.",
-            false,
-        ),
-        "55P03" => (
-            DatabaseError,
-            "A table is locked by another session. Try again.",
-            false,
-        ),
-        "P0001" => (
-            DatabaseError,
-            "A function stopped the statement with an error.",
-            false,
-        ),
-        "0A000" => (DatabaseError, "The server does not support that.", false),
-        "XX000" | "XX001" | "XX002" => (
-            DatabaseError,
-            "The server reported an internal error.",
-            false,
-        ),
-        c if c.starts_with("08") => (Disconnected, "The connection to the server was lost.", true),
-        "25P03" => (
-            Disconnected,
-            "The server closed the connection because it sat idle in a transaction.",
-            true,
-        ),
-        "57P01" | "57P02" | "57P03" => (Disconnected, "The server stopped or restarted.", true),
-        _ => (
-            DatabaseError,
-            "The server could not run that statement.",
-            false,
-        ),
+        c if c.starts_with("22") => Told::database("A value is not valid for the operation."),
+        "40001" | "40P01" => {
+            Told::database("The server stopped the statement because of a conflict. Try again.")
+        }
+        "53200" => Told::database("The server ran out of memory for that statement."),
+        "53100" => Told::database("The server ran out of disk space."),
+        "53300" => Told::database("The server has no free connections."),
+        c if c.starts_with("53") => {
+            Told::database("The statement went over a limit set on the server.")
+        }
+        c if c.starts_with("54") => {
+            Told::database("The statement is larger or more complex than the server allows.")
+        }
+        "55P03" => Told::database("A table is locked by another session. Try again."),
+        "P0001" => Told::database("A function stopped the statement with an error."),
+        "0A000" => Told::database("The server does not support that."),
+        "XX000" | "XX001" | "XX002" => Told::database("The server reported an internal error."),
+        c if c.starts_with("08") => Told::lost("The connection to the server was lost."),
+        "25P03" => {
+            Told::lost("The server closed the connection because it sat idle in a transaction.")
+        }
+        "57P01" | "57P02" | "57P03" => Told::lost("The server stopped or restarted."),
+        _ => Told::unknown(),
     }
 }
 
@@ -309,17 +264,20 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
     if code == "55P03" && cause.overdue {
         return stop::timed_out();
     }
-    let (kind, sentence, session_lost) = describe(code);
-    let mut message = sentence.to_owned();
+    let told = describe(code);
+    // A function can pick the code, and what it says is its own word.
+    if !raised_by_a_function(db) {
+        tracing::info!(sqlstate = code, "the server refused a statement");
+    }
+    let mut message = told.sentence.to_owned();
     if let Some(at) = position(db).filter(|_| !cause.own_text) {
         message.push_str(&format!(" It starts at character {at}."));
     }
-    if kind == ErrorCode::DatabaseError && sentence.ends_with("statement.") {
-        // The generic sentence is the only one that gives nothing away, so the code goes with it.
+    if told.names_sqlstate {
         message.push_str(&format!(" Code {code}."));
     }
-    let error = DriverError::new(kind, message);
-    if session_lost {
+    let error = DriverError::new(told.code, message);
+    if told.session_lost {
         error.session_lost()
     } else {
         error
@@ -338,10 +296,18 @@ mod tests {
             "22021", "22023", "22032", "22999", "40001", "53200", "53100", "53300", "53999",
             "54000", "55P03", "P0001", "0A000", "XX000", "08006", "25P03", "57P01", "99999",
         ] {
-            let (_, text, _) = describe(code);
+            let text = describe(code).sentence;
             assert!(text.ends_with('.'), "{code}");
             assert!(!text.contains('"') && !text.contains('\''), "{code}");
             assert!(text.len() < 90, "{code}: {text}");
+        }
+    }
+
+    #[test]
+    fn only_a_sentence_without_a_cause_names_the_code() {
+        assert!(describe("99999").names_sqlstate);
+        for code in ["53200", "42601", "22012", "08006"] {
+            assert!(!describe(code).names_sqlstate, "{code}");
         }
     }
 }

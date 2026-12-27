@@ -1,5 +1,8 @@
 //! Every number that tunes the PostgreSQL driver. Nothing else in this folder repeats them.
 
+use crate::change::only_tested_on;
+use std::sync::LazyLock;
+
 /// A cancel request needs its own connection; it gets this long.
 pub(super) const CANCEL_TIMEOUT_MS: u64 = 3_000;
 /// Rolling back and resetting the session after a statement.
@@ -39,7 +42,8 @@ pub(super) const MIN_SERVER_VERSION: i32 = 140_000;
 /// The major versions changes were tested on. No other one is written to. Add one only after the
 /// server tests passed on it.
 pub(super) const CHANGE_VERSIONS: [i32; 1] = [18];
-pub(super) const CHANGE_VERSION_UNTESTED: &str = "Changing data was only tested on PostgreSQL 18. This server runs another version, so Mirno only reads here.";
+pub(super) static CHANGE_VERSION_UNTESTED: LazyLock<String> =
+    LazyLock::new(|| only_tested_on("PostgreSQL", CHANGE_VERSIONS.map(|major| major.to_string())));
 /// Name the driver gives itself on the server. It carries no user or host.
 pub(super) const APPLICATION_NAME: &str = "mirno";
 

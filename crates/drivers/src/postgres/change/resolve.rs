@@ -5,19 +5,21 @@ use super::{
         error::unexpected,
         run::{Env, Reads, checked, quote_ident},
     },
-    rows::{RowReader, mark_of, stored},
-    shape::{Chosen, Shape},
+    rows::{RowReader, bound, mark_of, references, stored},
+    shape::{Adding, Chosen, Shape},
 };
 use crate::{
-    ChangeRequest, ChangeSet, Compared, DriverError, Resolved, StatementNames, StoredValue,
-    change::common::{
-        Facts, Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions,
+    ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StatementNames,
+    StoredValue,
+    change::{
+        common::{Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions},
+        table::{Referrer, Table, WholeRow, deleted_rows},
     },
     messages::change as say,
 };
-use mirno_contracts::{Dialect, ErrorCode};
-use mirno_policy::ChangeStatement;
-use tokio_postgres::{Client, Row, Transaction};
+use mirno_contracts::{ChangeAction, ColumnType, Dialect, ErrorCode};
+use mirno_policy::{ChangeStatement, StatedChange};
+use tokio_postgres::{Client, GenericClient, Row, Transaction};
 
 /// The names in the conditions and new values of a change, which are text of a caller.
 ///
@@ -37,7 +39,10 @@ pub(in crate::postgres) fn names_in(
 /// The table and the columns a change is about, once both are known to fit.
 struct Subject {
     shape: Shape,
+    /// The columns that the statement gives values to.
     chosen: Chosen,
+    /// See [`crate::ChangeSet::filled_in`].
+    filled_in: Vec<String>,
 }
 
 impl Subject {
@@ -54,34 +59,84 @@ impl Subject {
             Ok(shape) => shape,
             Err(unfit) => return Ok(Err(unfit)),
         };
-        let names: Vec<String> = statement
-            .assignments
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect();
-        Ok(match env.sup.run(shape.changeable(tx, &names)).await? {
-            Ok(chosen) => match shape.unreadable(&chosen) {
-                Some(column) => Err(Unfit(say::hidden_from_reader(&column))),
-                None => Ok(Self { shape, chosen }),
-            },
-            Err(unfit) => Err(unfit),
-        })
+        let names = statement.columns();
+        let filled_in = match statement.action() {
+            ChangeAction::Update => {
+                let chosen = match env.sup.run(shape.changeable(tx, &names)).await? {
+                    Ok(chosen) => chosen,
+                    Err(unfit) => return Ok(Err(unfit)),
+                };
+                return Ok(match shape.unreadable(&chosen) {
+                    Some(column) => Err(Unfit(say::hidden_from_reader(&column))),
+                    None => Ok(Self {
+                        shape,
+                        chosen,
+                        filled_in: Vec::new(),
+                    }),
+                });
+            }
+            ChangeAction::Insert => shape.rest().and_then(|_| shape.adding(&names)),
+            ChangeAction::Delete => shape.rest().map(|_| Adding {
+                given: Chosen::default(),
+                filled_in: Vec::new(),
+            }),
+        };
+        Ok(filled_in.map(|Adding { given, filled_in }| Self {
+            shape,
+            chosen: given,
+            filled_in,
+        }))
     }
-}
 
-/// The change as the caller meant it.
-fn as_update(statement: &ChangeStatement) -> String {
-    let values: Vec<String> = statement
-        .assignments
-        .iter()
-        .map(|(column, value)| format!("{} = ({value})", quote_ident(column)))
-        .collect();
-    let condition = statement.condition.as_deref().unwrap_or("true");
-    format!(
-        "UPDATE {} SET {} WHERE ({condition})",
-        statement.source,
-        values.join(", ")
-    )
+    /// How many columns stand before the new values, and what they hold: the key of a row, or the
+    /// place of a new one.
+    fn leading(&self, action: ChangeAction) -> Vec<ColumnType> {
+        if action == ChangeAction::Insert {
+            vec![ColumnType::Int]
+        } else {
+            self.shape.key_kinds()
+        }
+    }
+
+    /// The change as the caller meant it. A delete gives no value whose type could be wrong.
+    fn as_meant(&self, statement: &ChangeStatement) -> Option<String> {
+        match &statement.change {
+            StatedChange::Update {
+                assignments,
+                condition,
+            } => {
+                let values: Vec<String> = assignments
+                    .iter()
+                    .map(|(column, value)| format!("{} = ({value})", quote_ident(column)))
+                    .collect();
+                Some(format!(
+                    "UPDATE {} SET {} WHERE ({})",
+                    statement.source,
+                    values.join(", "),
+                    condition.as_deref().unwrap_or("true")
+                ))
+            }
+            StatedChange::Insert { columns, rows } => {
+                let columns: Vec<String> = columns.iter().map(|name| quote_ident(name)).collect();
+                let rows: Vec<String> = rows
+                    .iter()
+                    .map(|row| {
+                        let values: Vec<String> =
+                            row.iter().map(|value| format!("({value})")).collect();
+                        format!("({})", values.join(", "))
+                    })
+                    .collect();
+                Some(format!(
+                    "INSERT INTO {} ({}){} VALUES {}",
+                    statement.source,
+                    columns.join(", "),
+                    self.shape.overriding(&self.chosen),
+                    rows.join(", ")
+                ))
+            }
+            StatedChange::Delete { .. } => None,
+        }
+    }
 }
 
 pub(in crate::postgres) async fn resolve(
@@ -96,9 +151,9 @@ pub(in crate::postgres) async fn resolve(
             Ok(subject) => {
                 // Read by the server and never run. It refuses a value whose type the column does
                 // not take, where the casts of the query below would turn it into one.
-                env.sup
-                    .run(tx.prepare(&as_update(&request.statement)))
-                    .await?;
+                if let Some(sql) = subject.as_meant(&request.statement) {
+                    env.sup.run(tx.prepare(&sql)).await?;
+                }
                 subject
             }
             Err(unfit) => return Ok(unfit.into()),
@@ -111,7 +166,9 @@ pub(in crate::postgres) async fn resolve(
         .map(|name| quote_ident(name))
         .collect();
     // One row more than allowed is read, to know that there are too many.
+    let action = request.statement.action();
     let sql = first.shape.matched_rows(
+        first.leading(action).len(),
         &first.chosen,
         &request.statement.values_query(&keys),
         u64::from(request.rows_max) + 1,
@@ -147,20 +204,39 @@ async fn settle(
     env: &Env<'_>,
     tx: &Transaction<'_>,
     rows: &[Row],
-    Subject { shape, chosen }: Subject,
+    subject: Subject,
     request: &ChangeRequest,
 ) -> Result<Resolved, DriverError> {
+    let action = request.statement.action();
+    let leading = subject.leading(action);
+    let Subject {
+        shape,
+        chosen,
+        filled_in,
+    } = subject;
     if let Err(unfit) = count_fits(rows.len(), request.rows_max) {
         return Ok(unfit.into());
     }
     let bytes_max = request.value_max_bytes;
     let mut matched = Vec::with_capacity(rows.len());
     for row in rows {
-        match read_matched(row, &shape, &chosen, bytes_max)? {
+        match read_matched(row, &leading, &shape, &chosen, bytes_max)? {
             Ok(row) => matched.push(row),
             Err(unfit) => return Ok(unfit.into()),
         }
     }
+    let at_rows = Rows {
+        env,
+        tx,
+        bytes_max,
+        matched,
+    };
+    match action {
+        ChangeAction::Update => {}
+        ChangeAction::Insert => return at_rows.insert(shape, &chosen, filled_in).await,
+        ChangeAction::Delete => return at_rows.delete(shape).await,
+    }
+    let Rows { matched, .. } = at_rows;
     let compared = shape.readable_names();
     let changed_columns = shape.chosen_names(&chosen);
     let at = positions(&changed_columns, &compared).ok_or_else(columns_not_told_apart)?;
@@ -184,25 +260,132 @@ async fn settle(
         .into_iter()
         .map(|row| row.map(|row| row.standing(&kinds, bytes_max)))
         .collect();
-    let facts = Facts {
-        sql: shape.update_row(&chosen),
-        key_columns: shape.key_names(),
-        changed_columns,
-        definition: shape.definition,
-        table: shape.table,
-        compared_columns: compared,
-    };
+    let facts = shape.facts(action, &chosen, filled_in, shape.looked());
     Ok(facts.settle(matched, found, &at, at.len(), Vec::new()))
+}
+
+/// The rows of a change that adds or deletes some.
+struct Rows<'a> {
+    env: &'a Env<'a>,
+    tx: &'a Transaction<'a>,
+    bytes_max: usize,
+    /// For a new row the key is its place among the new ones.
+    matched: Vec<Matched>,
+}
+
+impl Rows<'_> {
+    async fn whole(
+        &self,
+        shape: &Shape,
+        rest: &Chosen,
+        keys: impl Iterator<Item = &[StoredValue]>,
+    ) -> Result<Vec<Option<WholeRow>>, DriverError> {
+        let compared = shape.readable_names();
+        let reader = RowReader::new(
+            self.tx,
+            shape,
+            rest,
+            &compared,
+            self.bytes_max,
+            RowLock::Free,
+        );
+        let reader = self.env.sup.run(reader).await?;
+        let kinds = shape.chosen_kinds(rest);
+        Ok(self
+            .env
+            .sup
+            .run(reader.read(keys))
+            .await?
+            .into_iter()
+            .map(|row| row.map(|row| row.standing(&kinds, self.bytes_max).into()))
+            .collect())
+    }
+
+    /// Rows that go are kept whole, and nothing may go or change along with them.
+    async fn delete(self, shape: Shape) -> Result<Resolved, DriverError> {
+        let rest = match shape.rest() {
+            Ok(rest) => rest,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let keys = self.matched.iter().map(|row| row.key.as_slice());
+        let found = self.whole(&shape, &rest, keys).await?;
+        let keys = self.matched.into_iter().map(|row| row.key);
+        let rows = match deleted_rows(keys, found, self.bytes_max) {
+            Ok(rows) => rows,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let referrers = match self.env.sup.run(shape.referrers(self.tx)).await? {
+            Ok(referrers) => referrers,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        // Rows of the same table can go in the same change, children first. The writer sees that.
+        for referrer in referrers.iter().filter(|referrer| !referrer.own) {
+            for row in &rows {
+                if self.env.sup.run(refers(self.tx, referrer, row)).await? {
+                    return Ok(Resolved::refused(say::rows_refer(&referrer.table)));
+                }
+            }
+        }
+        let facts = shape.facts(ChangeAction::Delete, &rest, Vec::new(), shape.looked());
+        Ok(facts.resolve(rows, 0, Vec::new()))
+    }
+
+    async fn insert(
+        self,
+        shape: Shape,
+        given: &Chosen,
+        filled_in: Vec<String>,
+    ) -> Result<Resolved, DriverError> {
+        let rest = match shape.rest() {
+            Ok(rest) => rest,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let names = shape.chosen_names(given);
+        let facts = shape.facts(ChangeAction::Insert, &rest, filled_in, shape.looked());
+        let mut rows = Vec::with_capacity(self.matched.len());
+        for Matched { after, .. } in &self.matched {
+            let empty = after
+                .iter()
+                .enumerate()
+                .any(|(at, value)| *value == StoredValue::Null && shape.needs_value(given, at));
+            if empty {
+                return Ok(Resolved::refused(say::BREAKS_NOT_NULL));
+            }
+            rows.push(facts.new_row(&names, after));
+        }
+        if !facts.gives_keys() {
+            let keys = rows.iter().map(|row| row.key.as_slice());
+            let found = self.whole(&shape, &rest, keys).await?;
+            if found.iter().any(Option::is_some) {
+                return Ok(Resolved::refused(say::KEY_TAKEN));
+            }
+        }
+        Ok(facts.resolve(rows, 0, Vec::new()))
+    }
+}
+
+/// Whether a row of the table with the foreign key refers to `row`.
+pub(super) async fn refers(
+    client: &(impl GenericClient + Sync),
+    referrer: &Referrer,
+    row: &ChangedRow,
+) -> Result<bool, tokio_postgres::Error> {
+    let key: Vec<_> = row.key.iter().map(bound).collect();
+    client
+        .query_one(referrer.sql.as_str(), &references(&key))
+        .await?
+        .try_get(0)
 }
 
 /// Takes apart one row of [`Shape::matched_rows`].
 fn read_matched(
     row: &Row,
+    key_kinds: &[ColumnType],
     shape: &Shape,
     chosen: &Chosen,
     bytes_max: usize,
 ) -> Result<Result<Matched, Unfit>, DriverError> {
-    let (key_kinds, kinds) = (shape.key_kinds(), shape.chosen_kinds(chosen));
+    let kinds = shape.chosen_kinds(chosen);
     let text = |at: usize| {
         row.try_get::<_, Option<String>>(at)
             .map_err(|_| unexpected())
@@ -253,11 +436,7 @@ pub(in crate::postgres) async fn compare(
     if shape.definition != set.definition {
         return Ok(Compared::TableChanged);
     }
-    let Ok(chosen) = env
-        .sup
-        .run(shape.changeable(&tx, &set.changed_columns))
-        .await?
-    else {
+    let Some(chosen) = env.sup.run(shape.columns_of(&tx, set)).await? else {
         return Ok(Compared::TableChanged);
     };
     let reader = env

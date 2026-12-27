@@ -34,8 +34,11 @@ describe("differences", () => {
     expect(found.map((d) => d.path).sort()).toEqual(["$.a", "$.b.c", "$.d"]);
   });
 
-  it("lets an empty list agree with any list", () => {
-    expect(differences(shapeOf({ rows: [] }), shapeOf({ rows: [{ a: 1 }] }))).toEqual([]);
+  it("reports a list that only one side fills", () => {
+    const [none, one] = [shapeOf({ rows: [] }), shapeOf({ rows: [{ a: 1 }] })];
+    expect(differences(none, none)).toEqual([]);
+    expect(differences(none, one).map((d) => d.path)).toEqual(["$.rows[]"]);
+    expect(differences(one, none).map((d) => d.path)).toEqual(["$.rows[]"]);
   });
 
   it("reports lists whose elements have different required keys", () => {

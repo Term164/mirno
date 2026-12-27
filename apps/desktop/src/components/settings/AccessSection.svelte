@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatUtc, inert } from "@mirno/views";
   import { useApp } from "../../context";
+  import { followsSetting } from "../../lib/rules/agent-reads";
   import { describeGrant, splitGrants } from "../../lib/rules/grants";
 
   const app = useApp();
@@ -22,6 +23,8 @@
   <ul class="grants">
     {#each split.active as grant (grant.id)}
       {const text = $derived(describeGrant(grant))}
+      {const connection = $derived(app.connection(grant.connectionId))}
+      {const set = $derived(followsSetting(grant, connection))}
       <li>
         <div>
           <strong>{connectionName(grant.connectionId)}</strong>
@@ -32,16 +35,32 @@
             {#if text.hidden}
               · hidden columns: {inert(text.hidden)}{/if}
           </p>
-          <p class="detail">Expires {formatUtc(grant.expiresAt)}</p>
+          <p class="detail">
+            {#if set}
+              Reads without asking, as you decided for this connection.
+            {:else}
+              Expires {formatUtc(grant.expiresAt)}
+            {/if}
+          </p>
         </div>
-        <button
-          type="button"
-          class="m-btn"
-          onclick={() => void app.access.revokeGrant(grant.id)}
-          aria-label="Revoke access to {connectionName(grant.connectionId)}"
-        >
-          Revoke
-        </button>
+        {#if set && connection}
+          <button
+            type="button"
+            class="m-btn"
+            onclick={() => void app.openConnectionSettings(connection)}
+          >
+            Connection settings
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="m-btn"
+            onclick={() => void app.access.revokeGrant(grant.id)}
+            aria-label="Revoke access to {connectionName(grant.connectionId)}"
+          >
+            Revoke
+          </button>
+        {/if}
       </li>
     {/each}
   </ul>

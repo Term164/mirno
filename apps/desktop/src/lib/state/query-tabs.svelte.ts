@@ -1,18 +1,24 @@
 import {
   defaults,
   toServiceError,
+  type AreaName,
   type Artifact,
   type ArtifactId,
+  type ArtifactVersion,
   type Connection,
   type ConnectionId,
   type SavedQuery,
+  type TableRef,
   type ThreadId,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { EditorDocument } from "./editor.svelte";
 import type { StateHost, StillWanted } from "./host";
+import { canBeAsked } from "../rules/provider";
+import type { Area } from "../map/areas";
+import { tableKey } from "../sql";
 import type { QueryRunner } from "./query-runner.svelte";
-import { QueryTab, SchemaTab, connectionForNewTab } from "./tabs.svelte";
+import { MapTab, QueryTab, SchemaTab, connectionForNewTab } from "./tabs.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
 type QueryTabsHost = Pick<
@@ -29,6 +35,7 @@ type QueryTabsHost = Pick<
   | "projectConnections"
   | "connection"
   | "connections"
+  | "providers"
   | "report"
 >;
 
@@ -83,14 +90,15 @@ export class QueryTabs {
         this.openArtifact(workspace, artifact, false);
     }
     const { tabs } = workspace;
-    if (!tabs.active) tabs.activeId = tabs.queryTabs().at(-1)?.id ?? null;
+    // With an agent the window starts on the conversation, and the tabs wait behind it.
+    if (!tabs.active && !canBeAsked(this.#host.providers.selected)) tabs.show();
     if (tabs.activeQuery) this.#runner.ensureResult(tabs.activeQuery);
   }
 
   /**
-   * A result from the agent opens by itself only when nothing else is open. It never takes focus
-   * from a tab the person is using. A tab that got something new behind another one is marked
-   * until it is looked at.
+   * A result from the agent never comes to the front. Its message shows it, and its tab is marked
+   * until it is looked at. Where no agent can be asked there is no conversation to show it, so the
+   * result of a paired program opens when nothing else is open.
    */
   artifactChanged(artifact: Artifact): void {
     const home = this.#host.homeOf(artifact.id);
@@ -103,7 +111,8 @@ export class QueryTabs {
     }
     const workspace = this.#host.workspaceOf(artifact.target.connectionId);
     if (!workspace || workspace.closedTabs.has(artifact.id)) return;
-    const tab = this.openArtifact(workspace, artifact, workspace.tabs.active === null);
+    const opens = workspace.tabs.active === null && !canBeAsked(this.#host.providers.selected);
+    const tab = this.openArtifact(workspace, artifact, opens);
     this.#markUnseen(workspace, tab);
   }
 
@@ -125,6 +134,7 @@ export class QueryTabs {
       return existing;
     }
     closedTabs.delete(artifact.id);
+    workspace.reopenable = workspace.reopenable.filter((id) => id !== artifact.id);
     const tab = tabs.open(new QueryTab(artifact, this.#editorFor(artifact)), activate);
     if (tab.sql.trim() !== "") tab.editor.refresh();
     this.#runner.ensureResult(tab);
@@ -187,7 +197,7 @@ export class QueryTabs {
         params: [],
       });
       const tab = this.openArtifact(workspace, response.artifact, true);
-      if (options.focus !== false) tab.focus.request();
+      if (options.focus !== false) tab.sqlView.focus.request();
       void this.#host.connections.loadCatalog(connection.id);
       return tab;
     } catch (error) {
@@ -204,9 +214,42 @@ export class QueryTabs {
     });
   }
 
-  openSchema(connectionId: ConnectionId, table: string | null = null): void {
+  /** Opens the Structure tab, on one entry when its id is given. */
+  openSchema(connectionId: ConnectionId, selected: string | null = null): void {
     const tab = this.#host.workspace.tabs.open(new SchemaTab(connectionId));
-    if (table) tab.selectedTable = table;
+    if (selected) tab.selected = selected;
+    void this.#host.connections.loadCatalog(connectionId);
+  }
+
+  /**
+   * Opens the map of a connection on these tables. Without `shown` it holds them and the ones next
+   * to them, and without any table all of the database.
+   */
+  openMap(
+    connectionId: ConnectionId,
+    asked: readonly TableRef[],
+    shown: readonly TableRef[] | null = null,
+  ): void {
+    const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
+    tab.start(asked.map(tableKey), shown?.map(tableKey) ?? null);
+    void this.#host.connections.loadCatalog(connectionId);
+  }
+
+  /** Opens the map on one area of the database. Back leads to all of them. */
+  openArea(connectionId: ConnectionId, area: Pick<Area, "key" | "label" | "tables">): void {
+    const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
+    const { key, label, tables } = area;
+    tab.start([], null);
+    tab.openArea({ key, label, nameable: true }, tables.map(tableKey));
+    void this.#host.connections.loadCatalog(connectionId);
+  }
+
+  /** Shows names for areas on the map, where a person decides about them. */
+  showAreaNames(connectionId: ConnectionId, names: readonly AreaName[]): void {
+    const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
+    tab.start([], null);
+    tab.clearNames();
+    tab.offered = names;
     void this.#host.connections.loadCatalog(connectionId);
   }
 
@@ -221,7 +264,7 @@ export class QueryTabs {
         connectionId,
       });
       const copy = this.openArtifact(workspace, response.artifact, true);
-      copy.focus.request();
+      copy.sqlView.focus.request();
       void this.#host.connections.loadCatalog(connectionId);
       const name = this.#host.connection(connectionId)?.name ?? "the other connection";
       announcer.say(`Copied to ${name}. The copy has not been run.`);
@@ -231,6 +274,22 @@ export class QueryTabs {
       tab.runError = toServiceError(error);
       return null;
     }
+  }
+
+  /**
+   * Takes a statement of the agent into the editor of a tab and runs it there. The tab that the
+   * agent made for it goes away, unless it was looked at. It can be opened again from its thread.
+   */
+  async useHere(
+    tab: QueryTab,
+    { sql, params }: Pick<ArtifactVersion, "sql" | "params">,
+    from: ArtifactId,
+  ): Promise<void> {
+    if (tab.busy) return;
+    tab.replaceStatement(tab.asks.statement, sql, params);
+    const made = this.all().find((one) => one.artifactId === from && one.unseen);
+    if (made) void this.closeTab(made.id, "app");
+    await this.#runner.run(tab, { sql, params });
   }
 
   /** Focuses the exact version an agent message points to. */
@@ -252,14 +311,17 @@ export class QueryTabs {
       if (target !== null) this.#runner.selectVersion(tab, target);
       // The message points at a result. It opens the way that result is best read.
       tab.view = tab.active?.chart ? "chart" : "table";
-      tab.sqlOpen = version !== null;
+      tab.foldUntouched();
     }
   }
 
   /* ---------- closing ---------- */
 
-  /** Closes a tab once it agrees. A query tab also lets go of its artifact and stops its run. */
-  async closeTab(id: string): Promise<void> {
+  /**
+   * Closes a tab once it agrees. A query tab also lets go of its artifact and stops its run. A tab
+   * that Mirno puts away by itself, and an empty one, are not offered to be opened again.
+   */
+  async closeTab(id: string, by: "person" | "app" = "person"): Promise<void> {
     const workspace = this.#host.homeOf(id);
     const tab = workspace?.tabs.find(id);
     if (!workspace || !tab) return;
@@ -273,11 +335,29 @@ export class QueryTabs {
     workspace.tabs.close(id);
     if (tab.kind !== "query") return;
     workspace.closedTabs.add(tab.artifactId);
+    if (by === "person" && tab.sql.trim() !== "")
+      workspace.reopenable = [...workspace.reopenable, tab.artifactId];
     this.#release(tab);
     const running = tab.advanceRun({ kind: "close" });
     if (running) void this.#runner.cancelQuery(running);
     try {
       await this.#host.client.request({ kind: "closeArtifact", artifactId: tab.artifactId });
+    } catch (error) {
+      this.#host.report(error);
+    }
+  }
+
+  /** Opens the tab again that was closed last, with its text and its versions. */
+  async reopenTab(): Promise<void> {
+    const { workspace } = this.#host;
+    const artifactId = workspace.reopenable.at(-1);
+    if (artifactId === undefined) return;
+    workspace.reopenable = workspace.reopenable.slice(0, -1);
+    try {
+      const { artifact } = await this.#host.client.request({ kind: "openArtifact", artifactId });
+      const tab = this.openArtifact(workspace, artifact, true);
+      tab.foldUntouched();
+      announcer.say(`Opened ${tab.title} again.`);
     } catch (error) {
       this.#host.report(error);
     }

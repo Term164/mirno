@@ -3,12 +3,23 @@ use crate::mysql::{
     catalog::{self, Listed},
     errors::Phase,
     locks::{self},
-    plan, rows,
+    objects, plan, rows,
 };
 use crate::{DriverError, DriverEvent, ExplainRequest, Plan, QueryStats};
-use mirno_contracts::{CatalogTable, ErrorCode, QueryParam};
+use mirno_contracts::{CatalogTable, DatabaseObjects, DefinedObject, ErrorCode, QueryParam};
 use mysql_async::{Conn, Row, Statement, prelude::Queryable};
 use std::time::Duration;
+
+/// The whole list, or the reason why there is none.
+fn whole<T>(listed: Listed<T>) -> Result<T, DriverError> {
+    match listed {
+        Listed::Complete(found) => Ok(found),
+        Listed::TooMany => Err(DriverError::new(
+            ErrorCode::DatabaseError,
+            "This database has more tables and columns than Mirno lists.",
+        )),
+    }
+}
 
 impl Worker {
     pub(super) async fn catalog(
@@ -25,13 +36,44 @@ impl Worker {
         if let Some(stop) = ctx.pending_stop() {
             return Err(stop.error());
         }
-        match listed {
-            Listed::Complete(tables) => Ok(tables),
-            Listed::TooMany => Err(DriverError::new(
-                ErrorCode::DatabaseError,
-                "This database has more tables and columns than Mirno lists.",
-            )),
+        whole(listed)
+    }
+
+    pub(super) async fn objects(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        timeout: Duration,
+    ) -> Result<DatabaseObjects, DriverError> {
+        self.begin(conn, ctx, timeout, Statistics::Cached, Checks::Skipped)
+            .await?;
+        let listed = self
+            .step(ctx, Phase::Run, objects::load(conn, &self.database))
+            .await?;
+        if let Some(stop) = ctx.pending_stop() {
+            return Err(stop.error());
         }
+        whole(listed)
+    }
+
+    pub(super) async fn definition(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        object: &DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        self.begin(conn, ctx, timeout, Statistics::Cached, Checks::Skipped)
+            .await?;
+        let found = self
+            .step(
+                ctx,
+                Phase::Run,
+                objects::definition(conn, &self.database, object),
+            )
+            .await?;
+        ctx.pending_stop()
+            .map_or(Ok(found), |stop| Err(stop.error()))
     }
 
     pub(super) async fn explain(

@@ -60,6 +60,32 @@ pub(crate) mod change {
     pub(crate) const BREAKS_FOREIGN_KEY: &str =
         "A new value refers to a row that does not exist (FOREIGN KEY).";
 
+    pub(crate) const KEY_TAKEN: &str = "A row with this key exists already.";
+    pub(crate) const STILL_REFERRED_TO: &str =
+        "Another row refers to a row that would be deleted (FOREIGN KEY).";
+
+    /// `other` is the table whose rows refer to one of the rows.
+    pub(crate) fn rows_refer(other: &str) -> String {
+        format!("Rows of {other} refer to a row that would be deleted. Delete those first.")
+    }
+
+    pub(crate) fn needs_value(column: &str) -> String {
+        format!("{column} needs a value. The table has no default for it.")
+    }
+
+    pub(crate) fn not_put_back(bytes_max: usize) -> String {
+        format!(
+            "A row has a value that is binary or longer than {bytes_max} bytes. It could not be put back, so the row is not deleted here."
+        )
+    }
+
+    /// The database filled in a value that no person can be shown.
+    pub(crate) fn filled_in_unseen(column: &str) -> String {
+        format!(
+            "The database fills in {column} with a value that Mirno cannot show in full, so the row could not be reviewed. Nothing was added."
+        )
+    }
+
     pub(crate) const NOT_FOUND: &str = "The table was not found in this database.";
     pub(crate) const ALTERED_WHILE_READ: &str =
         "The table was altered while Mirno read it. Try again.";
@@ -77,6 +103,7 @@ pub(crate) mod change {
         "The connection to the server was lost before the change was finished. It was undone.";
     pub(crate) const ACCOUNT_REFUSED: &str =
         "The account for changes is not allowed to read or change that.";
+    pub(crate) const ACCOUNT_ONLY_UPDATES: &str = "The account for changes is not allowed to add or delete these rows. Give it the rights that the script in the connection settings names.";
     pub(crate) const IN_USE: &str = "Another session is using these rows or this table. Try again.";
     pub(crate) const CONFLICT: &str =
         "The server stopped the change because of a conflict. Try again.";
@@ -141,6 +168,41 @@ pub(crate) mod change {
 
     pub(crate) fn referred_to(other: &str, column: &str) -> String {
         format!("{other} refers to {column}, so a change could reach its rows as well.")
+    }
+}
+
+/// About an account that Mirno makes or takes away. The statement can hold its password, so nothing
+/// the server said is repeated.
+pub(crate) mod account {
+    use crate::DriverError;
+    use mirno_contracts::ErrorCode;
+
+    pub(crate) fn wrong_database() -> DriverError {
+        DriverError::new(
+            ErrorCode::IdentityMismatch,
+            "Another database answered this time, so Mirno did nothing on it.",
+        )
+    }
+
+    pub(crate) fn not_allowed() -> DriverError {
+        DriverError::new(
+            ErrorCode::PermissionDenied,
+            "This login may not create an account with the rights Mirno needs.",
+        )
+    }
+
+    pub(crate) fn password_rules() -> DriverError {
+        DriverError::new(
+            ErrorCode::DatabaseError,
+            "The server's rules for passwords do not accept the one Mirno made.",
+        )
+    }
+
+    pub(crate) fn failed(code: &str) -> DriverError {
+        DriverError::new(
+            ErrorCode::DatabaseError,
+            format!("The server did not accept a statement about the account. Code {code}."),
+        )
     }
 }
 

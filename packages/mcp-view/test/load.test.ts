@@ -37,7 +37,7 @@ describe("loadResult", () => {
       ["vtk_1", 1],
     ]);
     expect(all).toHaveLength(5);
-    if (chart?.kind !== "ok") throw new Error("expected a chart");
+    if (chart?.kind !== "ok" || chart.model.type === "number") throw new Error("expected bars");
     expect(chart.model.categories).toEqual(["France", "Slovenia", "Italy", "Spain", "Austria"]);
     expect(chart.model.notes).toEqual([]);
   });

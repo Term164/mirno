@@ -5,9 +5,27 @@ import type { ChartType } from "./ChartType";
  * Column IDs are checked against the scoped result before anything is drawn.
  */
 export type ChartSpec = {
+  /**
+   * `line`: a course over time. `area`: the same, filled, or parts that add up over time.
+   * `bar`: compare categories. `stacked`: bars made of parts. `share`: the parts as shares of
+   * 100 percent. `scatter`: how two numbers go together, one dot for each row. `histogram`:
+   * how often values of each size occur, from the single values. `heatmap`: a shade for each
+   * pair of two columns, such as weekday and hour. `number`: the one value of a single row.
+   */
   chart: ChartType;
-  xColumnId: string;
+  /**
+   * The horizontal axis, or what is compared. Not used by `histogram` and `number`, required
+   * by all others.
+   */
+  xColumnId?: string;
+  /**
+   * The numbers.
+   */
   yColumnId: string;
+  /**
+   * One line, part or group of dots for each value of this column. The rows of a `heatmap`.
+   * Required by `stacked`, `share` and `heatmap`.
+   */
   seriesColumnId?: string;
   title: string;
   /**

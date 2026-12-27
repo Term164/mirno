@@ -24,9 +24,9 @@ pub use people::*;
 
 use mirno_agents::{ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    Actor, ConnectionId, Dialect, Environment, Outcome, PROTOCOL_VERSION, Project, Request,
-    RequestEnvelope, Response, ReviewOutcome, ReviewRequest, ReviewRequestEnvelope, ReviewResponse,
-    ServiceError, ServiceEvent, ThreadId, TurnOutcome,
+    Actor, AgentReads, ConnectionId, Dialect, Environment, Outcome, PROTOCOL_VERSION, Project,
+    Request, RequestEnvelope, Response, ReviewOutcome, ReviewRequest, ReviewRequestEnvelope,
+    ReviewResponse, ServiceError, ServiceEvent, ThreadId, TurnOutcome,
 };
 use mirno_core::{
     ClientSession, ConnectionSeed, Connector, Gateway, MemorySecrets, Service, ServiceConfig,
@@ -71,6 +71,7 @@ pub struct Harness {
     pub setup_host: Arc<TestSetupHost>,
     pub probe: Arc<TestProbe>,
     pub setup: SetupSession,
+    pub help: Arc<TestHelpHost>,
 }
 
 pub fn seed(id: &str, env: Environment, restricted: bool) -> ConnectionSeed {
@@ -94,6 +95,7 @@ pub fn seed(id: &str, env: Environment, restricted: bool) -> ConnectionSeed {
         } else {
             vec![]
         },
+        agent_reads: AgentReads::Ask,
     }
 }
 
@@ -188,6 +190,7 @@ impl Harness {
         tune(&mut options);
         let secrets = secrets.unwrap_or_else(|| Arc::new(MemorySecrets::new()));
         let setup_host = Arc::new(TestSetupHost::default());
+        let help = Arc::new(TestHelpHost::default());
         let clock = TestClock::new();
         let confirm = TestConfirmation::new(true);
         let provider = Arc::new(ScriptProvider {
@@ -210,7 +213,7 @@ impl Harness {
             .with_tool_server(std::env::current_exe().unwrap());
         let config = ServiceConfig {
             data_dir: dir.clone(),
-            app_version: "test".into(),
+            app_version: "1.2.3".into(),
             clock: clock.clone(),
             agent_clock: clock.clone(),
             projects: vec![
@@ -239,7 +242,8 @@ impl Harness {
             ],
             providers: vec![provider.clone(), other_provider],
             confirmation: confirm.clone(),
-            setup: SetupConfig::new(secrets.clone(), setup_host.clone()),
+            help: help.clone(),
+            setup: SetupConfig::new(secrets.clone(), setup_host.clone(), setup_host.clone()),
             gateway: Arc::new(gateway),
         };
         let service = Service::start_with(config, options.clone()).await.unwrap();
@@ -259,6 +263,7 @@ impl Harness {
             connector,
             secrets,
             setup_host,
+            help,
             probe,
             setup,
         }
@@ -337,11 +342,20 @@ impl Harness {
         artifact: &mirno_contracts::ArtifactId,
         sql: &str,
     ) -> Result<(mirno_contracts::QueryId, u32), ServiceError> {
+        self.run_with(artifact, sql, vec![]).await
+    }
+
+    pub async fn run_with(
+        &self,
+        artifact: &mirno_contracts::ArtifactId,
+        sql: &str,
+        params: Vec<mirno_contracts::QueryParam>,
+    ) -> Result<(mirno_contracts::QueryId, u32), ServiceError> {
         match self
             .req(Request::RunArtifact {
                 artifact_id: artifact.clone(),
                 sql: sql.into(),
-                params: vec![],
+                params,
             })
             .await?
         {

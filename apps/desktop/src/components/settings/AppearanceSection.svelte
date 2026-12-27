@@ -6,6 +6,7 @@
   import { CopyFeedback } from "../../lib/clipboard.svelte";
   import { prefs } from "../../lib/prefs.svelte";
   import RadioGroup from "../RadioGroup.svelte";
+  import CodeFontPicker from "./CodeFontPicker.svelte";
   import ThemePicker from "./ThemePicker.svelte";
 
   type Outcome = { added: string; kind: ThemeKind } | { refused: string };
@@ -61,6 +62,19 @@
   />
   <ThemePicker kind="light" />
   <ThemePicker kind="dark" />
+
+  <CodeFontPicker />
+
+  <RadioGroup
+    legend="Density"
+    name="density"
+    options={[
+      { value: "compact", label: "Compact" },
+      { value: "comfortable", label: "Comfortable" },
+    ]}
+    value={prefs.density}
+    onChange={(value) => prefs.setDensity(value)}
+  />
 
   <section class="own" aria-labelledby="own-themes">
     <h3 id="own-themes">Your own themes</h3>
@@ -122,17 +136,6 @@
         value={uncopied.text}></textarea>
     {/if}
   </section>
-
-  <RadioGroup
-    legend="Density"
-    name="density"
-    options={[
-      { value: "compact", label: "Compact" },
-      { value: "comfortable", label: "Comfortable" },
-    ]}
-    value={prefs.density}
-    onChange={(value) => prefs.setDensity(value)}
-  />
 </div>
 
 <style>

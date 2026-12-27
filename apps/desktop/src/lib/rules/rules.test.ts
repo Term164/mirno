@@ -8,8 +8,16 @@ import {
   splitGrants,
   tablesText,
 } from "./grants";
+import { providers } from "../testing/lumen";
 import { secondsUntil } from "./preview";
-import { providerObstacle, providerStatusText } from "./provider";
+import {
+  answererLabel,
+  effortName,
+  nextStep,
+  providerObstacle,
+  providerStatusText,
+  shortList,
+} from "./provider";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
 const grant = (id: string, expiresAt: string, revokedAt: string | null = null): Grant =>
@@ -44,6 +52,50 @@ describe("preview countdown", () => {
   });
 });
 
+describe("who answers", () => {
+  const provider = providers()[0]!;
+  const model = provider.models[0]!;
+
+  it("is named by the model and how hard it thinks", () => {
+    expect(answererLabel(provider, model, "high")).toBe("Standard · High");
+    expect(answererLabel(provider, model, null)).toBe("Standard");
+  });
+
+  it("is named by the program while there is no model to name", () => {
+    expect(answererLabel(provider, null, null)).toBe("Codex");
+    const out = { ...provider, status: { kind: "notAuthenticated", version: "1" } } as Provider;
+    expect(answererLabel(out, model, "high")).toBe("Codex");
+    expect(answererLabel(null, null, null)).toBe("No provider");
+  });
+
+  it("has a word for each level, also for one that Mirno does not know", () => {
+    expect(effortName("xhigh")).toBe("Extra high");
+    expect(effortName("ultra")).toBe("Ultra");
+    expect(effortName("constructor")).toBe("Constructor");
+  });
+});
+
+describe("the short list of models", () => {
+  const models = ["a", "b", "c", "d", "e"].map((id) => ({
+    id,
+    name: id,
+    description: null,
+    efforts: [],
+  }));
+  const short = (used: string[], max = 3) => shortList(models, used, max).map(({ id }) => id);
+
+  it("starts with what the program puts first", () => {
+    expect(short([])).toEqual(["a", "b", "c"]);
+    expect(short([], 9)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("has room for what was used last, and keeps the order of the program", () => {
+    expect(short(["e"])).toEqual(["a", "b", "e"]);
+    expect(short(["e", "gone", "b", "d", "a"])).toEqual(["b", "d", "e"]);
+    expect(short(["a", "a"])).toEqual(["a", "b", "c"]);
+  });
+});
+
 describe("provider status text", () => {
   it("says something plain for every state", () => {
     const kinds = [
@@ -60,6 +112,15 @@ describe("provider status text", () => {
   });
 
   it("names what is in the way, and nothing when nothing is", () => {
+    const provider = providers()[0]!;
+    const step = (status: Provider["status"], over: Partial<Provider> = {}) =>
+      nextStep({ ...provider, ...over, status });
+    expect(step({ kind: "ready", version: "1" })).toBeNull();
+    expect(step({ kind: "notInstalled" })?.command).toBe(provider.setup!.install);
+    expect(step({ kind: "notAuthenticated", version: "1" })?.command).toBe(provider.setup!.signIn);
+    // Where no agent can work there is no command, only the reason.
+    expect(step({ kind: "notInstalled" }, { setup: null })?.command).toBeNull();
+    expect(step({ kind: "unavailable", reason: "Because." })?.text).toBe("Because.");
     expect(providerObstacle({ kind: "checking" })).toBeNull();
     expect(providerObstacle({ kind: "ready", version: "1" })).toBeNull();
     expect(providerObstacle({ kind: "notInstalled" })).toMatch(/Install/);

@@ -6,7 +6,8 @@ use crate::{
     query::{
         CancelReason, Prepared, Recheck, Registered, StopWhenDropped, at, role_of, wait_cancel,
     },
-    util::internal,
+    runtime::Pin,
+    util::broken_off,
 };
 use mirno_contracts::{
     Actor, ArtifactId, ErrorCode, ExplainPlan, NextAction, QueryParam, ServiceError,
@@ -78,7 +79,7 @@ impl Service {
                     actor: &actor,
                     rt: Some(&prepared.rt),
                     request_id: key.as_str(),
-                    authorization: &prepared.auth.label,
+                    allowed_by: prepared.auth.by.clone(),
                     elapsed: started.elapsed(),
                     rows: None,
                     outcome: match &result {
@@ -91,7 +92,7 @@ impl Service {
         });
         planned
             .await
-            .map_err(|error| internal("explain task", &error))?
+            .map_err(|error| broken_off("explain task", &error))?
     }
 
     /// Plans until it is stopped or the access behind it ends.
@@ -153,7 +154,7 @@ impl Service {
                 Recheck::Outdated => changed_before(),
                 Recheck::Refused(error) => error,
             })?;
-        let mut lease = self.lease(rt, role, tab).await?;
+        let mut lease = self.lease(rt, role, tab.cloned().map(Pin::Tab)).await?;
         let timeout = Duration::from_millis(self.budget_for(actor).timeout_ms);
         let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
         let request = ExplainRequest {
