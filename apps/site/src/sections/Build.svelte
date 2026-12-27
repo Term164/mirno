@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fileUrl, repositoryUrl } from "../links";
+  import { download, fileUrl, repositoryUrl } from "../links";
   import Command from "../parts/Command.svelte";
 
   const folder = repositoryUrl.split("/").at(-1);
@@ -12,7 +12,7 @@
 
 <section class="wide section halves" id="build">
   <div class="stack">
-    <h2>Build it from source.</h2>
+    <h2>{download ? "Or build it from source." : "Build it from source."}</h2>
     <p>
       You need <a href="https://rustup.rs">rustup</a>, Node 22 or later and pnpm 11. Mirno opens
       with made-up data, so you can look around before you connect anything.

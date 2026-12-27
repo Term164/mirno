@@ -57,6 +57,8 @@ An installed Mirno has its own data folder and its own credentials, apart from a
    gh release create v0.1.0 --verify-tag --title "Mirno 0.1.0" --notes-file notes.md target/release/bundle/dmg/*.dmg
    ```
 
+9. Write the number into `released` in `config/site.json`, so that the website offers the download. Say the same in the note at the top of `README.md` and in [what works](capabilities.md#the-app). Then publish the website.
+
 A tag that is public is not moved. A mistake gets a new number.
 
 ## The website

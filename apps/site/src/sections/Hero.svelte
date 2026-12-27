@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { repositoryUrl, sourceIsPublic } from "../links";
+  import { download, repositoryUrl, sourceIsPublic } from "../links";
   import Horizon from "../parts/Horizon.svelte";
   import Shot from "../parts/Shot.svelte";
 </script>
@@ -12,7 +12,10 @@
       agent you already use. See the SQL, check the rows and decide what changes.
     </p>
     <div class="actions">
-      {#if sourceIsPublic}
+      {#if download}
+        <a class="main" href={download.url}>Download Mirno</a>
+        <a class="other" href={repositoryUrl}>View on GitHub</a>
+      {:else if sourceIsPublic}
         <a class="main" href={repositoryUrl}>View on GitHub</a>
         <a class="other" href="#build">Build it from source</a>
       {:else}
@@ -21,10 +24,15 @@
       {/if}
     </div>
     <p class="state">
-      In early development, for macOS.
-      {sourceIsPublic
-        ? "There are no downloads yet, so you build it from source."
-        : "There are no downloads yet."}
+      {#if download}
+        Version {download.version}, in early development. For Macs with Apple silicon and
+        {download.system}.
+      {:else}
+        In early development, for macOS.
+        {sourceIsPublic
+          ? "There are no downloads yet, so you build it from source."
+          : "There are no downloads yet."}
+      {/if}
     </p>
   </div>
   <Horizon />

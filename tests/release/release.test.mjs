@@ -60,3 +60,9 @@ it("leaves the sample projects and the simulated agent out of what people instal
   assert.equal(json("package.json").scripts["build:release"], "node scripts/build-release.mjs");
   assert.match(read("scripts/build-release.mjs"), /"--", "--no-default-features"/);
 });
+
+it("says the same about a download on the site and in the README", () => {
+  const { released } = json("config/site.json");
+  const none = read("README.md").includes("There are no downloads yet");
+  assert.equal(none, released === null, `config/site.json says ${released}`);
+});

@@ -2,4 +2,5 @@
 declare const __SITE__: {
   address: string;
   repository: { url: string; branch: string; public: boolean };
+  download: { version: string; url: string; system: string } | null;
 };

@@ -1,6 +1,10 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
-  import { fileUrl, sourceIsPublic } from "../links";
+  import { download, fileUrl, sourceIsPublic } from "../links";
+
+  const install = download
+    ? { today: "A signed disk image, or build it from source", later: "Updates from inside Mirno" }
+    : { today: sourceIsPublic ? "Build it from source" : "", later: "Downloads and signed builds" };
 
   /** What docs/capabilities.md says, in short. Change both together. */
   const areas = [
@@ -35,11 +39,7 @@
       today: "macOS on Apple silicon",
       later: "Windows and Linux",
     },
-    {
-      area: "Install",
-      today: sourceIsPublic ? "Build it from source" : "",
-      later: "Downloads and signed builds",
-    },
+    { area: "Install", ...install },
   ];
 </script>
 

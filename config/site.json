@@ -1,4 +1,5 @@
 {
   "address": "https://mirno.dev",
-  "devPort": 5180
+  "devPort": 5180,
+  "released": null
 }
