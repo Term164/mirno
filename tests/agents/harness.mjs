@@ -14,22 +14,38 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { ended, startBridge } from "../../scripts/lib/bridge.mjs";
 import { defaults, webOrigin } from "../../scripts/lib/project.mjs";
+import { buildFile, fileOf } from "../../scripts/lib/tools.mjs";
 
 const WAIT_MS = 180_000;
 
 /** Every agent that is a program on this computer. */
 export const agents = Object.values(defaults.agents).filter((agent) => agent?.program);
 
-/** Puts one of the scripts beside this file in the place of a program. */
-export function script(file, program) {
-  return (bin) => {
-    copyFileSync(join(import.meta.dirname, file), join(bin, program));
-    chmodSync(join(bin, program), 0o755);
-  };
+const onWindows = process.platform === "win32";
+let launcher;
+
+/** Puts a script in the place of a program. */
+function place(source, program) {
+  if (!onWindows) {
+    copyFileSync(source, program);
+    chmodSync(program, 0o755);
+    return;
+  }
+  launcher ??= buildFile(join(import.meta.dirname, "launcher.rs"), `launcher-${process.pid}`, {
+    MIRNO_TEST_NODE: process.execPath,
+  });
+  copyFileSync(launcher, fileOf(program));
+  copyFileSync(source, `${program}.mjs`);
 }
 
+process.once("exit", () => launcher && rmSync(launcher, { force: true }));
+
+/** Puts one of the scripts beside this file in the place of a program. */
+export const script = (file, program) => (bin) =>
+  place(join(import.meta.dirname, file), join(bin, program));
+
 /** Lets the program that is installed here be found. */
-export const real = (program) => (bin) => rmSync(join(bin, program));
+export const real = (program) => (bin) => rmSync(join(bin, fileOf(program)));
 
 export class App {
   #bridge;
@@ -55,7 +71,7 @@ export class App {
     const app = new App(mkdtempSync(join(tmpdir(), "mirno-agents-")));
     mkdirSync(app.bin);
     for (const agent of agents) {
-      writeFileSync(join(app.bin, agent.program), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      place(join(import.meta.dirname, "no-agent.mjs"), join(app.bin, agent.program));
     }
     await install?.(app.bin);
     // A file without an extension is read as CommonJS unless the folder says otherwise.
@@ -172,6 +188,7 @@ export class App {
 
   async stop() {
     await this.quit();
-    rmSync(this.#home, { recursive: true, force: true });
+    // Windows lets go of the files of a program a moment after its end.
+    rmSync(this.#home, { recursive: true, force: true, maxRetries: 10 });
   }
 }

@@ -135,4 +135,4 @@ jobs:
       - if: matrix.part == 'programs'
         run: pnpm test:mcp
       - if: matrix.part == 'programs'
-        run: node --test tests/agents/clients.test.mjs
+        run: pnpm test:agents

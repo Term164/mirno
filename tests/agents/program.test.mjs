@@ -6,7 +6,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 import { defaults } from "../../scripts/lib/project.mjs";
-import { buildTools } from "../../scripts/lib/tools.mjs";
+import { buildTools, fileOf } from "../../scripts/lib/tools.mjs";
 import { App, script } from "./harness.mjs";
 import { OPEN, newThread } from "./scenarios.mjs";
 
@@ -20,13 +20,13 @@ it("a picked program answers, also after a restart, and nothing takes its place"
     mkdirSync(join(bin, OWN));
     script("fake-claude.mjs", PICKED)(bin);
   };
-  let app = await App.start(binary, install, PICKED);
+  let app = await App.start(binary, install, fileOf(PICKED));
   t.after(() => app.stop());
-  const path = join(app.bin, PICKED);
+  const path = join(app.bin, fileOf(PICKED));
 
   const found = await app.provider(agent.id);
   assert.equal(found.status.kind, "unavailable");
-  assert.deepEqual(found.program, { path: join(app.bin, agent.program), chosen: false });
+  assert.deepEqual(found.program, { path: join(app.bin, fileOf(agent.program)), chosen: false });
 
   const { provider } = await app.request({ kind: "chooseProgram", providerId: agent.id });
   assert.equal(provider.status.kind, "ready");
