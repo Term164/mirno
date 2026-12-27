@@ -8,6 +8,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new min
 
 The first version, for Macs with Apple silicon and macOS 14 or later. It has been tried on macOS 27.3 only.
 
+The official build of 0.1.0 is free for everyone, at work too. Later official builds may need a paid licence for work. The source code stays under the MIT licence for every version released.
+
 - **Databases.** PostgreSQL, MySQL and SQLite, with TLS or an SSH tunnel.
 - **Agents.** Questions to the Claude Code you have installed. They ask before they read, and can only draft a change. Codex is built in and has not answered a real question yet.
 - **Changes.** A review of the exact rows, a system dialog that approves once, a receipt, and a way back for seven days. A change can be tried on a dump first.

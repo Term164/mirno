@@ -140,6 +140,6 @@ Mirno means "calmly" in Slovenian. Say MEER-no. It is named after the feeling we
 
 ## Licence
 
-The source code is under the [MIT licence](LICENSE). You may build and use it for any purpose, including commercial work. What others wrote is named in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+The source code is under the [MIT licence](LICENSE). You may build and use it for any purpose, including commercial work. The official build of 0.1.0 is free for everyone, at work too. Later official builds may need a paid licence for work. The source code stays under the MIT licence for every version released. What others wrote is named in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 When official signed builds exist, the plan is to make them free for personal use and paid for commercial use, with every feature in both. Those terms are not final and nothing is on sale.
