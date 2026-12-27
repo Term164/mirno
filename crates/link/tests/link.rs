@@ -5,7 +5,7 @@ use mirno_contracts::{
     ErrorCode, ServiceError, ToolCall, ToolOutput, ToolView, ViewPage, ViewRequest, defaults,
 };
 use mirno_link::{
-    Client, ConnectError, Guest, Key, KeyFile, LinkServer, Pass, ToolHost, open_silently,
+    Client, ConnectError, Guest, Key, KeyFile, LinkServer, Pass, ToolHost, open_silently, who_is,
 };
 use std::{
     path::Path,
@@ -114,8 +114,8 @@ async fn start(dir: &Path) -> LinkServer {
 }
 
 /// Lets in the program these tests run in.
-fn this_program(pid: u32) -> bool {
-    pid == std::process::id()
+fn this_program(caller: u32) -> bool {
+    Some(caller) == who_is(std::process::id())
 }
 
 /// A key for the program these tests run in.
@@ -202,7 +202,7 @@ async fn a_key_is_only_for_the_program_it_was_handed_to() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path()).await;
     let pass = server.admit(named("one"));
-    pass.hand_to(|pid| !this_program(pid));
+    pass.hand_to(|caller| !this_program(caller));
     assert!(matches!(
         connect(pass.socket(), pass.key()).await,
         Err(ConnectError::Refused(_))

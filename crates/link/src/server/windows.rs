@@ -35,8 +35,14 @@ pub(super) type Outgoing = SendPipeStream<pipe_mode::Bytes>;
 pub(super) struct Caller {
     pub reader: RecvPipeStream<pipe_mode::Bytes>,
     pub writer: Outgoing,
-    /// The number of the program, as the system reports it.
+    /// What the system says about the program, as in [`who_is`].
     pub program: Option<u32>,
+}
+
+/// A program is known by its number.
+#[expect(clippy::unnecessary_wraps, reason = "elsewhere a program may be gone")]
+pub(super) fn who_is(pid: u32) -> Option<u32> {
+    Some(pid)
 }
 
 /// Runs a program that comes with Windows and returns what it printed.
@@ -92,13 +98,34 @@ pub(super) async fn private_folder(folder: &Path) -> io::Result<()> {
         Err(error) => return Err(error),
     }
     let only = format!("*{}:(OI)(CI)F", this_user().await?);
-    let arguments = [
-        folder.as_os_str(),
-        OsStr::new("/inheritance:r"),
-        OsStr::new("/grant:r"),
-        OsStr::new(&only),
-    ];
-    system("icacls.exe", &arguments).await.map(drop)
+    let rights = async |arguments: &[&str]| {
+        let arguments = arguments.iter().map(OsStr::new);
+        let all: Vec<_> = std::iter::once(folder.as_os_str())
+            .chain(arguments)
+            .collect();
+        system("icacls.exe", &all).await
+    };
+    // Entries somebody added by hand would stay otherwise, here and on the files inside.
+    rights(&["/reset", "/t", "/q"]).await?;
+    rights(&["/inheritance:r", "/grant:r", &only, "/q"]).await?;
+    // Each entry is printed as a name and its rights.
+    let entries = rights(&[]).await?.matches(":(").count();
+    if entries != 1 {
+        return Err(io::Error::other(
+            "the link folder could not be made private",
+        ));
+    }
+    Ok(())
+}
+
+async fn answers(socket: &Path) -> bool {
+    let Ok(door) = Door::read(socket) else {
+        return false;
+    };
+    let link = &defaults().link;
+    let patience = Duration::from_millis(link.hello_timeout_ms);
+    let opened = tokio::time::timeout(patience, door.open(link.message_max_bytes)).await;
+    matches!(opened, Ok(Ok(_)))
 }
 
 pub(super) struct Listener {
@@ -108,16 +135,18 @@ pub(super) struct Listener {
 }
 
 impl Listener {
-    /// Replaces the file of a run that ended without cleaning up. One with an open pipe is in use.
+    /// Replaces the file of a run that ended without cleaning up. Only another Mirno can show the
+    /// proof in it. Someone who merely took the name does not keep this one from starting.
     pub(super) async fn bind(socket: &Path) -> io::Result<Self> {
         match symlink_metadata(socket) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
             Ok(found) if !found.is_file() => return Err(super::not_a_socket()),
             Ok(_) => {
-                if Door::read(socket).is_ok_and(|door| door.knock().is_ok()) {
+                if answers(socket).await {
                     return Err(super::in_use());
                 }
+                std::fs::remove_file(socket)?;
             }
         }
         let door = Door::new();
@@ -142,7 +171,7 @@ impl Listener {
 
     pub(super) async fn accept(&mut self) -> io::Result<Caller> {
         let stream = self.pipe.accept().await?;
-        let program = stream.client_process_id().ok();
+        let program = stream.client_process_id().ok().and_then(who_is);
         let (reader, mut writer) = stream.split();
         // It fits into the pipe, so this does not wait for the caller. One that has left already
         // is found out when it is read from.

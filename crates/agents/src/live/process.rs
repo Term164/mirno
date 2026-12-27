@@ -2,7 +2,7 @@
 //! together with everything it started.
 
 use super::program::search_path;
-use crate::platform::{self, SUPPORTED};
+use crate::platform::{Pipes, Program};
 use mirno_contracts::{defaults, defaults::LiveAgent};
 use std::{
     ffi::OsString,
@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{ChildStdin, ChildStdout, Command},
 };
 
 pub(super) struct Launch<'a> {
@@ -58,7 +58,6 @@ impl Launch<'_> {
         for (name, value) in &self.variables {
             command.env(name, value);
         }
-        platform::in_own_group(&mut command);
         command
     }
 
@@ -80,7 +79,7 @@ impl Launch<'_> {
 }
 
 pub(super) struct Running {
-    child: Child,
+    program: Program,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
     /// The part of the next line that has arrived.
@@ -88,15 +87,13 @@ pub(super) struct Running {
 }
 
 impl Running {
-    fn start(mut command: Command) -> io::Result<Self> {
-        if !SUPPORTED {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        let mut child = command.spawn()?;
-        let missing = || io::Error::other("a pipe is missing");
-        let input = child.stdin.take();
-        let output = BufReader::new(child.stdout.take().ok_or_else(missing)?);
-        let mut errors = child.stderr.take().ok_or_else(missing)?;
+    fn start(command: Command) -> io::Result<Self> {
+        let (program, pipes) = Program::start(command)?;
+        let Pipes {
+            input,
+            output,
+            mut errors,
+        } = pipes;
         // Read all the time, or a program that prints a lot would stand still. It can hold
         // anything, so only its size is logged.
         tokio::spawn(async move {
@@ -107,9 +104,9 @@ impl Running {
             );
         });
         Ok(Self {
-            child,
-            input,
-            output,
+            program,
+            input: Some(input),
+            output: BufReader::new(output),
             line: Vec::new(),
         })
     }
@@ -167,9 +164,9 @@ impl Running {
         Ok((!line.is_empty()).then_some(line))
     }
 
-    /// The number of the program and of its process group.
-    pub(super) fn group(&self) -> Option<u32> {
-        self.child.id()
+    /// Whether a program is this one or was started by it, asked as [`mirno_link::who_is`] knows it.
+    pub(super) fn family(&self) -> impl Fn(u32) -> bool + Send + Sync + 'static {
+        self.program.family()
     }
 
     /// Lets a program that is done leave by itself, and ends it when it does not. What it started
@@ -177,7 +174,7 @@ impl Running {
     pub(super) async fn finish(mut self) {
         drop(self.input.take());
         if self.leaves().await {
-            self.clear().await;
+            self.program.end().await;
         } else {
             self.end().await;
         }
@@ -185,69 +182,119 @@ impl Running {
 
     /// Asks the program and all it started to stop, then makes them.
     pub(super) async fn end(&mut self) {
-        self.signal(false);
+        self.program.ask_to_stop();
+        drop(self.input.take());
         self.leaves().await;
-        self.clear().await;
+        self.program.end().await;
     }
 
-    /// Ends what is left of the group, and then lets the system forget the program.
-    async fn clear(&mut self) {
-        self.signal(true);
-        let _ = self.child.wait().await;
-    }
-
-    async fn leaves(&self) -> bool {
-        platform::leaves(&self.child).await
-    }
-
-    fn signal(&self, force: bool) {
-        platform::signal(&self.child, force);
+    /// Gives the program a moment to leave.
+    async fn leaves(&mut self) -> bool {
+        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
+        tokio::time::timeout(grace, self.program.left())
+            .await
+            .is_ok()
     }
 }
 
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.signal(true);
-    }
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use super::{
+        super::test_programs::{ends, is_running, shell},
+        *,
+    };
+    use mirno_link::who_is;
 
-    fn shell(script: &str) -> Running {
+    fn start(script: &str) -> Running {
         let folder = std::env::temp_dir();
+        let shell = shell(script);
         Launch {
-            program: Path::new("/bin/sh"),
+            program: &shell.program,
             agent: &defaults().agents.claude_code,
-            arguments: vec!["-c".into(), script.into()],
+            arguments: shell.arguments,
             folder: &folder,
-            search: &["/usr/bin".into(), "/bin".into()],
+            search: &shell.search,
             variables: Vec::new(),
         }
         .start()
         .unwrap()
     }
 
+    /// One that prints the number of a program it started, and then waits for a line.
+    async fn parent() -> (Running, String) {
+        let mut running = start(if cfg!(windows) {
+            "$c = Start-Process ping.exe '-n 60 127.0.0.1' -NoNewWindow -PassThru -RedirectStandardOutput NUL; \
+             $c.Id; [void][Console]::In.ReadLine()"
+        } else {
+            "sleep 60 >/dev/null & echo $!; read -r go"
+        });
+        let child = running.hear().await.unwrap().unwrap().trim().to_owned();
+        assert!(is_running(&child), "{child}");
+        (running, child)
+    }
+
     #[tokio::test]
     async fn a_line_that_was_given_up_half_way_is_read_to_its_end() {
-        let mut running = shell("printf 'first '; IFS= read -r go; echo 'half'; echo 'next'");
+        let mut running = start(if cfg!(windows) {
+            "[Console]::Out.Write('first '); [void][Console]::In.ReadLine(); 'half'; 'next'"
+        } else {
+            "printf 'first '; IFS= read -r go; echo 'half'; echo 'next'"
+        });
         while running.line.is_empty() {
             let short = Duration::from_millis(20);
             assert!(tokio::time::timeout(short, running.hear()).await.is_err());
         }
         running.say("go").await.unwrap();
-        assert_eq!(running.hear().await.unwrap().unwrap(), "first half\n");
-        assert_eq!(running.hear().await.unwrap().unwrap(), "next\n");
+        let line = running.hear().await.unwrap().unwrap();
+        assert_eq!(line.trim_end(), "first half");
+        let line = running.hear().await.unwrap().unwrap();
+        assert_eq!(line.trim_end(), "next");
         assert_eq!(running.hear().await.unwrap(), None);
     }
 
     #[tokio::test]
     async fn a_line_without_an_end_is_refused() {
-        let most = defaults().agents.message_max_bytes;
-        let mut running = shell(&format!("head -c {} /dev/zero | tr '\\0' a", most + 1));
+        let most = defaults().agents.message_max_bytes + 1;
+        let mut running = start(&if cfg!(windows) {
+            format!("[Console]::Out.Write([string]::new('a', {most}))")
+        } else {
+            format!("head -c {most} /dev/zero | tr '\\0' a")
+        });
         let error = running.hear().await.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn a_program_is_ended_with_what_it_started() {
+        let (mut running, child) = parent().await;
+        running.end().await;
+        assert!(ends(&child).await);
+    }
+
+    #[tokio::test]
+    async fn what_a_program_left_behind_is_ended() {
+        let (mut running, child) = parent().await;
+        running.say("go").await.unwrap();
+        running.finish().await;
+        assert!(ends(&child).await);
+    }
+
+    #[tokio::test]
+    async fn a_program_that_is_dropped_is_ended_with_what_it_started() {
+        let (running, child) = parent().await;
+        drop(running);
+        assert!(ends(&child).await);
+    }
+
+    #[tokio::test]
+    async fn only_a_program_and_what_it_started_are_its_family() {
+        let (mut running, child) = parent().await;
+        let family = running.family();
+        let asked = |pid: &str| who_is(pid.parse().unwrap()).is_some_and(&family);
+        assert!(asked(&child));
+        assert!(!asked(&std::process::id().to_string()));
+        running.end().await;
+        assert!(!asked(&child));
     }
 }

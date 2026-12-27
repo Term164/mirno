@@ -1,7 +1,10 @@
 //! A shell script stands in for `codex app-server`. It answers with lines like the ones recorded
 //! from version 0.180.0, and writes down how it was started and what it was told.
 
-use super::super::testing::{Notes, ends, is_running, prompt};
+use super::super::{
+    test_programs::{ends, is_running},
+    testing::{Notes, prompt},
+};
 use super::*;
 use crate::AgentProvider;
 use mirno_contracts::{ProviderModel, ToolCall, ToolOutput};

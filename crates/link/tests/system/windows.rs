@@ -1,5 +1,5 @@
 use mirno_contracts::defaults;
-use mirno_link::{Client, ConnectError};
+use mirno_link::{Client, ConnectError, LinkServer};
 use std::{path::Path, process::Command, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -18,7 +18,12 @@ fn icacls(path: &Path, arguments: &[&str]) -> String {
 
 /// Everyone, by the number that is the same in every language.
 pub fn open_to_others(folder: &Path) {
-    icacls(folder, &["/grant", "*S-1-1-0:(OI)(CI)F"]);
+    let rights = if folder.is_dir() {
+        "*S-1-1-0:(OI)(CI)F"
+    } else {
+        "*S-1-1-0:F"
+    };
+    icacls(folder, &["/grant", rights]);
 }
 
 /// One entry, which is for this user.
@@ -47,6 +52,29 @@ pub async fn leave_behind(socket: &Path) {
 
 fn door(name: &str, proof: &str) -> String {
     serde_json::json!({ "pipe": format!(r"\\.\pipe\mirno-{name}"), "proof": proof }).to_string()
+}
+
+/// Someone waits under the name that a Mirno left behind. A new one starts all the same.
+#[tokio::test]
+async fn a_name_that_was_taken_keeps_nobody_from_starting() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(&defaults().link.folder);
+    std::fs::create_dir(&folder).unwrap();
+    let socket = folder.join(&defaults().link.socket);
+    let name = format!("taken{}", std::process::id());
+    std::fs::write(&socket, door(&name, "the proof")).unwrap();
+    open_to_others(&socket);
+    let mut taker = ServerOptions::new()
+        .create(format!(r"\\.\pipe\mirno-{name}"))
+        .unwrap();
+    tokio::spawn(async move {
+        taker.connect().await.unwrap();
+        taker.write_all(b"{\"proof\":\"a guess\"}\n").await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    let _server = LinkServer::start(dir.path(), defaults()).await.unwrap();
+    assert_private(&socket);
+    assert!(!std::fs::read_to_string(&socket).unwrap().contains(&name));
 }
 
 /// Another program took the name after Mirno had ended. It can only guess the proof.

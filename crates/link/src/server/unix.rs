@@ -1,5 +1,6 @@
 //! A socket in a folder that only this user can open.
 
+use rustix::process::{Pid, getpgid};
 use std::{
     fs::{DirBuilder, Permissions, set_permissions, symlink_metadata},
     io,
@@ -20,8 +21,14 @@ pub(super) type Outgoing = OwnedWriteHalf;
 pub(super) struct Caller {
     pub reader: OwnedReadHalf,
     pub writer: Outgoing,
-    /// The number of the program, as the system reports it.
+    /// What the system says about the program, as in [`who_is`].
     pub program: Option<u32>,
+}
+
+/// A program is known by its process group.
+pub(super) fn who_is(pid: u32) -> Option<u32> {
+    let group = getpgid(Some(Pid::from_raw(pid.cast_signed())?)).ok()?;
+    Some(group.as_raw_nonzero().get().cast_unsigned())
 }
 
 /// Makes the folder private before anything is put in it. A link in its place is refused, because
@@ -64,12 +71,17 @@ impl Listener {
 
     pub(super) async fn accept(&mut self) -> io::Result<Caller> {
         let (stream, _) = self.0.accept().await?;
-        let program = stream.peer_cred().ok().and_then(|peer| peer.pid());
+        // Looked up at once, while the program that connected is still there.
+        let program = stream
+            .peer_cred()
+            .ok()
+            .and_then(|peer| peer.pid())
+            .and_then(|pid| who_is(pid.cast_unsigned()));
         let (reader, writer) = stream.into_split();
         Ok(Caller {
             reader,
             writer,
-            program: program.and_then(|pid| u32::try_from(pid).ok()),
+            program,
         })
     }
 }

@@ -1,7 +1,10 @@
 //! A shell script stands in for Claude Code. It answers with lines like the ones recorded from
 //! version 2.1.356, and writes down how it was started.
 
-use super::super::testing::{Notes, ends, is_running, prompt};
+use super::super::{
+    test_programs::{ends, is_running},
+    testing::{Notes, prompt},
+};
 use super::*;
 use crate::AgentProvider;
 use mirno_contracts::{ErrorCode, ProviderModel, ToolCall};

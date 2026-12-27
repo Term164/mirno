@@ -93,6 +93,8 @@
       "~/.volta/bin",
       "~/.local/share/pnpm",
       "~/Library/pnpm",
+      "~/AppData/Local/Programs/OpenAI/Codex/bin",
+      "~/AppData/Local/Microsoft/WinGet/Links",
       "/usr/bin",
       "/bin"
     ],
@@ -110,7 +112,22 @@
       "HTTPS_PROXY",
       "NO_PROXY",
       "SSL_CERT_FILE",
-      "NODE_EXTRA_CA_CERTS"
+      "NODE_EXTRA_CA_CERTS",
+      "USERPROFILE",
+      "USERNAME",
+      "HOMEDRIVE",
+      "HOMEPATH",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "PROGRAMDATA",
+      "PROGRAMFILES",
+      "SYSTEMROOT",
+      "SYSTEMDRIVE",
+      "WINDIR",
+      "COMSPEC",
+      "PATHEXT",
+      "TEMP",
+      "TMP"
     ],
     "probeTimeoutMs": 10000,
     "startTimeoutMs": 60000,
@@ -125,10 +142,11 @@
       "minimumVersion": "2.1.248",
       "setup": {
         "install": "curl -fsSL https://claude.ai/install.sh | bash",
+        "installWindows": "irm https://claude.ai/install.ps1 | iex",
         "signIn": ["auth", "login"],
         "account": "Needs a paid Claude plan or an Anthropic Console account."
       },
-      "environment": ["CLAUDE_CONFIG_DIR"],
+      "environment": ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH"],
       "capabilities": {
         "resume": true,
         "partialText": true,
@@ -145,6 +163,7 @@
       "minimumVersion": "0.180.0",
       "setup": {
         "install": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        "installWindows": "irm https://chatgpt.com/codex/install.ps1 | iex",
         "signIn": ["login"],
         "account": "Needs a paid ChatGPT plan or an OpenAI API key."
       },

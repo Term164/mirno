@@ -30,7 +30,7 @@ pub use gateway::Gateway;
 pub use key::{Key, KeyDigest};
 pub use key_file::KeyFile;
 pub use limited::{Limited, Place};
-pub use server::{LinkServer, Pass, Standing};
+pub use server::{LinkServer, Pass, Standing, who_is};
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, ViewPage, ViewRequest};

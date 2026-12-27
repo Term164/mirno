@@ -22,7 +22,7 @@ use tokio::{
     task::JoinSet,
 };
 
-/// Says whether the program with this number is one that Mirno started, or was started by it.
+/// Says whether a program, as [`who_is`] knows it, is one that Mirno started or was started by it.
 type Family = Arc<dyn Fn(u32) -> bool + Send + Sync>;
 
 /// Whom a key lets in.
@@ -186,6 +186,13 @@ impl LinkServer {
     }
 }
 
+/// How the link knows the program with this number: by its process group, or by the number itself
+/// on Windows, which has no groups. `None` when it is gone.
+#[must_use]
+pub fn who_is(pid: u32) -> Option<u32> {
+    platform::who_is(pid)
+}
+
 async fn listen(mut listener: platform::Listener, keys: Keys, limits: Link) {
     let places = Arc::new(Semaphore::new(limits.connections_max));
     let mut open = JoinSet::new();
@@ -261,7 +268,7 @@ impl Pass {
     }
 
     /// Says which programs may use the key: the one it was made for and what that starts. Each is
-    /// asked about by its number. A connection that comes earlier waits for this.
+    /// asked about as [`who_is`] knows it. A connection that comes earlier waits for this.
     pub fn hand_to(&self, includes: impl Fn(u32) -> bool + Send + Sync + 'static) {
         self.family.send_replace(Some(Arc::new(includes)));
     }
