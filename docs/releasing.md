@@ -5,7 +5,7 @@ How a version of Mirno gets its number, its tag and its page.
 ## What it takes
 
 - **A certificate.** Without one, macOS refuses a downloaded Mirno until its owner allows it in the settings of the system. It takes a membership in the [Apple Developer Program](https://developer.apple.com/programs/) and a certificate called "Developer ID Application". Only the holder of the account can make it.
-- **Terms.** The app comes with the MIT licence of its source. Other terms for official builds wait for the owner and a lawyer, see the [first decision](decisions.md#product-and-process).
+- **Terms.** The app comes with the MIT licence of its source, for everyone. Other terms for later official builds wait for the owner and a lawyer, see the [first decision](decisions.md#product-and-process).
 - **Systems.** Only macOS on Apple silicon has been built and tried. Windows and Linux need a build and a try of their own.
 
 The app looks for newer versions on the page of the newest release. Such a release must not be marked as a pre-release, because GitHub leaves those out.

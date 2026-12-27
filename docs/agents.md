@@ -102,4 +102,4 @@ The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agen
 - A setting that an organisation manages on the computer still applies to Claude Code, hooks included. The settings and hooks of the person and of a project do not. This was checked with version 2.1.356 by planting hooks. When Codex runs a hook, Mirno stops it. Settings an organisation manages for Codex were not tested.
 - An agent that hangs after it has started is not stopped by a time limit, because it may be waiting for a person. Stop ends it.
 - When Mirno crashes, the agent loses its tools at once, but can take a few seconds to finish its sentence.
-- Before this ships in an official build, the owner and a lawyer have to read the providers' terms: Anthropic's Commercial Terms for running Claude Code in a product, and OpenAI's for Codex.
+- No lawyer has read the providers' terms for this use: Anthropic's Commercial Terms for running Claude Code in a product, and OpenAI's for Codex. The owner decided to release 0.1.0 without that.

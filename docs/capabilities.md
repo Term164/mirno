@@ -93,7 +93,7 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 
 - See the limits of [agents](agents.md#limits) and of [paired programs](programs.md#limits).
 - A view has not been looked at in T3 Code itself, and the window coming forward for a program has not been seen in the native app.
-- Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex. Therefore an official build must wait for the owner and a lawyer.
+- Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex.
 
 ### The app
 
