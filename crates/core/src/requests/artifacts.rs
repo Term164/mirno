@@ -1,6 +1,7 @@
 use crate::{
     Service,
     artifacts::validate_chart,
+    runtime::Pin,
     util::{Guard, invalid, not_found, stamp},
 };
 use mirno_contracts::{
@@ -135,7 +136,7 @@ impl Service {
     pub(super) async fn close_artifact(&self, id: ArtifactId) -> Result<(), ServiceError> {
         let artifact = self.load_artifact(&id).await?;
         if let Ok(rt) = self.runtime(&artifact.target.connection_id) {
-            rt.consoles.guard().remove(&id);
+            rt.consoles.guard().remove(&Pin::Tab(id.clone()));
         }
         self.db(move |db| db.set_artifact_closed(&id, true)).await
     }

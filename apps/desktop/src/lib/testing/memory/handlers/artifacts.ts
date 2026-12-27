@@ -2,6 +2,7 @@ import type { Cell, SavedQuery } from "@mirno/contracts";
 import { analyze } from "../analyze";
 import { keptPages, shownBy } from "../edits";
 import { Failure, sleep } from "../failure";
+import { followRow } from "../follow";
 import type { Handlers } from "./types";
 
 const PLAN_NOTE = "This is a plan estimate. The query was not run and nothing was measured.";
@@ -114,6 +115,10 @@ export const artifactHandlers = {
       message: "This value is too long to show in full. Select a part of it in the query.",
     });
   },
+  followRow: (service, { resultId, row, link }) => ({
+    kind: "followRow",
+    found: followRow(service, resultId, row, link),
+  }),
   saveResult: async (service, request) => {
     const { pages, title } = shownBy(service, request.resultId);
     if (service.options.confirmDelayMs > 0) await sleep(service.options.confirmDelayMs);

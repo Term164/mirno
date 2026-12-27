@@ -393,7 +393,7 @@ const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCat
     createThread getThread updateThread deleteThread listArtifacts getArtifact openArtifact \
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
     runArtifact cancelQuery acknowledgeBatch getPage getCellValue saveResult explainArtifact listSavedQueries \
-    saveQuery deleteSavedQuery listProviders chooseProgram forgetProgram sendPrompt draftSummary stopTurn resolveAccess \
+    saveQuery deleteSavedQuery listProviders chooseProgram followRow forgetProgram sendPrompt draftSummary stopTurn resolveAccess \
     listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal testOnDump \
     openReview listReceipts draftChange getEditing draftEdits draftNewRow draftDeletion revertReceipt checkOutcome settleOutcome forgetRecovery openSetup addSample \
     checkForUpdate getProblemReport openHelp";

@@ -2,10 +2,10 @@ import type { GridMenuItem } from "../components/GridMenu.svelte";
 import { inert } from "../format/inert";
 import { deleteLabel, directionWord } from "./announce";
 import type { GridController } from "./controller.svelte";
-import { EDIT_KEY } from "./keys";
+import { EDIT_KEY, FOLLOW_KEYS_SHOWN, isMac } from "./keys";
 import type { CellPosition, SortDirection } from "./model";
 
-const mod = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘" : "Ctrl+";
+const mod = isMac ? "⌘" : "Ctrl+";
 
 /** What can be done with a cell, and with the selection it is a part of. */
 export function cellMenuItems(g: GridController, at: CellPosition): GridMenuItem[] {
@@ -36,6 +36,13 @@ export function cellMenuItems(g: GridController, at: CellPosition): GridMenuItem
     );
   items.push({ label: "Inspect value", keys: "Enter", group: true, run: () => g.inspect(at) });
   if (editing) items.push({ label: "Edit value", keys: EDIT_KEY, run: () => g.editor.edit(at) });
+  if (g.canFollow)
+    items.push({
+      label: "Follow this row",
+      keys: FOLLOW_KEYS_SHOWN,
+      group: true,
+      run: () => g.follow(at.row),
+    });
   items.push({ ...sort("asc"), group: true }, sort("desc"));
   if (editing?.onDelete)
     items.push({

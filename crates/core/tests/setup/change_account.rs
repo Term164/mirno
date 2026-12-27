@@ -254,6 +254,7 @@ async fn reads_a_restricted_column_elsewhere(h: &Harness, db: &FakeDb) -> Propos
     *db.writes.lock().unwrap() = Capability::Available;
     *db.catalog.lock().unwrap() = ["public", "archive"]
         .map(|schema| CatalogTable {
+            has_restricted_columns: false,
             schema: schema.into(),
             name: "people".into(),
             kind: RelationKind::Table,

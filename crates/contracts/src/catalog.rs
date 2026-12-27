@@ -56,6 +56,10 @@ contract! {
         pub name: String,
         pub kind: RelationKind,
         pub columns: Vec<CatalogColumn>,
+        /// Also true when the database leaves the column out of `columns`, because the account has
+        /// no right to it. Then only a statement that names its columns can be read.
+        #[serde(default)]
+        pub has_restricted_columns: bool,
         pub indexes: Vec<CatalogIndex>,
         pub foreign_keys: Vec<CatalogForeignKey>,
         pub triggers: Vec<String>,

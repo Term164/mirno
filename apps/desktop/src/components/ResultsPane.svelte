@@ -9,6 +9,7 @@
   import { canDescribeChange, fixableProblem } from "../lib/ask-about";
   import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
   import { changeSince } from "../lib/rules/stale";
+  import { tableKey } from "../lib/sql";
   import { sortable, type TableLook } from "../lib/table-look";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { runLabel, type QueryTab } from "../lib/state/tabs.svelte";
@@ -119,6 +120,16 @@
     };
   });
 
+  /** Shows a row with the rows it is connected to, where the database still knows it. */
+  const onFollow = $derived.by(() => {
+    const { resultId, cells } = result ?? {};
+    const of = cells?.rowsOf;
+    const catalog = app.connections.catalogOf(tab.connectionId);
+    const table = of && catalog?.tables.find((one) => tableKey(one) === tableKey(of));
+    if (!table || !resultId || connection?.status.kind !== "connected") return undefined;
+    return (row: number) => app.rows.open(tab.connectionId, { resultId, row }, table);
+  });
+
   const changedSince = $derived(
     connection
       ? changeSince(app.proposals.receipts, connection.id, result?.summary?.executedAt ?? null)
@@ -222,6 +233,7 @@
               save={(format) => app.runner.saveResult(result, format)}
               unfinished={result.status !== "ready"}
               {whole}
+              {onFollow}
             />
           </div>
           <EditBar {result} />

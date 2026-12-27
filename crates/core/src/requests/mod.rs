@@ -268,6 +268,15 @@ impl Service {
             } => Response::GetCellValue {
                 value: self.fetch_cell_value(&result_id, row, &column_id).await?,
             },
+            Request::FollowRow {
+                result_id,
+                row,
+                link,
+            } => Response::FollowRow {
+                found: self
+                    .follow_row(request_id, &result_id, row, link.as_ref())
+                    .await?,
+            },
             Request::SaveResult { result_id, format } => Response::SaveResult {
                 saved: self.save_result(request_id, &result_id, format).await?,
             },
@@ -330,6 +339,7 @@ impl Service {
             },
             Request::GetEditing { result_id } => Response::GetEditing {
                 editing: self.editing_of(&result_id).await?,
+                rows_of: self.rows_of(&result_id).await?,
             },
             Request::DraftEdits { result_id, edits } => Response::DraftEdits {
                 proposal: self.draft_edits(&result_id, &edits).await?,

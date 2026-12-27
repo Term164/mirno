@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, Pencil } from "@lucide/svelte";
+  import { ArrowRight, ChevronDown, Pencil } from "@lucide/svelte";
   import { displayCell, formatCount } from "../format/cell";
   import type { GridController } from "../grid/controller.svelte";
   import { isSelected, viewRow } from "../grid/model";
@@ -30,7 +30,19 @@
   style:height="{g.rowHeight}px"
 >
   <div class="gutter" role="rowheader" style:width="{v.gutter}px" data-rowhead="" data-r={row}>
-    {formatCount(g.rowNumber(viewRow(g.view, row)))}
+    <span class="number">{formatCount(g.rowNumber(viewRow(g.view, row)))}</span>
+    {#if g.canFollow}
+      <!-- For the pointer. The keyboard follows the row in use with Alt and Enter. -->
+      <span
+        class={["follow", g.focus?.row === row && "here"]}
+        data-follow={row}
+        data-r={row}
+        title="Follow this row"
+        aria-hidden="true"
+      >
+        <ArrowRight size={14} />
+      </span>
+    {/if}
   </div>
   <div class="cells" role="presentation" style:left="{v.gutter}px">
     {#each { length: v.cols.end - v.cols.first } as _, k (k)}
@@ -101,6 +113,23 @@
     right: 0;
     border-bottom: 1px solid var(--mirno-rule);
     box-sizing: border-box;
+  }
+  /* Beside the number of the row under the pointer, and of the row in use. */
+  .follow {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mirno-hit);
+    background: var(--mirno-surface);
+    color: var(--mirno-accent);
+    cursor: pointer;
+    opacity: 0;
+  }
+  .follow.here,
+  .row:hover .follow {
+    opacity: 1;
   }
   .cells {
     position: absolute;

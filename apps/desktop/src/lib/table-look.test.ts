@@ -55,6 +55,14 @@ describe("writeLook", () => {
     }
   });
 
+  it("names the columns when the database hides the restricted one", () => {
+    const columns = accounts.columns.filter((column) => !column.restricted);
+    const hidden = { ...accounts, columns, hasRestrictedColumns: true };
+    const open = { ...hidden, hasRestrictedColumns: false };
+    expect(writeLook("mysql", hidden, look()).sql).toMatch(/^SELECT `id`, `email`/);
+    expect(writeLook("mysql", open, look()).sql).toMatch(/^SELECT \*/);
+  });
+
   it("gives MySQL one value for each placeholder", () => {
     const filter = { text: "a", column: null };
     const { sql, params } = writeLook("mysql", accounts, look({ filter }));

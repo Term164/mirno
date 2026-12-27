@@ -566,6 +566,23 @@
           ]
         },
         {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "followRow"
+            },
+            "found": {
+              "$ref": "#/$defs/FoundRows"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "found"
+          ]
+        },
+        {
           "description": "`None` when the person closed the dialog.",
           "type": "object",
           "properties": {
@@ -1031,6 +1048,7 @@
           ]
         },
         {
+          "description": "`rows_of` is the table when each row is one of it that can be found again by its key. It is\nalso there for rows that cannot be edited.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1039,6 +1057,16 @@
             },
             "editing": {
               "$ref": "#/$defs/ResultEditing"
+            },
+            "rowsOf": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TableRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -2220,6 +2248,11 @@
           "items": {
             "$ref": "#/$defs/CatalogColumn"
           }
+        },
+        "hasRestrictedColumns": {
+          "description": "Also true when the database leaves the column out of `columns`, because the account has\nno right to it. Then only a statement that names its columns can be read.",
+          "type": "boolean",
+          "default": false
         },
         "indexes": {
           "type": "array",
@@ -3696,6 +3729,50 @@
         "sequence",
         "firstRow",
         "rows"
+      ]
+    },
+    "FoundRows": {
+      "description": "Rows of one table. The first row of `result_id` is the first one here, so each of them can\nbe followed in turn.",
+      "type": "object",
+      "properties": {
+        "resultId": {
+          "type": "string"
+        },
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultColumn"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Cell"
+            }
+          }
+        },
+        "more": {
+          "description": "There are others that are not here.",
+          "type": "boolean"
+        },
+        "sql": {
+          "description": "The statement that gives all of them, for a tab.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resultId",
+        "table",
+        "columns",
+        "rows",
+        "more",
+        "sql"
       ]
     },
     "SavedFile": {

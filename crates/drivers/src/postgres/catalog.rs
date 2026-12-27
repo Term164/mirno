@@ -336,6 +336,7 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
         let kind = kind(&letter);
         let ordinary = kind == RelationKind::Table;
         tables.push(CatalogTable {
+            has_restricted_columns: false,
             schema: get(row, 1)?,
             name: get(row, 2)?,
             kind,

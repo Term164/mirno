@@ -34,6 +34,7 @@ async fn a_schema_search_says_when_it_does_not_show_everything() {
     let table = h.db(LOCAL).catalog.lock().unwrap()[0].clone();
     *h.db(LOCAL).catalog.lock().unwrap() = (0..40)
         .map(|i| CatalogTable {
+            has_restricted_columns: false,
             name: format!("order_{i:02}"),
             ..table.clone()
         })
@@ -288,6 +289,41 @@ async fn grant_denied_columns_are_hidden_from_definitions_and_denied_in_the_engi
     assert_eq!(error.code, ErrorCode::PermissionDenied);
 }
 
+/// The window needs to know of a restricted column that the database does not list. An agent that
+/// may not see it does not hear that there is one.
+#[tokio::test]
+async fn a_table_does_not_say_that_it_has_a_column_the_agent_cannot_see() {
+    let mut h = Harness::new().await;
+    for table in h.db(PROD).catalog.lock().unwrap().iter_mut() {
+        table
+            .columns
+            .retain(|column| column.name != "recovery_code");
+    }
+    let known = h
+        .req(Request::GetCatalog {
+            connection_id: PROD.into(),
+            refresh: false,
+        })
+        .await;
+    let Response::GetCatalog { catalog } = known.unwrap() else {
+        panic!()
+    };
+    let has = |tables: &[CatalogTable]| {
+        let accounts = tables.iter().find(|table| table.name == "accounts");
+        accounts.unwrap().has_restricted_columns
+    };
+    assert!(has(&catalog.tables));
+
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, describe(PROD, "accounts"));
+    allow(&mut h, &[]).await;
+    let Some(ToolView::Tables { tables, .. }) = call.await.unwrap().unwrap().view else {
+        panic!()
+    };
+    assert!(!has(&tables));
+}
+
 #[tokio::test]
 async fn the_engine_receives_the_grants_tables_and_the_resolved_denied_columns() {
     let mut h = Harness::new().await;
@@ -504,6 +540,7 @@ async fn a_slow_to_stop_engine_keeps_its_permit_until_it_ends() {
 async fn virtual_tables_are_refused_for_agents_but_not_people() {
     let h = Harness::new().await;
     h.db(LOCAL).catalog.lock().unwrap().push(CatalogTable {
+        has_restricted_columns: false,
         schema: "main".into(),
         name: "search_index".into(),
         kind: RelationKind::Virtual,

@@ -6,7 +6,7 @@ use crate::{
     access::Authorization,
     audit::{Audit, AuditKind, Outcome, millis},
     results::ResultMeta,
-    runtime::{Lease, Place},
+    runtime::{Lease, Pin, Place},
     util::{Guard, stamp},
 };
 use mirno_contracts::{
@@ -39,6 +39,8 @@ pub(crate) struct QueryHandle {
     pub done: oneshot::Receiver<QueryDone>,
 }
 
+/// A read to start. One without an `artifact` is for the service itself: the window hears nothing
+/// of it, and the caller takes the rows once it has ended.
 pub(crate) struct Launch {
     pub actor: Actor,
     pub request_id: String,
@@ -47,6 +49,24 @@ pub(crate) struct Launch {
     pub params: Vec<QueryParam>,
     pub artifact: Option<(ArtifactId, u32)>,
     pub thread: Option<ThreadId>,
+    pub budget: QueryBudget,
+}
+
+impl QueryHandle {
+    /// Waits for the end of the query and gives what it returned.
+    pub(crate) async fn finished(self) -> Result<ResultSummary, ServiceError> {
+        let done = self.done.await.map_err(|_| {
+            ServiceError::new(ErrorCode::Internal, "The query stopped unexpectedly.")
+        })?;
+        match done.terminal {
+            Terminal::Finished(summary) => Ok(summary),
+            Terminal::Cancelled { .. } => Err(ServiceError::new(
+                ErrorCode::Cancelled,
+                "The query was stopped.",
+            )),
+            Terminal::Failed(error) => Err(error),
+        }
+    }
 }
 
 /// What the window was told about a running query so far.
@@ -201,8 +221,8 @@ impl Service {
             query_id: id.clone(),
             result_id: ResultId::generate(),
             role: role_of(&launch.actor),
-            budget: self.budget_for(&launch.actor),
-            service_consumes: !matches!(launch.actor, Actor::Person),
+            budget: launch.budget,
+            service_consumes: launch.artifact.is_none() || !matches!(launch.actor, Actor::Person),
             acks,
             cancel,
             launch,
@@ -278,12 +298,19 @@ impl Service {
                 error: error.clone(),
             },
         };
-        self.publish_query(event).await;
+        self.tell(&ctx, event).await;
         if let Some((artifact, _)) = &launch.artifact {
             // The query has ended either way. A tab that cannot be read shows it on the next load.
             let _ = self.reload_artifact(artifact).await;
         }
         let _ = done.send(QueryDone { terminal });
+    }
+
+    /// Tells the window about a query of one of its tabs.
+    async fn tell(&self, ctx: &QueryCtx, event: QueryEvent) {
+        if ctx.launch.artifact.is_some() {
+            self.publish_query(event).await;
+        }
     }
 
     /// Remembers what a finished query returned, in memory and with its tab.
@@ -328,8 +355,12 @@ impl Service {
                 })
             })?;
 
+        let pin = match &launch.artifact {
+            Some((artifact, _)) => Pin::Tab(artifact.clone()),
+            None => Pin::Following,
+        };
         let mut lease = tokio::select! {
-            lease = self.lease(rt, ctx.role, launch.artifact.as_ref().map(|(a, _)| a)) => lease,
+            lease = self.lease(rt, ctx.role, Some(pin)) => lease,
             reason = wait_cancel(cancel) => return Err(cancelled_terminal(reason, true)),
         }
         .map_err(Terminal::Failed)?;
@@ -374,14 +405,17 @@ impl Service {
                     pages: BTreeMap::new(),
                     summary: None,
                 });
-                self.publish_query(QueryEvent::Started {
-                    query_id: ctx.query_id.clone(),
-                    artifact_id: launch.artifact.as_ref().map(|(a, _)| a.clone()),
-                    version: launch.artifact.as_ref().map(|(_, v)| *v),
-                    target: launch.prepared.target.clone(),
-                    columns,
-                    result_id: ctx.result_id.clone(),
-                })
+                self.tell(
+                    ctx,
+                    QueryEvent::Started {
+                        query_id: ctx.query_id.clone(),
+                        artifact_id: launch.artifact.as_ref().map(|(a, _)| a.clone()),
+                        version: launch.artifact.as_ref().map(|(_, v)| *v),
+                        target: launch.prepared.target.clone(),
+                        columns,
+                        result_id: ctx.result_id.clone(),
+                    },
+                )
                 .await;
                 true
             }
@@ -393,12 +427,15 @@ impl Service {
                 ctx.acks.mark_sent();
                 sent.pages += 1;
                 sent.rows = sent.rows.saturating_add(count);
-                self.publish_query(QueryEvent::Batch {
-                    query_id: ctx.query_id.clone(),
-                    sequence,
-                    page_id: format!("{}:{sequence}", ctx.result_id),
-                    rows: count,
-                })
+                self.tell(
+                    ctx,
+                    QueryEvent::Batch {
+                        query_id: ctx.query_id.clone(),
+                        sequence,
+                        page_id: format!("{}:{sequence}", ctx.result_id),
+                        rows: count,
+                    },
+                )
                 .await;
                 if ctx.service_consumes {
                     let _ = ctx.acks.acknowledge(sequence);

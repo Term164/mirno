@@ -52,7 +52,8 @@ function textOf(made: string): string | null {
 const searchable = (table: CatalogTable): CatalogColumn[] =>
   table.columns.filter((column) => !column.restricted && !BINARY_TYPE.test(column.databaseType));
 
-const keyOf = (table: CatalogTable): string[] =>
+/** The columns of the primary key, in its order. */
+export const keyOf = (table: CatalogTable): string[] =>
   table.columns
     .filter((column) => column.primaryKeyPosition !== null)
     .sort((a, b) => (a.primaryKeyPosition ?? 0) - (b.primaryKeyPosition ?? 0))
@@ -70,11 +71,11 @@ function head(dialect: Dialect, table: CatalogTable): string {
 
 /**
  * SQLite masks a restricted column. A server refuses the whole statement, because the account has
- * no right to that column, so there the others are named.
+ * no right to that column, so there the others are named. MySQL leaves it out of the columns.
  */
 function columnsOf(dialect: Dialect, table: CatalogTable): string {
   const open = table.columns.filter((column) => !column.restricted);
-  return dialect === "sqlite" || open.length === table.columns.length || open.length === 0
+  return dialect === "sqlite" || !table.hasRestrictedColumns || open.length === 0
     ? "*"
     : open.map((column) => quoteIdentifier(dialect, column.name)).join(", ");
 }

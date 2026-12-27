@@ -8,7 +8,7 @@ mod run;
 
 pub(crate) use pages::rows_gone;
 pub(crate) use prepare::{Prepared, ReadRequest, denied_columns};
-pub(crate) use run::{Launch, Terminal};
+pub(crate) use run::Launch;
 
 use crate::{
     Service,

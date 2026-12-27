@@ -210,7 +210,7 @@ impl Bench {
     pub async fn editing(&self, result: &ResultId) -> Result<ResultEditing, ServiceError> {
         let result_id = result.clone();
         match self.h.req(Request::GetEditing { result_id }).await? {
-            Response::GetEditing { editing } => Ok(editing),
+            Response::GetEditing { editing, .. } => Ok(editing),
             other => panic!("{other:?}"),
         }
     }

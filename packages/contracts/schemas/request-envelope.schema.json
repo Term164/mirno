@@ -626,6 +626,40 @@
           ]
         },
         {
+          "description": "Reads one row of a result as a whole, or with a `link` the rows it is connected to. The\nservice finds the row by its key in the result it kept, and the link has to be a foreign\nkey of the database.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "followRow"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "row": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "link": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RowLink"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "row"
+          ]
+        },
+        {
           "description": "Saves every kept row as a file. The person names it in a dialog of the host, and no path is taken from here.",
           "type": "object",
           "properties": {
@@ -1160,7 +1194,7 @@
           ]
         },
         {
-          "description": "Whether the cells of a result can be edited, and why not. It runs no query of the person.",
+          "description": "Whether the cells of a result can be edited, and why not, and which table its rows are of.\nIt runs no query of the person.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1885,6 +1919,49 @@
         "sqlite",
         "postgres",
         "mysql"
+      ]
+    },
+    "RowLink": {
+      "description": "A foreign key as seen from one row. `table` has the key in these `columns`, on either side.",
+      "type": "object",
+      "properties": {
+        "side": {
+          "$ref": "#/$defs/LinkSide"
+        },
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pointsAt": {
+          "$ref": "#/$defs/TableRef"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "side",
+        "table",
+        "columns",
+        "pointsAt"
+      ]
+    },
+    "LinkSide": {
+      "description": "Which rows of a foreign key are asked for.",
+      "oneOf": [
+        {
+          "description": "The one that the row points at.",
+          "type": "string",
+          "const": "belongsTo"
+        },
+        {
+          "description": "Those that point at the row.",
+          "type": "string",
+          "const": "pointsHere"
+        }
       ]
     },
     "ExportFormat": {

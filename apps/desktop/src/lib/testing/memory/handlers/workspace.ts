@@ -65,7 +65,7 @@ export const workspaceHandlers = {
     );
     return {
       kind: "getCatalog",
-      catalog: service.tables ? { ...catalog, tables: service.tables } : catalog,
+      catalog: { ...catalog, tables: service.tables },
     };
   },
   getDefinition: (service, request) => {

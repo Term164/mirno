@@ -12,6 +12,7 @@ export {
   type SeriesModel,
 } from "./chart/model";
 export {
+  isMonoColumn,
   displayCell,
   formatBytes,
   formatCount,

@@ -126,6 +126,7 @@ pub fn column(name: &str, ty: &str) -> CatalogColumn {
 
 pub fn default_catalog() -> Vec<CatalogTable> {
     let table = |name: &str, kind: RelationKind, cols: Vec<CatalogColumn>| CatalogTable {
+        has_restricted_columns: false,
         schema: "main".into(),
         name: name.into(),
         kind,

@@ -122,6 +122,11 @@ async function pressInRow(name: string): Promise<void> {
   await press("button", name);
 }
 
+async function followFirstRow(): Promise<void> {
+  await page.getByRole("gridcell").first().click({ button: "right" });
+  await press("menuitem", /^Follow this row/);
+}
+
 /** Opens a row of the Explorer with its arrow, which opens nothing else. */
 async function openRow(name: RegExp): Promise<void> {
   const row = page.getByRole("treeitem", { name }).first().element();
@@ -351,6 +356,26 @@ export const WINDOW_SCENES: Scenes = {
     await openRow(/^Functions/);
     await press("treeitem", /^signups_between/);
     await shows("section[aria-label='Definition'] .code");
+  },
+  "a row and the rows that belong to it": async () => {
+    await openRows();
+    await followFirstRow();
+    await shows("section.left button.found");
+  },
+  "a row that a person came to": async () => {
+    await openWindow("large-database");
+    await showProjectPane();
+    await press("tab", "Explorer");
+    await openRow(/^Area: orders/);
+    await page
+      .getByRole("treeitem", { name: /^order_items/ })
+      .first()
+      .dblClick();
+    await shows("[role='grid'] [role='gridcell']");
+    await followFirstRow();
+    await shows("section.left button.found");
+    document.querySelector<HTMLElement>("section.left button.found")!.click();
+    await shows("section.right button.found");
   },
   "a map of one table": async () => {
     await openExplorer();

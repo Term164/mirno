@@ -46,6 +46,8 @@
     unfinished?: boolean;
     /** The rows are a part of a table. Sorting and filtering then ask for other rows of it. */
     whole?: WholeTable | undefined;
+    /** Shows a row with the rows of other tables that it is connected to. */
+    onFollow?: ((row: number) => void) | undefined;
   }
 
   let {
@@ -59,6 +61,7 @@
     save = undefined,
     unfinished = false,
     whole = undefined,
+    onFollow = undefined,
   }: Props = $props();
 
   const uid = $props.id();
@@ -77,6 +80,9 @@
     },
     get whole() {
       return whole;
+    },
+    get onFollow() {
+      return onFollow;
     },
   });
   g.install();
@@ -131,15 +137,13 @@
     aria-multiselectable="true"
     aria-activedescendant={g.focus ? idOf(g.focus.row, g.focus.col) : undefined}
     aria-describedby="{uid}-help"
-    aria-keyshortcuts={keyShortcuts(editing !== undefined)}
+    aria-keyshortcuts={keyShortcuts(g.abilities)}
     onkeydown={g.onKeyDown}
     oncopy={g.onCopy}
     onfocus={g.onFocusGrid}
   >
     <p id="{uid}-help" class="mirno-sr-only">
-      {formatCount(g.view.count)} rows and {columns.length} columns. {keyHelp(
-        editing !== undefined,
-      )}
+      {formatCount(g.view.count)} rows and {columns.length} columns. {keyHelp(g.abilities)}
     </p>
     <div class="scroller" bind:this={v.scroller} onscroll={g.onScroll}>
       <div

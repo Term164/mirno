@@ -4,8 +4,8 @@ mod catalog;
 mod sessions;
 
 pub(crate) use catalog::Lookup;
-pub(crate) use sessions::Lease;
 use sessions::{Held, Pinned};
+pub(crate) use sessions::{Lease, Pin};
 
 use crate::{
     ConnectionSeed,
@@ -14,9 +14,8 @@ use crate::{
     util::{Guard, internal},
 };
 use mirno_contracts::{
-    AgentReads, ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId,
-    ConnectionStatus, DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, TableRef,
-    Target,
+    AgentReads, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
+    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, TableRef, Target,
 };
 use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use mirno_policy::EnvironmentRules;
@@ -62,7 +61,7 @@ pub(crate) struct ConnRuntime {
     pub state: Mutex<RtState>,
     pub metadata: AsyncMutex<Option<Box<dyn Session>>>,
     pub idle_agents: Mutex<Vec<Held>>,
-    pub consoles: Mutex<HashMap<ArtifactId, Pinned>>,
+    pub consoles: Mutex<HashMap<Pin, Pinned>>,
     pub expected_identity: Mutex<Option<String>>,
 }
 

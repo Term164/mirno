@@ -6,6 +6,7 @@ import type { Catalog } from "./Catalog";
 import type { Connection } from "./Connection";
 import type { ContentStorage } from "./ContentStorage";
 import type { ExplainPlan } from "./ExplainPlan";
+import type { FoundRows } from "./FoundRows";
 import type { Grant } from "./Grant";
 import type { Message } from "./Message";
 import type { ObjectDefinition } from "./ObjectDefinition";
@@ -21,6 +22,7 @@ import type { SavedFile } from "./SavedFile";
 import type { SavedQuery } from "./SavedQuery";
 import type { StatementSpan } from "./StatementSpan";
 import type { SummaryDraft } from "./SummaryDraft";
+import type { TableRef } from "./TableRef";
 import type { Thread } from "./Thread";
 import type { ThreadSummary } from "./ThreadSummary";
 import type { UpdateCheck } from "./UpdateCheck";
@@ -65,6 +67,7 @@ export type Response =
   | { kind: "acknowledgeBatch" }
   | { kind: "getPage"; page: ResultPage }
   | { kind: "getCellValue"; value: string }
+  | { kind: "followRow"; found: FoundRows }
   | { kind: "saveResult"; saved: SavedFile | null }
   | { kind: "explainArtifact"; plan: ExplainPlan }
   | { kind: "listSavedQueries"; savedQueries: Array<SavedQuery> }
@@ -90,7 +93,7 @@ export type Response =
   | { kind: "openReview"; window: boolean }
   | { kind: "listReceipts"; receipts: Array<Receipt> }
   | { kind: "draftChange"; proposal: Proposal }
-  | { kind: "getEditing"; editing: ResultEditing }
+  | { kind: "getEditing"; editing: ResultEditing; rowsOf: TableRef | null }
   | { kind: "draftEdits"; proposal: Proposal }
   | { kind: "draftNewRow"; proposal: Proposal }
   | { kind: "draftDeletion"; proposal: Proposal }

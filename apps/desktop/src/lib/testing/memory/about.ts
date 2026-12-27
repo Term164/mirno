@@ -82,9 +82,7 @@ const areasHeld = (state: MemoryState, areas: readonly TableRef[][]): TableRef[]
     .filter((tables) => tables.length > 0);
 
 const findTable = (state: MemoryState, ref: TableRef) =>
-  (state.tables ?? lumenTables()).find(
-    (t) => t.name === ref.name && (ref.schema === "" || t.schema === ref.schema),
-  );
+  state.tables.find((t) => t.name === ref.name && (ref.schema === "" || t.schema === ref.schema));
 
 function tableOf(state: MemoryState, ref: TableRef) {
   const found = findTable(state, ref);

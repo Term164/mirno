@@ -54,6 +54,7 @@ impl Service {
             params,
             artifact: Some((id.clone(), version)),
             thread: None,
+            budget: self.budget_for(&Actor::Person),
         });
         Ok((handle.query_id, version))
     }

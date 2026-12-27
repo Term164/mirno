@@ -137,7 +137,15 @@ function table(name: string, pointsAt: readonly string[], rows: number): Catalog
       column("name", null, "TEXT"),
       column("created_at", null, "TEXT"),
     ],
-    indexes: [],
+    // An archive that nobody asks has none.
+    indexes: name.endsWith("_archive")
+      ? []
+      : pointsAt.map((other) => ({
+          name: `${name}_${single(other)}`,
+          columns: [`${single(other)}_id`],
+          unique: false,
+        })),
+    hasRestrictedColumns: false,
     foreignKeys: pointsAt.map((other) => ({
       columns: [`${single(other)}_id`],
       referencedTable: other,

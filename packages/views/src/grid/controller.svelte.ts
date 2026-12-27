@@ -7,13 +7,14 @@ import { GridClipboard, type CopyInputs } from "./clipboard";
 import { trackPointer } from "../drag";
 import type { GridEditing } from "./edits.svelte";
 import { GridEditor, type EditorInputs } from "./editor.svelte";
-import { gridCommand, stopsPropagation, type GridCommand } from "./keys";
+import { gridCommand, stopsPropagation, type GridAbilities, type GridCommand } from "./keys";
 import {
   boundsOf,
   buildView,
   isSelected,
   moveFocus,
   sameOrder,
+  viewRow,
   type CellPosition,
   type Selection,
 } from "./model";
@@ -30,6 +31,8 @@ export interface GridInputs {
   readonly editing: GridEditing | undefined;
   /** Present when the rows are a part of a table, and the database sorts and filters it. */
   readonly whole: WholeTable | undefined;
+  /** Shows a row, counted from zero over the whole result, with the rows it is connected to. */
+  readonly onFollow: ((row: number) => void) | undefined;
 }
 
 /** The menu of a cell, with where on the screen it was asked for. */
@@ -97,6 +100,14 @@ export class GridController implements ViewportInputs, CopyInputs, EditorInputs 
 
   get editing(): GridEditing | undefined {
     return this.#inputs.editing;
+  }
+
+  get canFollow(): boolean {
+    return this.#inputs.onFollow !== undefined;
+  }
+
+  get abilities(): GridAbilities {
+    return { editing: this.editing !== undefined, following: this.canFollow };
   }
 
   get rowHeight(): number {
@@ -238,7 +249,7 @@ export class GridController implements ViewportInputs, CopyInputs, EditorInputs 
     if (this.view.count === 0) return;
     const command = gridCommand(event, {
       inspecting: this.inspecting,
-      editing: this.editing !== undefined,
+      ...this.abilities,
       resizeStep: settings.resizeStepPx,
       resizeStepLarge: settings.resizeStepLargePx,
     });
@@ -287,6 +298,9 @@ export class GridController implements ViewportInputs, CopyInputs, EditorInputs 
       case "edit":
         if (!this.selection) this.#select(current, current);
         this.editor.edit(current);
+        break;
+      case "follow":
+        this.follow(current.row);
         break;
       case "menu":
         if (!this.selection) this.#select(current, current);
@@ -357,11 +371,17 @@ export class GridController implements ViewportInputs, CopyInputs, EditorInputs 
     if (cell) this.editor.edit(cell);
   };
 
-  /** The arrow of a cell with a list of values. */
+  /** The arrow of a cell with a list of values, or the one that follows a row. */
   onBodyClick = (event: MouseEvent): void => {
-    if (!(event.target instanceof Element) || !event.target.closest("[data-choose]")) return;
-    if (this.focus) this.editor.edit(this.focus);
+    if (!(event.target instanceof Element)) return;
+    const row = cellOf(event.target, "[data-follow]")?.row;
+    if (row !== undefined) this.follow(row);
+    else if (this.focus && event.target.closest("[data-choose]")) this.editor.edit(this.focus);
   };
+
+  follow(row: number): void {
+    this.#inputs.onFollow?.(viewRow(this.view, row));
+  }
 
   /* ---------- menu and inspector ---------- */
 

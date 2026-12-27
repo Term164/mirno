@@ -18,6 +18,7 @@ import type { QueryId } from "./QueryId";
 import type { QueryParam } from "./QueryParam";
 import type { ReceiptId } from "./ReceiptId";
 import type { ResultId } from "./ResultId";
+import type { RowLink } from "./RowLink";
 import type { SavedQueryId } from "./SavedQueryId";
 import type { Subject } from "./Subject";
 import type { ThreadId } from "./ThreadId";
@@ -67,6 +68,7 @@ export type Request =
   | { kind: "acknowledgeBatch"; queryId: QueryId; sequence: number }
   | { kind: "getPage"; resultId: ResultId; sequence: number }
   | { kind: "getCellValue"; resultId: ResultId; row: number; columnId: string }
+  | { kind: "followRow"; resultId: ResultId; row: number; link: RowLink | null }
   | { kind: "saveResult"; resultId: ResultId; format: ExportFormat }
   | { kind: "explainArtifact"; artifactId: ArtifactId; sql: string; params: Array<QueryParam> }
   | { kind: "listSavedQueries"; projectId: ProjectId }

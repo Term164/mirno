@@ -20,6 +20,14 @@ pub(crate) struct Held {
     used: Instant,
 }
 
+/// What a session of the person is kept for. Reads of the same one wait for each other.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Pin {
+    Tab(ArtifactId),
+    /// The rows a person walks along, which belong to no tab with SQL.
+    Following,
+}
+
 pub(crate) type Pinned = Arc<AsyncMutex<Option<Held>>>;
 
 impl ConnRuntime {
@@ -39,8 +47,8 @@ impl ConnRuntime {
     pub(crate) fn close_unused_consoles(&self, limits: &SessionLimits) {
         let idle = Duration::from_millis(limits.console_idle_ms);
         let mut consoles = self.consoles.guard();
-        let mut waiting: Vec<(Instant, ArtifactId)> = Vec::new();
-        consoles.retain(|artifact, slot| {
+        let mut waiting: Vec<(Instant, Pin)> = Vec::new();
+        consoles.retain(|pin, slot| {
             // Someone works with this slot, or is about to.
             if Arc::strong_count(slot) > 1 {
                 return true;
@@ -54,13 +62,13 @@ impl ConnRuntime {
             if held.used.elapsed() >= idle {
                 return false;
             }
-            waiting.push((held.used, artifact.clone()));
+            waiting.push((held.used, pin.clone()));
             true
         });
         waiting.sort_unstable_by_key(|(used, _)| *used);
         let surplus = waiting.len().saturating_sub(limits.consoles_max);
-        for (_, artifact) in waiting.into_iter().take(surplus) {
-            consoles.remove(&artifact);
+        for (_, pin) in waiting.into_iter().take(surplus) {
+            consoles.remove(&pin);
         }
     }
 }
@@ -201,22 +209,22 @@ impl Service {
     }
 
     /// Checks out a session for a query, with the database behind it verified. Console sessions
-    /// are pinned per artifact; agent sessions come from a pool of clean idle sessions.
+    /// are pinned to what they are for; agent sessions come from a pool of clean idle sessions.
     pub(crate) async fn lease(
         &self,
         rt: &Arc<ConnRuntime>,
         role: SessionRole,
-        pin: Option<&ArtifactId>,
+        pin: Option<Pin>,
     ) -> Result<Lease, ServiceError> {
         if rt.is_retired() {
             return Err(rt.retired_error());
         }
         let (reused, slot) = match (role, pin) {
-            (SessionRole::Console, Some(artifact)) => {
+            (SessionRole::Console, Some(pin)) => {
                 rt.close_unused_consoles(&self.limits.sessions);
                 let slot = {
                     let mut consoles = rt.consoles.guard();
-                    consoles.entry(artifact.clone()).or_default().clone()
+                    consoles.entry(pin).or_default().clone()
                 };
                 let mut guard = slot.lock_owned().await;
                 (guard.take(), Some(guard))

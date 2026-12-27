@@ -1,13 +1,31 @@
-//! Writes values as SQL of the type of their column. What the database makes of them is read back
+//! Writes names, and values as SQL of the type of their column. What the database makes of them is read back
 //! by the review, so nothing here has to be believed.
 
 use crate::engine::EngineRules;
 use chrono::{DateTime, Utc};
-use mirno_contracts::{Cell, ColumnType, Dialect};
-use mirno_policy::text_literal;
+use mirno_contracts::{Cell, ColumnType, Dialect, TableRef};
+use mirno_policy::{quoted_name, text_literal};
 
 const EMPTY: &str = "Write a value, or set it to NULL.";
 const NOT_A_TEXT: &str = "A text cannot hold a null character.";
+
+/// Without the schema of the connection, so a copy also fits a database of another name.
+pub(crate) fn table_name(dialect: Dialect, default_schema: &str, table: &TableRef) -> String {
+    let name = quoted_name(dialect, &table.name);
+    if table.schema == default_schema {
+        name
+    } else {
+        format!("{}.{name}", quoted_name(dialect, &table.schema))
+    }
+}
+
+/// `"a" = 1 AND "b" = 2`
+pub(crate) fn is_row<'a>(parts: impl Iterator<Item = (&'a String, &'a String)>) -> String {
+    let parts: Vec<String> = parts
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect();
+    parts.join(" AND ")
+}
 
 /// Digits with an optional sign, and with a fraction and an exponent where they are allowed.
 fn is_number(text: &str, fraction: bool, exponent: bool) -> bool {
@@ -40,7 +58,7 @@ fn without_zone(text: &str) -> String {
 }
 
 /// The key of a row as the result shows it. `None` when that does not name the row for certain.
-pub(super) fn key(dialect: Dialect, cell: &Cell) -> Option<String> {
+pub(crate) fn key(dialect: Dialect, cell: &Cell) -> Option<String> {
     let engine = EngineRules::of(dialect);
     match cell {
         Cell::Int { v } => Some(v.clone()),
@@ -90,7 +108,7 @@ fn kind_of(declared: ColumnType, now: &Cell, text: &str) -> ColumnType {
 ///
 /// # Errors
 /// Says what to write instead, in a sentence without the text.
-pub(super) fn value(
+pub(crate) fn value(
     dialect: Dialect,
     declared: ColumnType,
     now: &Cell,

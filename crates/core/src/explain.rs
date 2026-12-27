@@ -6,6 +6,7 @@ use crate::{
     query::{
         CancelReason, Prepared, Recheck, Registered, StopWhenDropped, at, role_of, wait_cancel,
     },
+    runtime::Pin,
     util::broken_off,
 };
 use mirno_contracts::{
@@ -153,7 +154,7 @@ impl Service {
                 Recheck::Outdated => changed_before(),
                 Recheck::Refused(error) => error,
             })?;
-        let mut lease = self.lease(rt, role, tab).await?;
+        let mut lease = self.lease(rt, role, tab.cloned().map(Pin::Tab)).await?;
         let timeout = Duration::from_millis(self.budget_for(actor).timeout_ms);
         let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
         let request = ExplainRequest {

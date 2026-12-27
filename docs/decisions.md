@@ -120,6 +120,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: A name such as `localhost` often has an IPv6 and an IPv4 address, and the server listens on one of them. (2026-12-25)
 - Streams to one server share one SSH login, and a cancel uses the login that is open.
   Why: A second login took as long as the first, so a cancel came late, and some hosts allow only a few at once. (2026-12-25)
+- A table of the index says that it has a restricted column, also when the database does not list that column. Statements that Mirno writes then name the columns they read. An agent does not hear of a column it cannot see.
+  Why: MySQL leaves a column out of the list when the account has no right to it. Mirno took the list for complete, asked for every column, and the server refused the whole statement. (2026-12-27)
 
 ## Changing data
 
@@ -529,6 +531,14 @@ How it works is in [Changing data](changes.md).
   Why: Beside the conversation, five of 16 areas were in sight, and the tables of an area opened at 64%, too small to read. (2026-12-27)
 - The Explorer of a database with areas lists its tables by area, under the same names as the map. One button goes back to the list by name, and Mirno remembers it. The filter finds an area by its name.
   Why: 16 rows can be read and 300 cannot. A name is worth giving when it helps each time a table is looked for. (2026-12-27)
+- A row can be followed from the grid: the arrow beside its number, the menu of a cell, or Alt+Enter. It opens as a card, with the rows that point at it on the left and the rows it belongs to on the right. A click goes on to one of those, and the way there stays above the card.
+  Why: The map shows how tables connect. A person with a question about one customer wants the rows, without writing a join. (2026-12-27)
+- To follow a row, the window sends only a result, the place of the row in it and a foreign key. The service takes the values from the rows it kept, writes the statement and runs it as a read of the person, with its own small limits.
+  Why: There is no second path to a session, and no value makes a detour through the window. (2026-12-27)
+- Rows that point here are read at once only where an index helps or the table is small, and for a limited number of tables. The others have a **Look** button and the reason.
+  Why: One click must not start a slow read of a large table on a production server. (2026-12-27)
+- A foreign key on a restricted column is not followed.
+  Why: Looking for its value would say what it is. (2026-12-27)
 
 ## The website
 

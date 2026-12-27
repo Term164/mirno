@@ -963,6 +963,65 @@ async fn edit_flow(rig: &mut Rig, admin: &mut Admin, connection: &Connection) {
     assert_eq!(row(admin).await, before);
 }
 
+/// Walks from an event to its account and to the events of that. The account of Mirno has no right
+/// to one column there, so a statement for all of them would be refused.
+async fn follow_flow(rig: &mut Rig, connection: &Connection) {
+    let schema = match connection.dialect {
+        Dialect::Mysql => connection.database.clone(),
+        _ => "core".to_owned(),
+    };
+    let named = |name: &str| TableRef {
+        schema: schema.clone(),
+        name: name.into(),
+    };
+    let from = connection.dialect;
+    let events = if from == Dialect::Mysql {
+        "events"
+    } else {
+        "core.events"
+    };
+    let sql = format!("SELECT kind, id, account_id FROM {events} ORDER BY id LIMIT 1");
+    let read = rig.read(&connection.id, &sql).await.unwrap();
+    let follow = async |result_id: &ResultId, link| {
+        let request = Request::FollowRow {
+            result_id: result_id.clone(),
+            row: 0,
+            link,
+        };
+        match rig.ask(request).await {
+            Ok(Response::FollowRow { found }) => found,
+            other => panic!("{other:?}"),
+        }
+    };
+    let link = |side| RowLink {
+        side,
+        table: named("events"),
+        columns: vec!["account_id".into()],
+        points_at: named("accounts"),
+    };
+    let event = follow(&read.result_id, None).await;
+    assert_eq!((event.rows.len(), event.more), (1, false));
+    assert!(event.columns.iter().any(|column| column.name == "payload"));
+
+    let account = follow(&event.result_id, Some(link(LinkSide::BelongsTo))).await;
+    assert_eq!(
+        (account.table.clone(), account.rows.len()),
+        (named("accounts"), 1)
+    );
+    let columns: Vec<_> = account.columns.iter().map(|c| c.name.as_str()).collect();
+    assert!(columns.contains(&"email") && !columns.contains(&"recovery_code"));
+
+    let events = follow(&account.result_id, Some(link(LinkSide::PointsHere))).await;
+    assert_eq!(events.table, named("events"));
+    let own = &account.rows[0][columns.iter().position(|name| *name == "id").unwrap()];
+    let held = events
+        .columns
+        .iter()
+        .position(|c| c.name == "account_id")
+        .unwrap();
+    assert!(!events.rows.is_empty() && events.rows.iter().all(|row| row[held] == *own));
+}
+
 async fn change_flow(rig: &mut Rig, admin: &mut Admin, dialect: Dialect, writer: &str) {
     let reader = rig.reader();
     let planned = &mirno_contracts::defaults().setup.script_change_user;
@@ -1006,6 +1065,7 @@ async fn change_flow(rig: &mut Rig, admin: &mut Admin, dialect: Dialect, writer:
     assert_eq!(report.agent_access, AgentAccess::Allowed);
     let connection = rig.save_with(draft, secrets(&password)).await;
 
+    follow_flow(rig, &connection).await;
     let before = row(admin).await;
     if dialect == Dialect::Mysql {
         let refused = rig.draft_change(&connection, CHANGE_ACCOUNT).await;
@@ -1026,11 +1086,14 @@ async fn change_flow(rig: &mut Rig, admin: &mut Admin, dialect: Dialect, writer:
             .unwrap();
         let Response::GetEditing {
             editing: ResultEditing::ReadOnly { reason },
+            rows_of,
         } = editing
         else {
             panic!("{editing:?}")
         };
         assert!(reason.contains("restricted column"), "{reason}");
+        // Its rows can be followed all the same.
+        assert_eq!(rows_of.unwrap().name, "accounts");
     }
     let proposal = rig.draft_change(&connection, change(dialect)).await;
     let receipt = rig.apply(&proposal).await;

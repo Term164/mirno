@@ -22,7 +22,8 @@ import {
   type Target,
   type ThreadSummary,
 } from "@mirno/contracts";
-import { lumenConnections, noCapabilitiesYet } from "../lumen";
+import { lumenConnections, lumenTables, noCapabilitiesYet } from "../lumen";
+import type { FoundResult, Wanted } from "./follow";
 import { Failure, notFound } from "./failure";
 
 /** The version this service says it has. */
@@ -106,7 +107,13 @@ export class MemoryState {
   receipts: Receipt[];
   clients: PairedClient[];
   readonly results = new Map<string, Cell[][][]>();
-  readonly tables: CatalogTable[] | null;
+  /** Results of rows that a person followed. No tab has them. */
+  readonly found = new Map<string, FoundResult>();
+  /** The statements that following a row gave, and which rows each is for. */
+  readonly statements = new Map<string, Wanted>();
+  readonly tables: CatalogTable[];
+  /** Whether the tables are not those of Lumen. */
+  readonly ownTables: boolean;
   /** What a person calls the areas of the map of each connection. */
   readonly areaNames = new Map<string, AreaName[]>();
   /** Requests received, for assertions. */
@@ -120,7 +127,8 @@ export class MemoryState {
       this.newestRelease = seed.newestRelease;
     }
     this.projects = seed.projects;
-    this.tables = seed.tables ?? null;
+    this.tables = seed.tables ?? lumenTables();
+    this.ownTables = seed.tables !== undefined;
     this.connections = seed.connections;
     this.providers = seed.providers;
     this.foundPrograms = new Map(seed.providers.map((p) => [p.id, p.program?.path ?? null]));

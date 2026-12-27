@@ -86,6 +86,7 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             (Vec::new(), Vec::new())
         };
         tables.push(CatalogTable {
+            has_restricted_columns: false,
             schema: SCHEMA.to_owned(),
             approximate_rows: counts.get(&object.name).copied(),
             triggers: triggers.remove(&object.name).unwrap_or_default(),

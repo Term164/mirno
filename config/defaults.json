@@ -23,6 +23,7 @@
   "limits": {
     "agent": { "timeoutMs": 10000, "maxRows": 1000, "maxBytes": 5242880 },
     "manual": { "timeoutMs": 60000, "maxRows": 50000, "maxBytes": 33554432 },
+    "follow": { "timeoutMs": 5000, "maxRows": 5, "maxBytes": 1048576 },
     "metadata": { "timeoutMs": 15000 },
     "shutdown": { "workMs": 4000, "totalMs": 5000 },
     "dialogs": {
@@ -353,6 +354,25 @@
         "smallest": 0.86
       }
     }
+  },
+  "row": {
+    "stepsMax": 12,
+    "tablesRead": 12,
+    "smallTableRows": 10000,
+    "previewValues": 2,
+    "valueMaxChars": 280,
+    "nameColumns": [
+      "name",
+      "display_name",
+      "full_name",
+      "title",
+      "label",
+      "subject",
+      "email",
+      "username",
+      "slug",
+      "code"
+    ]
   },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
   "grid": {

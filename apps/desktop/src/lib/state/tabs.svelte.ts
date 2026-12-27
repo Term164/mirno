@@ -14,7 +14,10 @@ import type {
   ResultView,
   ServiceError,
 } from "@mirno/contracts";
+import { defaults } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
+import type { RowStep } from "../follow/step.svelte";
+import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
 import { sameStatement } from "../sql";
 import { parametersAt, writeAt, type LocatedStatement } from "../statements";
@@ -574,6 +577,73 @@ export class MapTab implements TabBase {
   }
 }
 
+/** One row of a table and the rows it is connected to, with the way a person came along. */
+export class RowTab implements TabBase {
+  readonly kind = "row" as const;
+  readonly typeLabel = "Row";
+  readonly renamable = false as const;
+  readonly busy = false;
+  unseen = false;
+  readonly artifactId = null;
+  readonly id: string;
+  readonly connectionId: ConnectionId;
+  /** The rows on the way, the one in the middle at the end. */
+  steps = $state.raw<readonly RowStep[]>([]);
+  /** Asked for when another row comes to the middle. */
+  readonly focus = new FocusSignal();
+
+  constructor(connectionId: ConnectionId) {
+    this.id = `row:${connectionId}`;
+    this.connectionId = connectionId;
+  }
+
+  get here(): RowStep | null {
+    return this.steps.at(-1) ?? null;
+  }
+
+  /** Starts a new way at this row. */
+  start(step: RowStep): void {
+    this.steps = [step];
+    this.focus.request();
+  }
+
+  /** Goes on to a row. The first steps of a long way are let go. */
+  go(step: RowStep): void {
+    this.steps = [...this.steps, step].slice(-defaults.row.stepsMax);
+    this.focus.request();
+  }
+
+  backTo(at: number): void {
+    this.steps = this.steps.slice(0, at + 1);
+    this.focus.request();
+  }
+
+  label(): string {
+    const { here } = this;
+    return here ? `${here.table.name} ${here.label.key}`.trim() : "Row";
+  }
+
+  askInFront(): null {
+    return null;
+  }
+
+  connectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
+  promptConnectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
+  connectionRemoved(gone: Connection): TabFate {
+    return gone.id === this.connectionId ? "close" : "unaffected";
+  }
+
+  async requestClose(): Promise<CloseOutcome> {
+    return "closed";
+  }
+}
+
 export class ProposalTab implements TabBase {
   readonly kind = "proposal" as const;
   readonly typeLabel = "Change proposal";
@@ -620,7 +690,7 @@ export class ProposalTab implements TabBase {
   }
 }
 
-export type Tab = QueryTab | SchemaTab | MapTab | ProposalTab;
+export type Tab = QueryTab | SchemaTab | MapTab | RowTab | ProposalTab;
 
 /** Open tabs and which one is in front. None is while the conversation has the window. */
 export class TabSet {

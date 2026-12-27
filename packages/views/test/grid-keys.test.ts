@@ -168,11 +168,25 @@ describe("grid wording and widths", () => {
   });
 });
 
+describe("following a row", () => {
+  const enter = press("Enter", { altKey: true });
+
+  it("takes Alt and Enter, where the rows lead somewhere", () => {
+    expect(gridCommand(enter, { ...context, following: true })).toEqual({ kind: "follow" });
+    expect(gridCommand(enter, context)).toEqual({ kind: "inspect" });
+    expect(keyHelp({ ...READS, following: true })).toMatch(/Alt with Enter/);
+    expect(keyHelp(READS)).not.toMatch(/Alt with Enter/);
+  });
+});
+
+/** A grid that only reads. */
+const READS = { editing: false, following: false };
+
 describe("the key help", () => {
   it("lists only shortcuts that do something, and F2 only for a grid that can be edited", () => {
-    for (const editing of [false, true]) {
+    for (const can of [READS, { editing: true, following: true }]) {
       // Control+C is the browser's copy event, which the grid answers itself.
-      for (const shortcut of keyShortcuts(editing)
+      for (const shortcut of keyShortcuts(can)
         .split(" ")
         .filter((s) => s !== "Control+C")) {
         const parts = shortcut.split("+");
@@ -183,12 +197,12 @@ describe("the key help", () => {
           shiftKey: parts.includes("Shift"),
           code: key.length === 1 ? `Key${key}` : key,
         });
-        expect(gridCommand(input, { ...context, editing }), shortcut).not.toBeNull();
+        expect(gridCommand(input, { ...context, ...can }), shortcut).not.toBeNull();
       }
     }
-    expect(keyShortcuts(false)).not.toContain(EDIT_KEY);
-    expect(keyShortcuts(true).split(" ")).toContain(EDIT_KEY);
-    expect(keyHelp(false)).not.toContain(EDIT_KEY);
-    expect(keyHelp(true)).toContain(`${EDIT_KEY} edits the value.`);
+    expect(keyShortcuts(READS)).not.toContain(EDIT_KEY);
+    expect(keyShortcuts({ ...READS, editing: true }).split(" ")).toContain(EDIT_KEY);
+    expect(keyHelp(READS)).not.toContain(EDIT_KEY);
+    expect(keyHelp({ ...READS, editing: true })).toContain(`${EDIT_KEY} edits the value.`);
   });
 });

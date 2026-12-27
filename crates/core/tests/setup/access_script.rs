@@ -6,6 +6,7 @@ use mirno_contracts::*;
 
 fn catalog_table(name: &str, kind: RelationKind, columns: &[(&str, bool)]) -> CatalogTable {
     CatalogTable {
+        has_restricted_columns: false,
         schema: "public".into(),
         name: name.into(),
         kind,
@@ -68,6 +69,7 @@ async fn the_postgres_script_quotes_hostile_names_and_leaves_out_restricted_colu
         .iter()
         .cloned()
         .map(|t| CatalogTable {
+            has_restricted_columns: false,
             schema: "pub\"lic".into(),
             ..t
         })
@@ -149,6 +151,7 @@ async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
         catalog_table("open", RelationKind::Table, &[("a", false)]),
     ]
     .map(|table| CatalogTable {
+        has_restricted_columns: false,
         schema: "ap_p%".into(),
         ..table
     })

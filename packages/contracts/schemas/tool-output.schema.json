@@ -260,6 +260,11 @@
             "$ref": "#/$defs/CatalogColumn"
           }
         },
+        "hasRestrictedColumns": {
+          "description": "Also true when the database leaves the column out of `columns`, because the account has\nno right to it. Then only a statement that names its columns can be read.",
+          "type": "boolean",
+          "default": false
+        },
         "indexes": {
           "type": "array",
           "items": {

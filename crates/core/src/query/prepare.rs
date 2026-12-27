@@ -225,6 +225,7 @@ mod tests {
 
     fn known(schema: &str, name: &str) -> CatalogTable {
         CatalogTable {
+            has_restricted_columns: false,
             schema: schema.to_owned(),
             name: name.to_owned(),
             kind: RelationKind::Table,

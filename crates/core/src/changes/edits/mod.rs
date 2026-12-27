@@ -6,7 +6,6 @@
 //! statement like one a person types, so everything after it is the same.
 
 mod source;
-mod spell;
 mod statement;
 
 use super::allowed::rows_stay;
@@ -15,11 +14,12 @@ use crate::{
     query::rows_gone,
     results::ResultMeta,
     runtime::ConnRuntime,
+    spell,
     util::{invalid, plain_name},
 };
 use mirno_contracts::{
     Actor, Cell, CellEdit, ColumnEditing, ColumnType, Dialect, ErrorCode, NewValue, Proposal,
-    RelationKind, ResultEditing, ResultId, RowEditing, ServiceError,
+    ResultEditing, ResultId, RowEditing, ServiceError,
 };
 use source::{Placed, Source};
 use statement::{EditedRow, Spelled, Writing};
@@ -81,57 +81,24 @@ impl Service {
         meta: &ResultMeta,
         looks: &[bool],
     ) -> Result<Traced, ServiceError> {
-        if rt.revision() != meta.target.revision {
-            return Ok(Err(format!(
-                "{} was reconfigured after these rows were read.",
-                rt.name()
-            )));
-        }
         let capabilities = rt.view().capabilities;
         if let Some(reason) = capabilities.transactional_writes.reason() {
             return Ok(Err(reason.to_owned()));
         }
-        let origin = match mirno_policy::row_origin(rt.seed.dialect, &meta.sql) {
+        let origin = match self.origin_of(rt, meta, looks).await? {
             Ok(origin) => origin,
-            Err(reason) => return Ok(Err(reason.to_owned())),
+            Err(reason) => return Ok(Err(reason)),
         };
-        let name = plain_name(&origin.table.name);
         let engine = rt.engine();
-        if !engine.changes_restricted_tables && rt.restricted.has_table(&origin.table.name) {
+        let name = &origin.table.name;
+        if !engine.changes_restricted_tables && rt.restricted.has_table(name) {
             return Ok(Err(format!(
-                "{name} has a restricted column. On {}, Mirno does not change such a table.",
+                "{} has a restricted column. On {}, Mirno does not change such a table.",
+                plain_name(name),
                 engine.name
             )));
         }
-        let mut reason = format!("Mirno does not find a table {name} in this database.");
-        for &refresh in looks {
-            let catalog = self.catalog(rt, refresh).await?;
-            let schema = if origin.table.schema.is_empty() {
-                rt.default_schema()
-            } else {
-                origin.table.schema.clone()
-            };
-            let mut found = catalog.tables.iter().filter(|table| {
-                rt.same_name(&table.name, &origin.table.name)
-                    && rt.same_name(&table.schema, &schema)
-            });
-            let (Some(table), None) = (found.next(), found.next()) else {
-                continue;
-            };
-            if table.kind != RelationKind::Table {
-                return Ok(Err(format!(
-                    "{name} is not an ordinary table, so its rows cannot be edited."
-                )));
-            }
-            let same_name = |a: &str, b: &str| rt.same_name(a, b);
-            if let Some(places) = source::places(&origin, table, &meta.columns, same_name) {
-                return Ok(Source::new(table, &places));
-            }
-            reason = format!(
-                "The columns of these rows do not match the table {name}, so Mirno cannot tell what an edit would change."
-            );
-        }
-        Ok(Err(reason))
+        Ok(Source::new(&origin, &meta.columns))
     }
 
     /// The table behind a result, read again. The key may have changed since the rows were read,

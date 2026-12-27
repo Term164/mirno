@@ -1,11 +1,11 @@
 use crate::{
     AccessRequest, AccessRequestId, AgentEvent, AreaName, Artifact, ArtifactId, Catalog,
     CatalogTable, CellEdit, ChartSpec, ClientId, Connection, ConnectionId, DefinedObject, Dialect,
-    ErrorCode, ExplainPlan, ExportFormat, Grant, GrantId, HelpPlace, MenuAction, Message, NewValue,
-    ObjectDefinition, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent,
-    QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId, ResultPage, SavedFile,
-    SavedQuery, SavedQueryId, ServiceError, StatementSpan, Subject, SummaryDraft, TableRef, Thread,
-    ThreadId, ThreadSummary, UpdateCheck, ViewTicket, contract,
+    ErrorCode, ExplainPlan, ExportFormat, FoundRows, Grant, GrantId, HelpPlace, MenuAction,
+    Message, NewValue, ObjectDefinition, PairedClient, Project, ProjectId, Proposal, ProposalId,
+    Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId,
+    ResultPage, RowLink, SavedFile, SavedQuery, SavedQueryId, ServiceError, StatementSpan, Subject,
+    SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary, UpdateCheck, ViewTicket, contract,
 };
 
 contract! {
@@ -63,6 +63,10 @@ contract! {
         GetPage { result_id: ResultId, sequence: u32 },
         /// The whole text of a cell that is cut in its page. `row` counts over the whole result.
         GetCellValue { result_id: ResultId, row: u32, column_id: String },
+        /// Reads one row of a result as a whole, or with a `link` the rows it is connected to. The
+        /// service finds the row by its key in the result it kept, and the link has to be a foreign
+        /// key of the database.
+        FollowRow { result_id: ResultId, row: u32, link: Option<RowLink> },
         /// Saves every kept row as a file. The person names it in a dialog of the host, and no path is taken from here.
         SaveResult { result_id: ResultId, format: ExportFormat },
         ExplainArtifact { artifact_id: ArtifactId, sql: String, params: Vec<QueryParam> },
@@ -108,7 +112,8 @@ contract! {
         ListReceipts { project_id: ProjectId },
         /// Keeps a change that a person wrote, as a draft. Nothing runs.
         DraftChange { connection_id: ConnectionId, title: String, sql: String },
-        /// Whether the cells of a result can be edited, and why not. It runs no query of the person.
+        /// Whether the cells of a result can be edited, and why not, and which table its rows are of.
+        /// It runs no query of the person.
         GetEditing { result_id: ResultId },
         /// Keeps edited cells of a result as a draft of one change. The service finds the rows by
         /// their keys in the result it kept, and nothing runs.
@@ -194,6 +199,7 @@ contract! {
         AcknowledgeBatch,
         GetPage { page: ResultPage },
         GetCellValue { value: String },
+        FollowRow { found: FoundRows },
         /// `None` when the person closed the dialog.
         SaveResult { saved: Option<SavedFile> },
         ExplainArtifact { plan: ExplainPlan },
@@ -227,7 +233,9 @@ contract! {
         OpenReview { window: bool },
         ListReceipts { receipts: Vec<Receipt> },
         DraftChange { proposal: Proposal },
-        GetEditing { editing: ResultEditing },
+        /// `rows_of` is the table when each row is one of it that can be found again by its key. It is
+        /// also there for rows that cannot be edited.
+        GetEditing { editing: ResultEditing, rows_of: Option<TableRef> },
         DraftEdits { proposal: Proposal },
         DraftNewRow { proposal: Proposal },
         DraftDeletion { proposal: Proposal },

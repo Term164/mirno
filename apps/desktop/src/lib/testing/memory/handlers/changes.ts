@@ -2,6 +2,7 @@ import type { Proposal, Receipt } from "@mirno/contracts";
 import { analyze } from "../analyze";
 import { changeOf, deletionOf, editingOf, newRowOf } from "../edits";
 import { Failure, notFound, sleep } from "../failure";
+import { rowsOf } from "../follow";
 import type { MemoryService } from "../../memory-transport";
 import type { Handlers } from "./types";
 
@@ -73,6 +74,7 @@ export const changeHandlers = {
   getEditing: (service, request) => ({
     kind: "getEditing",
     editing: editingOf(service, request.resultId),
+    rowsOf: rowsOf(service, request.resultId),
   }),
   draftEdits: (service, request) => {
     const { connection, title, intent, sql } = changeOf(service, request.resultId, request.edits);

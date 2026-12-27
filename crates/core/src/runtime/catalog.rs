@@ -170,6 +170,7 @@ impl Service {
         mut tables: Vec<CatalogTable>,
     ) -> Vec<CatalogTable> {
         for table in &mut tables {
+            table.has_restricted_columns = rt.restricted.has_table(&table.name);
             for column in &mut table.columns {
                 column.restricted = rt.restricted.contains(&table.name, &column.name);
             }

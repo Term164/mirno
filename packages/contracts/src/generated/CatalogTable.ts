@@ -10,6 +10,11 @@ export type CatalogTable = {
   name: string;
   kind: RelationKind;
   columns: Array<CatalogColumn>;
+  /**
+   * Also true when the database leaves the column out of `columns`, because the account has
+   * no right to it. Then only a statement that names its columns can be read.
+   */
+  hasRestrictedColumns: boolean;
   indexes: Array<CatalogIndex>;
   foreignKeys: Array<CatalogForeignKey>;
   triggers: Array<string>;

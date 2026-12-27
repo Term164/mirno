@@ -12,13 +12,12 @@ import {
   type RowEditing,
 } from "@mirno/contracts";
 import { quoteIdentifier } from "@mirno/views/plain";
-import { lumenTables } from "../lumen";
 import { Failure } from "./failure";
 import type { MemoryState } from "./state";
 
 const invalid = (message: string) => new Failure({ code: "INVALID_REQUEST", message });
 
-const rowsGone = () =>
+export const rowsGone = () =>
   new Failure({
     code: "RESULT_EXPIRED",
     message: "Those rows are no longer kept in memory. Run the query again to see them.",
@@ -65,9 +64,18 @@ const choicesOf = (type: ColumnType, column: CatalogColumn | undefined): string[
   type === "bool" ? ["true", "false"] : (column?.choices ?? []);
 
 /** Knows a query of one table by its text. The real service takes the statement apart. */
-function tableOf(sql: string): string | null {
-  return /\bjoin\b/i.test(sql) ? null : (/\bfrom\s+(?:"?core"?\.)?"?(\w+)/i.exec(sql)?.[1] ?? null);
+export function tableOf(state: MemoryState, sql: string): CatalogTable | null {
+  const name = nameIn(sql);
+  return state.tables.find((table) => table.name === name) ?? null;
 }
+
+const nameIn = (sql: string): string | null =>
+  /\bjoin\b/i.test(sql) ? null : (/\bfrom\s+(?:"?\w+"?\.)?"?(\w+)/i.exec(sql)?.[1] ?? null);
+
+export const primaryKeyOf = (table: CatalogTable): CatalogColumn[] =>
+  table.columns
+    .filter((column) => column.primaryKeyPosition !== null)
+    .sort((a, b) => (a.primaryKeyPosition ?? 0) - (b.primaryKeyPosition ?? 0));
 
 /** Rows are added and deleted only on Local, and only in a table without a restricted column. */
 function rowEditing(connection: Connection, table: CatalogTable): RowEditing {
@@ -98,12 +106,12 @@ export function editingOf(state: MemoryState, resultId: string): ResultEditing {
   const readOnly = (reason: string): ResultEditing => ({ kind: "readOnly", reason });
   const { transactionalWrites } = connection.capabilities;
   if (transactionalWrites.kind === "disabled") return readOnly(transactionalWrites.reason);
-  const name = tableOf(version.sql);
+  const name = nameIn(version.sql);
   if (name === null) return readOnly("These rows do not come from a table.");
-  const table = lumenTables().find((t) => t.name === name);
+  const table = tableOf(state, version.sql);
   if (!table) return readOnly("Mirno cannot tell which table row each of these rows is.");
   const columns = version.result?.columns ?? [];
-  const key = table.columns.filter((c) => c.primaryKeyPosition !== null);
+  const key = primaryKeyOf(table);
   if (key.length === 0)
     return readOnly(`${name} has no primary key, so its rows cannot be told apart.`);
   const missing = key.filter((k) => !columns.some((c) => c.name === k.name));
@@ -139,7 +147,7 @@ const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 const NOT_NULL = "This column does not take NULL.";
 
 /** What stands for a value of this type in a statement. */
-function spelled(type: ColumnType | undefined, value: string): string {
+export function spelled(type: ColumnType | undefined, value: string): string {
   if (type === undefined || type === "text") return literal(value);
   const typed = value.trim();
   if (typed === "") throw new Error("Write a value, or set it to NULL.");
@@ -189,10 +197,11 @@ function changeable(state: MemoryState, resultId: string) {
   const { version, connection, pages } = shownBy(state, resultId);
   const columns = version.result?.columns ?? [];
   const quoted = (text: string) => quoteIdentifier(connection.dialect, text);
-  const table = lumenTables().find((t) => t.name === editing.table.name);
-  const key = (table?.columns ?? [])
-    .filter((column) => column.primaryKeyPosition !== null)
-    .map(({ name }) => ({ name, at: columns.findIndex((shown) => shown.name === name) }));
+  const table = state.tables.find((t) => t.name === editing.table.name);
+  const key = (table ? primaryKeyOf(table) : []).map(({ name }) => ({
+    name,
+    at: columns.findIndex((shown) => shown.name === name),
+  }));
   const stored = pages.flat();
   const keyOf = (index: number): string[] => {
     const cells = stored[index];

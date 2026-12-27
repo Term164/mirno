@@ -650,6 +650,7 @@ async fn a_request_for_more_tables_than_the_dialog_can_show_is_refused_without_a
     let events = h.db(PROD).catalog.lock().unwrap()[0].clone();
     *h.db(PROD).catalog.lock().unwrap() = (0..=most)
         .map(|i| CatalogTable {
+            has_restricted_columns: false,
             name: format!("t{i}"),
             ..events.clone()
         })

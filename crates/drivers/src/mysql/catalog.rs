@@ -131,6 +131,7 @@ fn table_entries(rows: &[Row], database: &str) -> BTreeMap<String, CatalogTable>
         tables.insert(
             name.clone(),
             CatalogTable {
+                has_restricted_columns: false,
                 schema: database.to_owned(),
                 name,
                 kind: if view {

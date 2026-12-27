@@ -127,6 +127,7 @@ fn column(name: &str, database_type: &str, key: bool) -> CatalogColumn {
 
 fn table(name: &str, columns: Vec<CatalogColumn>) -> CatalogTable {
     CatalogTable {
+        has_restricted_columns: false,
         schema: "main".to_owned(),
         name: name.to_owned(),
         kind: RelationKind::Table,

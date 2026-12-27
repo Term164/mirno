@@ -293,6 +293,8 @@ pub struct AreaNameLimits {
 pub struct Limits {
     pub agent: QueryBudget,
     pub manual: QueryBudget,
+    /// One read of a row that a person follows, or of the rows connected to it.
+    pub follow: QueryBudget,
     pub metadata: MetadataBudget,
     pub shutdown: ShutdownBudget,
     pub dialogs: DialogLimits,

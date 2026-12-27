@@ -229,6 +229,7 @@ async fn mysql_accounts_may_sign_in_from_where_the_login_does() {
     *shop.db.catalog.lock().unwrap() = tables
         .into_iter()
         .map(|t| CatalogTable {
+            has_restricted_columns: false,
             schema: "app".into(),
             ..t
         })

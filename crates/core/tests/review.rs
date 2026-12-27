@@ -87,6 +87,7 @@ async fn a_tab_opens_only_for_the_actor_that_created_it() {
 async fn hostile_database_text_cannot_close_the_untrusted_block() {
     let h = Harness::new().await;
     h.db(LOCAL).catalog.lock().unwrap().push(CatalogTable {
+        has_restricted_columns: false,
         schema: "main".into(),
         name: "notes".into(),
         kind: RelationKind::Table,

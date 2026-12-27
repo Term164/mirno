@@ -32,6 +32,9 @@ pub(crate) struct EngineRules {
     pub times_without_zone: bool,
     /// Mirno changes a table that has a restricted column.
     pub changes_restricted_tables: bool,
+    /// A statement may name a restricted column, and its values come masked. Elsewhere the account
+    /// has no right to it, and the whole statement is refused.
+    pub masks_restricted_columns: bool,
     /// A right on every table also covers the ones that are created later.
     pub grants_cover_new_tables: bool,
 }
@@ -47,6 +50,7 @@ impl EngineRules {
                 keeps_every_digit: false,
                 floats_as_text: false,
                 times_without_zone: false,
+                masks_restricted_columns: true,
                 changes_restricted_tables: true,
                 grants_cover_new_tables: false,
             },
@@ -58,6 +62,7 @@ impl EngineRules {
                 keeps_every_digit: true,
                 floats_as_text: true,
                 times_without_zone: false,
+                masks_restricted_columns: false,
                 changes_restricted_tables: true,
                 grants_cover_new_tables: false,
             },
@@ -69,6 +74,7 @@ impl EngineRules {
                 keeps_every_digit: true,
                 floats_as_text: false,
                 times_without_zone: true,
+                masks_restricted_columns: false,
                 changes_restricted_tables: false,
                 grants_cover_new_tables: true,
             },

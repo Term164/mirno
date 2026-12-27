@@ -185,6 +185,7 @@ pub fn add_server(h: &Harness, key: &str) -> std::sync::Arc<FakeDb> {
         .iter()
         .cloned()
         .map(|t| CatalogTable {
+            has_restricted_columns: false,
             schema: "public".into(),
             ..t
         })

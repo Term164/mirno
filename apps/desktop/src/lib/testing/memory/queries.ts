@@ -16,12 +16,13 @@ import {
   activitySample,
   eventsDataset,
   ledgerDataset,
-  lumenTables,
   signupDataset,
   type Dataset,
 } from "../lumen";
 import { readLook, type TableLook } from "../../table-look";
 import { analyze } from "./analyze";
+import { tableOf } from "./edits";
+import { rowsWith } from "./follow";
 import { disconnected, Failure, sleep } from "./failure";
 import type { MemoryState } from "./state";
 
@@ -92,11 +93,13 @@ export class QueryEngine {
 
   datasetFor(connection: Connection, sql: string, params: readonly QueryParam[]): Dataset | "slow" {
     const data = this.#everyRow(connection, sql, params);
-    const shown = readLook(connection.dialect, lumenTables(), { sql, params });
+    const shown = readLook(connection.dialect, this.#state.tables, { sql, params });
     return shown && data !== "slow" ? { ...data, rows: rowsOf(shown.look, data) } : data;
   }
 
   #everyRow(connection: Connection, sql: string, params: readonly QueryParam[]): Dataset | "slow" {
+    const followed = this.#state.statements.get(sql.trim());
+    if (followed) return rowsWith(this.#state, followed);
     const text = sql.toLowerCase();
     if (/pg_sleep|activity_samples|slow_sign_in/.test(text)) return "slow";
     if (/signup_comparison|previous_week|signups/.test(text)) return signupDataset(connection.id);
@@ -122,6 +125,8 @@ export class QueryEngine {
         rows: [[{ t: "int", v: "1" }]],
       };
     }
+    const known = this.#state.ownTables ? tableOf(this.#state, sql) : null;
+    if (known) return rowsWith(this.#state, { table: known, values: [] });
     const table = /\bfrom\s+([\w."]+)/.exec(text)?.[1];
     throw new Failure({
       code: "DATABASE_ERROR",

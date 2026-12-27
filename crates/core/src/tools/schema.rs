@@ -4,12 +4,13 @@ use super::{Done, plural};
 use crate::{
     Service,
     access::Authorization,
+    rows::points_at,
     runtime::ConnRuntime,
     util::{quote, same_ignoring_case, untrusted},
 };
 use mirno_contracts::{
-    Actor, Catalog, CatalogForeignKey, CatalogTable, ConnectionId, ErrorCode, GrantAction,
-    RelationKind, ServiceError, TableRef, ToolOutput, ToolView,
+    Actor, Catalog, CatalogTable, ConnectionId, ErrorCode, GrantAction, RelationKind, ServiceError,
+    TableRef, ToolOutput, ToolView,
 };
 use std::sync::Arc;
 
@@ -109,21 +110,6 @@ fn routines_text(catalog: &Catalog, needle: &str, most: usize) -> String {
     )
 }
 
-/// Whether a foreign key of `from` refers to this table. Definitions name a table in another schema
-/// as `schema.table`.
-pub(super) fn points_at(
-    rt: &ConnRuntime,
-    from: &CatalogTable,
-    key: &CatalogForeignKey,
-    to: &TableRef,
-) -> bool {
-    if rt.same_name(&to.schema, &from.schema) {
-        rt.same_name(&to.name, &key.referenced_table)
-    } else {
-        rt.same_name(&format!("{}.{}", to.schema, to.name), &key.referenced_table)
-    }
-}
-
 /// Applies what the grants allow to one table: denied columns disappear, and so do indexes and
 /// foreign keys that would name a hidden column or a table outside the grants. A check is free
 /// text that can name either, so none of them is shown.
@@ -141,6 +127,7 @@ pub(super) fn redact(
     let mut out = table.clone();
     out.checks.clear();
     out.columns.retain(|c| !hidden(auth, &c.name));
+    out.has_restricted_columns = out.columns.iter().any(|c| c.restricted);
     out.indexes
         .retain(|i| !i.columns.iter().any(|c| hidden(auth, c)));
     out.foreign_keys.retain(|fk| {

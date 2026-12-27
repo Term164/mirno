@@ -2,6 +2,7 @@
 //! copy it and run it elsewhere.
 
 use super::source::Source;
+use crate::spell::{is_row, table_name};
 use mirno_contracts::Dialect;
 use mirno_policy::quoted_name;
 use std::collections::BTreeSet;
@@ -27,16 +28,6 @@ impl EditedRow {
     }
 }
 
-/// `"a" = 1 AND "b" = 2`
-fn is_row(names: &[String], key: &[String]) -> String {
-    let parts: Vec<String> = names
-        .iter()
-        .zip(key)
-        .map(|(name, value)| format!("{name} = {value}"))
-        .collect();
-    parts.join(" AND ")
-}
-
 /// Where the columns that get a new value stand in the result.
 pub(super) fn edited_columns(rows: &[EditedRow]) -> BTreeSet<usize> {
     rows.iter()
@@ -53,7 +44,12 @@ fn assignment(column: &str, at: usize, key: &[String], rows: &[EditedRow]) -> St
     let cases: String = rows
         .iter()
         .filter_map(|row| Some((row, row.value(at)?)))
-        .map(|(row, value)| format!("\n      WHEN {} THEN {value}", is_row(key, &row.key)))
+        .map(|(row, value)| {
+            format!(
+                "\n      WHEN {} THEN {value}",
+                is_row(key.iter().zip(&row.key))
+            )
+        })
         .collect();
     format!("{column} = CASE{cases}\n      ELSE {column}\n    END")
 }
@@ -70,14 +66,8 @@ impl Writing<'_> {
         quoted_name(self.dialect, text)
     }
 
-    /// Without the schema of the connection, so a copy also fits a database of another name.
     fn table(&self) -> String {
-        let table = &self.source.table;
-        if table.schema == self.default_schema {
-            self.name(&table.name)
-        } else {
-            format!("{}.{}", self.name(&table.schema), self.name(&table.name))
-        }
+        table_name(self.dialect, self.default_schema, &self.source.table)
     }
 
     fn key(&self) -> Vec<String> {
@@ -92,7 +82,7 @@ impl Writing<'_> {
     fn condition(&self, keys: &[&[String]]) -> String {
         let names = self.key();
         match (names.as_slice(), keys) {
-            (_, [only]) => is_row(&names, only),
+            (_, [only]) => is_row(names.iter().zip(*only)),
             ([column], many) => {
                 let values: Vec<&str> = many.iter().map(|key| key[0].as_str()).collect();
                 format!("{column} IN ({})", values.join(", "))
@@ -100,7 +90,7 @@ impl Writing<'_> {
             (_, many) => {
                 let each: Vec<String> = many
                     .iter()
-                    .map(|key| format!("({})", is_row(&names, key)))
+                    .map(|key| format!("({})", is_row(names.iter().zip(*key))))
                     .collect();
                 each.join("\n   OR ")
             }

@@ -1,6 +1,7 @@
 import {
   defaults,
   type ChartSpec,
+  type LinkSide,
   type NewValue,
   type QueryParam,
   type Request,
@@ -92,6 +93,7 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   listReceipts: "step",
   draftChange: "step",
   getEditing: "step",
+  followRow: "step",
   draftEdits: "step",
   draftNewRow: "step",
   draftDeletion: "step",
@@ -259,6 +261,51 @@ function keep(name: string, pick: (response: Response) => string | undefined) {
   };
 }
 
+/** Rows to go to from the first event. Its account is another one in each sample. */
+const FOLLOWED: { name: string; row: number; to: [LinkSide, string, string, string] | null }[] = [
+  { name: "read a row as a whole", row: 0, to: null },
+  { name: "read a row that is not there", row: 1_000_000, to: null },
+  {
+    name: "read the row that a row belongs to",
+    row: 0,
+    to: ["belongsTo", "events", "account_id", "accounts"],
+  },
+  {
+    name: "follow a foreign key that is not there",
+    row: 0,
+    to: ["belongsTo", "events", "kind", "accounts"],
+  },
+  {
+    name: "follow a foreign key of another table",
+    row: 0,
+    to: ["pointsHere", "events", "account_id", "accounts"],
+  },
+];
+
+const linkOf = (
+  context: Context,
+  [side, table, column, other]: [LinkSide, string, string, string],
+) => {
+  const schema = id(context, "schema");
+  return {
+    side,
+    table: { schema, name: table },
+    columns: [column],
+    pointsAt: { schema, name: other },
+  };
+};
+
+/** What was read, without the values, which differ between the samples. */
+const foundOf = (r: Response): unknown =>
+  r.kind === "followRow"
+    ? [
+        r.found.table.name,
+        r.found.columns.map(({ name }) => name),
+        r.found.sql.replace(/\d+/g, "1"),
+        r.found.more,
+      ]
+    : r;
+
 /** Questions about something on screen that may not go to an agent. */
 const aboutRefused: [name: string, about: Subject][] = [
   ["ask about SQL that names a restricted column", statement("select recovery_code from accounts")],
@@ -327,6 +374,11 @@ export const STEPS: Step[] = [
   {
     name: "read the catalog",
     request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: false }),
+    capture: keep("schema", (r) =>
+      r.kind === "getCatalog"
+        ? r.catalog.tables.find((table) => table.name === "accounts")?.schema
+        : undefined,
+    ),
     exact: (r) =>
       r.kind === "getCatalog"
         ? r.catalog.tables
@@ -524,6 +576,7 @@ export const STEPS: Step[] = [
             r.editing.table.name,
             r.editing.columns.map((column) => [column.nullable, column.readOnly, column.choices]),
             r.editing.rows,
+            r.rowsOf?.name,
           ]
         : r,
   },
@@ -571,6 +624,27 @@ export const STEPS: Step[] = [
     name: "ask what a new row of a table can have",
     request: (c) => ({ kind: "getEditing", resultId: id(c, "eventRows") }),
     exact: (r) => (r.kind === "getEditing" && r.editing.kind === "editable" ? r.editing.rows : r),
+  },
+  ...FOLLOWED.map(({ name, row, to }): Step => ({
+    name,
+    request: (c) => ({
+      kind: "followRow",
+      resultId: id(c, "eventRows"),
+      row,
+      link: to && linkOf(c, to),
+    }),
+    capture: keep(name, (r) => (r.kind === "followRow" ? r.found.resultId : undefined)),
+    exact: foundOf,
+  })),
+  {
+    name: "read the rows that belong to a row",
+    request: (c) => ({
+      kind: "followRow",
+      resultId: id(c, "read the row that a row belongs to"),
+      row: 0,
+      link: linkOf(c, ["pointsHere", "events", "account_id", "accounts"]),
+    }),
+    exact: (r) => (r.kind === "followRow" ? r.found.sql.replace(/\d+/g, "1") : r),
   },
   ...NEW_ROWS.map(({ name, values }): Step => ({
     name,

@@ -29,6 +29,7 @@ import { ProvidersState } from "./providers.svelte";
 import { ProposalsState } from "./proposals.svelte";
 import { QueryRunner } from "./query-runner.svelte";
 import { QueryTabs } from "./query-tabs.svelte";
+import { RowFollower } from "./row-follower";
 import { TableRows } from "./table-rows";
 import type { Tab, TabLookup, TabSet } from "./tabs.svelte";
 import { ThreadsState } from "./threads.svelte";
@@ -79,6 +80,7 @@ export class AppState implements StateHost {
   readonly queries: QueryTabs;
   readonly runner: QueryRunner;
   readonly tables: TableRows;
+  readonly rows: RowFollower;
   readonly access: AccessState;
   readonly programs: ProgramsState;
   readonly agentPrograms: AgentProgramsState;
@@ -113,6 +115,7 @@ export class AppState implements StateHost {
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
     this.tables = new TableRows(this);
+    this.rows = new RowFollower(this);
     this.threads = new ThreadsState(this);
   }
 
