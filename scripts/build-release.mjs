@@ -26,7 +26,8 @@ const rustFlags = [
   `--remap-path-prefix=${root}=${defaults.product.slug}`,
   // Leaves out the list of object files, which names folders too.
   ...(onMac ? ["-Clink-arg=-Wl,-S"] : []),
-  // Nobody has to install a library of Microsoft first, and the program names no folder.
+  // Nobody has to install a library of Microsoft first, and the program names no folder. Tauri has a
+  // way of its own to leave that library out, for its own program only, so its settings turn it off.
   ...(onWindows ? ["-Ctarget-feature=+crt-static", "-Clink-arg=/PDBALTPATH:%_PDB%"] : []),
 ];
 
@@ -44,12 +45,7 @@ const built = spawnSync(
     stdio: "inherit",
     // On Windows pnpm is a batch file, which only a shell starts.
     shell: onWindows,
-    env: {
-      ...process.env,
-      CARGO_ENCODED_RUSTFLAGS: rustFlags.join("\x1f"),
-      // Tauri has a way of its own to leave that library out, for its own program only.
-      STATIC_VCRUNTIME: "false",
-    },
+    env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustFlags.join("\x1f") },
   },
 );
 if (built.status !== 0) fail("the app could not be built");

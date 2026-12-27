@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use tauri::utils::config::WindowConfig;
 use tauri::{AppHandle, Manager, Monitor, Runtime, WebviewWindowBuilder, Window};
 
+use crate::windows::placed_new;
+
 /// In the data folder. It holds numbers only.
 const FILE: &str = "window.json";
 
@@ -222,7 +224,7 @@ pub(crate) fn placed<'a, R: Runtime>(
         .maximized(opening.maximized);
     match opening.position {
         Some((x, y)) => builder.position(x, y),
-        None => builder,
+        None => placed_new(builder),
     }
 }
 

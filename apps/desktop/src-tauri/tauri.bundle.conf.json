@@ -1,12 +1,17 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "identifier": "dev.mirno.desktop",
+  "build": { "windows": { "staticVCRuntime": false } },
   "bundle": {
     "targets": ["app", "dmg", "nsis"],
     "externalBin": ["sidecars/mirno-mcp"],
     "resources": {
       "../../../LICENSE": "LICENSE.txt",
       "../../../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    },
+    "publisher": "Mirno",
+    "windows": {
+      "nsis": { "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico" }
     },
     "macOS": { "minimumSystemVersion": "14.0", "signingIdentity": "-" }
   }
