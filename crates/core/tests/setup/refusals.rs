@@ -14,17 +14,18 @@ async fn copies_the_store_set_aside_cannot_be_opened_as_a_database() {
         .execute_batch("create table t (id integer)")
         .unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
-    let mut paths = vec![copy.clone()];
+    #[cfg(windows)]
+    let paths = [copy.clone()];
     #[cfg(unix)]
-    {
+    let paths = {
         let (soft, hard) = (
             elsewhere.path().join("soft.db"),
             elsewhere.path().join("hard.db"),
         );
         std::os::unix::fs::symlink(&copy, &soft).unwrap();
         std::fs::hard_link(&copy, &hard).unwrap();
-        paths.extend([soft, hard]);
-    }
+        [copy.clone(), soft, hard]
+    };
     let sqlite = |path: &std::path::Path| {
         let mut d = draft(&p, "Fresh");
         d.endpoint = DraftEndpoint::Sqlite {

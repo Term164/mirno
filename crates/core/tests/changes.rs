@@ -216,7 +216,9 @@ async fn another_file_under_the_same_name_is_not_written() {
     let b = Bench::new().await;
     let draft = b.draft(LOCAL, DISABLE).await;
     let preview = preview_id(&b.preview(&draft).await.unwrap().proposal);
-    std::fs::rename(b.files.path(SANDBOX), b.files.path(LOCAL)).unwrap();
+    if !b.files.replace(LOCAL, SANDBOX) {
+        return;
+    }
     let before = b.rows(LOCAL);
     let (subject, _) = b.approve(&draft.id, &preview).await.unwrap();
     let error = failure(&subject.proposal.state);
@@ -292,7 +294,9 @@ async fn a_revert_is_only_for_the_database_that_was_changed() {
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidRequest);
-    std::fs::rename(b.files.path(SANDBOX), b.files.path(LOCAL)).unwrap();
+    if !b.files.replace(LOCAL, SANDBOX) {
+        return;
+    }
     let before = b.rows(LOCAL);
     let error = b.preview(&back).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::IdentityMismatch);

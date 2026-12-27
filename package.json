@@ -17,7 +17,7 @@
     "test": "pnpm -r --parallel run test",
     "format": "prettier --write . --log-level warn && cargo fmt --all",
     "format:check": "prettier --check . --log-level warn && cargo fmt --all --check",
-    "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
+    "lint:rust": "cargo clippy --workspace --all-targets --keep-going -- -D warnings",
     "test:rust": "cargo test --workspace --no-fail-fast",
     "build:web": "pnpm --filter @mirno/desktop build",
     "build:site": "pnpm --filter @mirno/site build",

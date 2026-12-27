@@ -89,7 +89,8 @@ impl HostControl {
         self.startup.send_replace(Startup::Failed(error));
     }
 
-    /// The service, if it runs now.
+    /// The service, if it runs now. Asked by the menu bar.
+    #[cfg(target_os = "macos")]
     pub fn running(&self) -> Option<Arc<Service>> {
         match &*self.startup.borrow() {
             Startup::Ready(service) => Some(Arc::clone(service)),

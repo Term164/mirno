@@ -525,6 +525,21 @@ async fn another_file_in_the_place_of_the_reviewed_one_is_not_written() {
     assert_eq!(error.code, ErrorCode::IdentityMismatch);
 }
 
+/// Windows does not let anyone replace the file of an open connection. The two tests after this one
+/// are for systems that do.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_file_of_an_open_writer_cannot_be_replaced() {
+    let one = db();
+    let two = db();
+    let set = ready(&one.path, DISABLE).await;
+    let mut writer = writer(&one.path, &set).await;
+    std::fs::rename(&two.path, &one.path).unwrap_err();
+    writer.apply().await.unwrap();
+    std::fs::rename(&two.path, &one.path).unwrap_err();
+}
+
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_file_replaced_while_the_writer_is_open_is_not_committed() {
     let one = db();
@@ -538,6 +553,7 @@ async fn a_file_replaced_while_the_writer_is_open_is_not_committed() {
     assert_eq!(error.code, ErrorCode::IdentityMismatch);
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_file_replaced_between_the_update_and_the_commit_is_not_committed() {
     let one = db();

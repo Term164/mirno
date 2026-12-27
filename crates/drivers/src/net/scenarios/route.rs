@@ -207,6 +207,41 @@ async fn a_program_that_is_not_this_one_cannot_use_the_route() {
     assert_eq!(&back, b"mine");
 }
 
+/// The same on Windows, where the owner of a connection is found in another way.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_program_that_is_not_this_one_cannot_use_the_route() {
+    const TURNED_AWAY: i32 = 7;
+    let fixture = Fixture::start(&[Kind::Ed25519]).await;
+    let route = route(&fixture, Duration::from_secs(20)).await;
+    let address = address(&route);
+
+    let script = format!(
+        "$link = [Net.Sockets.TcpClient]::new('127.0.0.1', {}).GetStream(); \
+         try {{ $link.Write([byte[]](1, 2, 3), 0, 3); $heard = $link.ReadByte() }} \
+         catch {{ $heard = -1 }}; \
+         if ($heard -eq -1) {{ exit {TURNED_AWAY} }} else {{ exit 1 }}",
+        address.port()
+    );
+    let stranger = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let ended = tokio::time::timeout(Duration::from_secs(20), stranger)
+        .await
+        .expect("the stranger was turned away, not left waiting")
+        .expect("PowerShell is part of Windows");
+    assert_eq!(ended.code(), Some(TURNED_AWAY));
+
+    // The route is still there for the program it was made for.
+    let mut client = TcpStream::connect(address).await.expect("connects");
+    client.write_all(b"mine").await.expect("writable");
+    let mut back = [0u8; 4];
+    client.read_exact(&mut back).await.expect("echoed");
+    assert_eq!(&back, b"mine");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn too_many_strangers_close_the_tunnel_but_cannot_take_the_port() {
