@@ -31,10 +31,9 @@ process.once("exit", () => {
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 
-/** The rule for every address. The others only say how long a file is kept. */
+/** The one rule there is, for every address. */
 function headersOf(folder) {
-  const [rule] = readFileSync(join(folder, "_headers"), "utf8").split(/\n\n/);
-  const lines = rule.split("\n");
+  const lines = readFileSync(join(folder, "_headers"), "utf8").trimEnd().split("\n");
   if (lines[0] !== "/*") throw new Error("_headers must begin with the rule for /*");
   return Object.fromEntries(lines.slice(1).map((line) => line.trim().split(/: (.*)/, 2)));
 }

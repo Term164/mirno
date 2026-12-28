@@ -43,6 +43,12 @@ it("publishes the website at the address it names for itself", () => {
   assert.deepEqual([workers_dev, preview_urls], [false, false], "it has no second address");
 });
 
+it("lets no browser keep the answer that a file of the website is missing", () => {
+  // Cloudflare gives a missing file the headers of its address. While a new version is rolled out,
+  // some of its files are missing for a moment.
+  assert.doesNotMatch(read("apps/site/public/_headers"), /cache-control/i);
+});
+
 it("sends security problems to the private page of this repository", () => {
   const page = `${product.repository.url}/security/advisories/new`;
   assert.ok(read(".github/ISSUE_TEMPLATE/config.yml").includes(page));
