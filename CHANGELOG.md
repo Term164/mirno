@@ -8,6 +8,9 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new min
 
 - **Servers without encryption.** You can choose to connect unencrypted to a server on another computer. Others on the network can then read and change what is sent, so use it only on a network you trust. The password itself is never sent that way, so many MySQL 8 accounts cannot sign in without encryption. Wherever Mirno asks you to approve something there, the server is named "Unencrypted:". A version before this one cannot open such a connection.
 - **Why a connection failed.** When a server offers no encryption, Mirno says so and names the ways to go on.
+- **Cancelling on MySQL.** A cancel no longer waits for minutes when the server has gone silent.
+- **Login methods of MariaDB.** A server that asks for one gets a readable refusal. Mirno could stop working on that connection before.
+- **`localhost` behind an SSH tunnel.** It now always means the SSH host itself, whatever that host takes the name for.
 
 ## 0.2.0 · 2026-12-28
 

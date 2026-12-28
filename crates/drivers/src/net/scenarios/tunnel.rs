@@ -69,6 +69,32 @@ async fn without_a_tunnel_the_stream_is_plain_tcp() {
 }
 
 #[tokio::test]
+async fn the_ssh_host_is_asked_for_its_own_addresses_and_never_for_localhost() {
+    let fixture = Fixture::start(&[Kind::Ed25519]).await;
+    let asked = || -> Vec<String> {
+        let mut forwards = fixture.server.stats.forwards.lock().expect("lock");
+        forwards.drain(..).map(|(host, _)| host).collect()
+    };
+    let mut server = fixture.endpoint(&fixture.pin(0));
+    for name in ["localhost", "LocalHost"] {
+        server.host = name.to_owned();
+        let mut stream = open_stream(&server, &Credentials::default())
+            .await
+            .expect("a stream");
+        stream.write_all(b"plain").await.expect("writable");
+        let mut back = [0u8; 5];
+        stream.read_exact(&mut back).await.expect("echoed");
+        assert_eq!(asked(), ["127.0.0.1"], "{name}");
+    }
+    // Nothing answers at the first address, so the other one is tried before giving up.
+    server.port = 1;
+    open_stream(&server, &Credentials::default())
+        .await
+        .expect_err("nothing listens there");
+    assert_eq!(asked(), ["127.0.0.1", "::1"]);
+}
+
+#[tokio::test]
 async fn a_server_on_another_machine_without_encryption_is_refused_before_any_traffic() {
     let server = endpoint("db.example", 5432, None);
     let error = open_stream(&server, &Credentials::default())

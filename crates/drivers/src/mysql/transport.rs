@@ -50,7 +50,9 @@ mod tests {
     use super::*;
     use crate::{
         DriverError, Secret,
-        mysql::fake_server::{FULL_AUTHENTICATION, OK, answer_login, listener, next, serve},
+        mysql::fake_server::{
+            FULL_AUTHENTICATION, OK, answer_login, listener, next, send, serve, switch_to,
+        },
     };
     use std::path::PathBuf;
 
@@ -163,6 +165,30 @@ mod tests {
         // above gets as far as the question.
         let (_, answer) = answer_to_full_authentication(TlsPolicy::LoopbackOnly).await;
         assert_eq!(answer, Some(vec![2]));
+    }
+
+    #[tokio::test]
+    async fn a_login_method_the_library_lacks_is_a_refusal_and_no_crash() {
+        for method in ["client_ed25519", "parsec", "something_else"] {
+            let (listener, port) = listener().await;
+            let (server, credentials) = fake(TlsPolicy::LoopbackOnly, port);
+            let speaks = async {
+                let mut client = answer_login(&listener, &switch_to(method)).await;
+                // Parsec begins with an empty packet and sends its salt after that.
+                if next(&mut client).await.is_some() {
+                    send(&mut client, 4, &[b"P\0".as_slice(), &[7; 18]].concat()).await;
+                    let _ = next(&mut client).await;
+                }
+            };
+            let (opened, ()) = tokio::join!(crate::mysql::open(&server, &credentials), speaks);
+            let error = opened.expect_err("no login");
+            assert_eq!(error.category, crate::FailureCategory::Login, "{method}");
+            assert!(
+                error.message.contains("login method"),
+                "{method}: {}",
+                error.message
+            );
+        }
     }
 
     #[tokio::test]

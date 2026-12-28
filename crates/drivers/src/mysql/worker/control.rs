@@ -143,11 +143,20 @@ impl Shared {
                         .map_err(|_| ControlError::Unreachable)?;
                     // A new connection can land on another server, behind a balancer or after a
                     // failover. What it says about locks and rights would be about that one.
-                    let same = account::server_uuid(&mut conn)
-                        .await
-                        .map_err(|_| ControlError::Failed)?;
+                    // A cancel waits for this, so a server that has gone silent may not hold it up.
+                    let same = tokio::time::timeout(
+                        Duration::from_millis(limits::CHECK_TIMEOUT_MS),
+                        account::server_uuid(&mut conn),
+                    )
+                    .await
+                    .map_err(|_| ControlError::TimedOut)?
+                    .map_err(|_| ControlError::Failed)?;
                     if same != self.expected_uuid {
-                        let _ = conn.disconnect().await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(limits::CHECK_TIMEOUT_MS),
+                            conn.disconnect(),
+                        )
+                        .await;
                         return Err(ControlError::WrongServer);
                     }
                     Control {
@@ -323,5 +332,54 @@ impl Shared {
             )
             .await;
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
+mod tests {
+    use super::*;
+    use crate::{
+        TlsPolicy,
+        mysql::fake_server::{OK, answer_login, listener, serve},
+    };
+
+    #[tokio::test]
+    async fn a_cancel_ends_when_the_server_goes_silent_after_a_new_login() {
+        let (listener, port) = listener().await;
+        let shared = Shared {
+            server: ServerEndpoint {
+                host: "127.0.0.1".to_owned(),
+                port,
+                database: "app".to_owned(),
+                schema: None,
+                user: "reader".to_owned(),
+                tls: TlsPolicy::LoopbackOnly,
+                ssh: None,
+            },
+            credentials: Credentials::default(),
+            expected_uuid: "the first server".to_owned(),
+            // The connection for cancels was lost.
+            control: tokio::sync::Mutex::new(None),
+            running: tokio::sync::Mutex::new(Some(Running {
+                job: 1,
+                conn_id: 7,
+                flags: crate::mysql::worker::task::JobFlags::new(),
+            })),
+        };
+        let speaks = async {
+            let mut client = answer_login(&listener, OK).await;
+            serve(&mut client, Some("server_uuid")).await;
+            std::future::pending::<()>().await;
+        };
+        let limit = Duration::from_millis(limits::CHECK_TIMEOUT_MS) + Duration::from_secs(3);
+        tokio::select! {
+            ended = tokio::time::timeout(limit, shared.cancel()) => {
+                assert!(!ended.expect("the cancel still waits"), "nothing was cancelled");
+            }
+            () = speaks => {}
+        }
+        // The next job is not held up either.
+        assert!(shared.running.try_lock().is_ok());
     }
 }

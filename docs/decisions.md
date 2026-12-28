@@ -254,6 +254,10 @@ How it works is in [Changing data](changes.md).
   Why: Mirno had just made a reader and then said that this account can change data, and nobody could tell where to look. An agent must not learn of tables it was not given, and other programs may rely on the rights. (2026-12-28)
 - A database on this computer needs no system dialog, neither to let agents read without asking nor to create accounts. Another computer's server does, and so does everything behind an SSH tunnel.
   Why: The person has just answered the same question in the window, and the owner found the second one too much. An address that belongs to a tunnel does not say where the database is. (2026-12-26)
+- Behind an SSH tunnel Mirno asks the SSH host for `127.0.0.1` and then `::1` when the server is named `localhost`. It never sends the name.
+  Why: The SSH host could take the name for another machine, and Mirno protects the way to `localhost` less than the way to another computer. (2026-12-28)
+- A login method that makes the MySQL library panic is caught and refused like any other method Mirno does not support.
+  Why: A server, or anyone on an unencrypted way to it, can ask for it. Support for it would only serve MariaDB, which Mirno refuses. (2026-12-28)
 - When the certificate of a server on this computer is not trusted, the test offers to connect without encryption. It is never chosen for the person.
   Why: Local servers make certificates that nobody signed, and the way out was further down in the form. (2026-12-26)
 - A person can choose to connect unencrypted to a server on another computer. It is never preselected, an address with `sslmode=disable` does not choose it, and the test warns each time. There is still no way to encrypt without checking the certificate.

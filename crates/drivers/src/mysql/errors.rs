@@ -327,6 +327,14 @@ fn tls_refused() -> DriverError {
     )
 }
 
+pub(crate) fn login_method_unsupported() -> DriverError {
+    DriverError::new(
+        ErrorCode::ConnectionFailed,
+        "The server uses a login method Mirno does not support.",
+    )
+    .in_category(FailureCategory::Login)
+}
+
 fn lost() -> DriverError {
     DriverError::new(ErrorCode::Disconnected, "The database connection was lost.").session_lost()
 }
@@ -339,11 +347,9 @@ fn driver_error(error: &Driver, connecting: bool) -> DriverError {
             "The server asked for the password in plain text, which Mirno never sends.",
         )
         .in_category(FailureCategory::Login),
-        Driver::UnknownAuthPlugin { .. } | Driver::MysqlOldPasswordDisabled => DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "The server uses a login method Mirno does not support.",
-        )
-        .in_category(FailureCategory::Login),
+        Driver::UnknownAuthPlugin { .. } | Driver::MysqlOldPasswordDisabled => {
+            login_method_unsupported()
+        }
         Driver::PacketTooLarge => DriverError::new(
             ErrorCode::DatabaseError,
             "A row is larger than this connection reads.",

@@ -283,24 +283,39 @@ pub(super) async fn log_in(
     Ok(session)
 }
 
+/// What the SSH host is asked to connect to, in this order. It could resolve `localhost` to another
+/// machine, and then less protection than that way needs would be in place. So the name is never
+/// sent, only the addresses it stands for.
+fn targets(host: &str) -> Vec<&str> {
+    if host.eq_ignore_ascii_case("localhost") {
+        vec!["127.0.0.1", "::1"]
+    } else {
+        vec![bare_host(host)]
+    }
+}
+
 /// A channel to the database inside a session that is logged in.
 pub(super) async fn open_channel(
     session: Arc<SessionGuard>,
     server: &ServerEndpoint,
     settings: &Settings,
 ) -> Result<TunnelStream, DriverError> {
-    let host = bare_host(&server.host);
+    let port = u32::from(server.port);
     let opening = async {
         let handle = session
             .handle()
             .ok_or_else(|| failure::dropped(Hop::SshHost))?;
-        handle
-            .channel_open_direct_tcpip(host, u32::from(server.port), "127.0.0.1", 0)
-            .await
-            .map_err(|error| match error {
-                SshError::ChannelOpenFailure(_) => failure::ssh_cannot_reach_server(),
-                other => failure::ssh_protocol(&other),
-            })
+        for host in targets(&server.host) {
+            match handle
+                .channel_open_direct_tcpip(host, port, "127.0.0.1", 0)
+                .await
+            {
+                Ok(channel) => return Ok(channel),
+                Err(SshError::ChannelOpenFailure(_)) => {}
+                Err(other) => return Err(failure::ssh_protocol(&other)),
+            }
+        }
+        Err(failure::ssh_cannot_reach_server())
     };
     let channel = tokio::time::timeout(settings.channel, opening)
         .await

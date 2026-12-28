@@ -30,6 +30,11 @@ fn greeting() -> Vec<u8> {
 
 /// Asks for the password itself.
 pub(super) const FULL_AUTHENTICATION: &[u8] = &[1, 4];
+/// Asks for another login method.
+pub(super) fn switch_to(plugin: &str) -> Vec<u8> {
+    let nonce = [b'n'; 32];
+    [&[0xfe], plugin.as_bytes(), &[0], &nonce, &[0]].concat()
+}
 /// Signs the client in, and also the answer to a statement that returns nothing.
 pub(super) const OK: &[u8] = &[0, 0, 0, 2, 0, 0, 0];
 
@@ -59,6 +64,13 @@ pub(super) async fn answer_login(listener: &TcpListener, answer: &[u8]) -> TcpSt
     read_packet(&mut client).await.expect("a login");
     client.write_all(&packet(2, answer)).await.expect("sent");
     client
+}
+
+pub(super) async fn send(client: &mut TcpStream, sequence: u8, payload: &[u8]) {
+    client
+        .write_all(&packet(sequence, payload))
+        .await
+        .expect("sent");
 }
 
 /// The next packet of the client, or `None` when it went without one.
