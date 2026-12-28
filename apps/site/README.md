@@ -10,7 +10,7 @@ pnpm dev:site
 pnpm build:site
 ```
 
-The result is `apps/site/dist`. Any host of static files can serve it. `public/_headers` holds the security headers in the form that Cloudflare reads.
+The result is `apps/site/dist`. Any host of static files can serve it. `public/_headers` holds the security headers in the form that Cloudflare reads. It has no rule for how long a file is kept: Cloudflare would send it with a missing file too, and some are missing for a moment while a new version is rolled out.
 
 ## What belongs where
 
