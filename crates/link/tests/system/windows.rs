@@ -3,8 +3,10 @@ use mirno_link::{Client, ConnectError, LinkServer};
 use std::{path::Path, process::Command, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::windows::named_pipe::ServerOptions,
+    net::windows::named_pipe::{ClientOptions, NamedPipeClient, ServerOptions},
 };
+
+const PATIENCE: Duration = Duration::from_secs(5);
 
 fn icacls(path: &Path, arguments: &[&str]) -> String {
     let output = Command::new("icacls.exe")
@@ -97,7 +99,7 @@ async fn an_impostor_gets_no_key() {
         });
         let refused = Client::connect(&socket, "the key", defaults()).await;
         assert!(matches!(refused, Err(ConnectError::NotRunning)));
-        let heard = tokio::time::timeout(Duration::from_secs(5), listening).await;
+        let heard = tokio::time::timeout(PATIENCE, listening).await;
         assert_eq!(heard.expect("hangs up").unwrap(), b"");
     }
 }
@@ -118,4 +120,68 @@ async fn only_a_pipe_of_mirno_on_this_computer_is_opened() {
         let refused = Client::connect(&socket, "the key", defaults()).await;
         assert!(matches!(refused, Err(ConnectError::NotRunning)), "{pipe}");
     }
+}
+
+/// Opens the pipe, says something that ends the visit, and reads nothing.
+async fn deaf(socket: &Path) -> NamedPipeClient {
+    let door: serde_json::Value = serde_json::from_slice(&std::fs::read(socket).unwrap()).unwrap();
+    let name = door["pipe"].as_str().unwrap();
+    let opened = async {
+        loop {
+            match ClientOptions::new().open(name) {
+                Ok(pipe) => return pipe,
+                Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    };
+    let mut pipe = tokio::time::timeout(PATIENCE, opened).await.unwrap();
+    pipe.write_all(b"nonsense\n").await.unwrap();
+    pipe
+}
+
+/// Windows can keep a pipe open until the other side has read everything. Someone who never does
+/// would hold up the end of every connection after theirs.
+#[tokio::test]
+async fn a_caller_that_does_not_read_keeps_no_other_connection_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = super::start(dir.path()).await;
+    let pass = super::admit(&server, super::named("one"));
+    let client = super::connect(pass.socket(), pass.key()).await.unwrap();
+    let mut silent = deaf(pass.socket()).await;
+    // Enough for Mirno to have ended that visit, so its pipe is the first to be closed.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    pass.end().await;
+    let ended = async {
+        while client.is_open() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let ended = tokio::time::timeout(PATIENCE, ended).await;
+    ended.expect("the connection of an ended key ends");
+
+    // What was sent before the end can still be read after it.
+    let mut heard = Vec::new();
+    let read = tokio::time::timeout(PATIENCE, silent.read_to_end(&mut heard)).await;
+    read.expect("its pipe is closed too").unwrap();
+    assert!(heard.starts_with(b"{\"proof\":"));
+}
+
+/// Making the folder private must not change what a link in it leads to.
+#[tokio::test]
+async fn a_link_in_the_folder_is_refused_and_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("file.txt");
+    std::fs::write(&file, "theirs").unwrap();
+    open_to_others(elsewhere.path());
+    open_to_others(&file);
+    let before = [icacls(elsewhere.path(), &[]), icacls(&file, &[])];
+    let folder = dir.path().join(&defaults().link.folder);
+    std::fs::create_dir(&folder).unwrap();
+    link_to(elsewhere.path(), &folder.join(&defaults().pairing.folder));
+
+    assert!(LinkServer::start(dir.path(), defaults()).await.is_err());
+
+    let after = [icacls(elsewhere.path(), &[]), icacls(&file, &[])];
+    assert_eq!(before, after);
 }
