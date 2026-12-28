@@ -42,6 +42,7 @@ Before the answer, the question makes no connection to the database. Columns to 
 - A system dialog stays on screen when its question has ended, for example because the program left. Allowing it then does nothing.
 - A program can connect and leave as often as it likes. Each time is written to the audit log.
 - Mirno cannot see what a program does with the rows it gets.
+- One Mirno at a time serves a data folder. On Windows, a second one that gets no sign from the first within five seconds takes over, and the first one's agents then get no tools. The installed app starts only once, so this concerns builds from source.
 - The numbers are in `pairing` and `link` in `config/defaults.json`.
 
 ## Tests

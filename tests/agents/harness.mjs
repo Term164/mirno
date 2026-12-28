@@ -180,7 +180,7 @@ export class App {
       .map((line) => JSON.parse(line));
   }
 
-  /** Ends the service the way a normal quit does. */
+  /** Ends the service the way a normal quit does. On Windows it is a crash, where nothing can be cleaned up. */
   async quit() {
     this.#socket?.close();
     await ended(this.#bridge);

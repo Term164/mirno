@@ -18,10 +18,16 @@ use std::{
     fs::{create_dir_all, read_dir, symlink_metadata},
     io,
     path::{Path, PathBuf},
+    pin::Pin,
     process::Stdio,
+    task::{Context, Poll},
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::Command, sync::OnceCell};
+use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
+    process::Command,
+    sync::OnceCell,
+};
 use widestring::U16CString;
 
 /// A program of the system that shows a window for a moment would startle a person.
@@ -29,7 +35,35 @@ const NO_WINDOW: u32 = 0x0800_0000;
 /// How much can wait in a pipe, each way. The library would take 512 bytes.
 const PIPE_BYTES: u32 = 64 * 1024;
 
-pub(super) type Outgoing = SendPipeStream<pipe_mode::Bytes>;
+/// Closes the pipe when it is dropped. Left to itself, the library first waits until the other side
+/// has read everything, and one that never reads would hold up the end of all other connections.
+/// What was sent can still be read afterwards. Only an answer that does not fit into the pipe stays
+/// open until it is read or the other side leaves.
+pub(super) struct Outgoing(SendPipeStream<pipe_mode::Bytes>);
+
+impl Drop for Outgoing {
+    fn drop(&mut self) {
+        self.0.assume_flushed();
+    }
+}
+
+impl AsyncWrite for Outgoing {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
 
 /// Someone who connected.
 pub(super) struct Caller {
@@ -89,13 +123,21 @@ async fn ask_who() -> io::Result<String> {
 }
 
 /// Lets this user into the folder and what will be in it, and nobody else. A link in its place is
-/// refused, because it could lead to a folder others can open.
+/// refused, because it could lead to a folder others can open. So is one in it, because the
+/// permissions of what it leads to would be changed.
 pub(super) async fn private_folder(folder: &Path) -> io::Result<()> {
     match symlink_metadata(folder) {
         Ok(found) if found.is_dir() => {}
         Ok(_) => return Err(super::not_a_folder()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => create_dir_all(folder)?,
         Err(error) => return Err(error),
+    }
+    let mut empty = true;
+    for entry in read_dir(folder)? {
+        if entry?.file_type()?.is_symlink() {
+            return Err(super::not_a_folder());
+        }
+        empty = false;
     }
     if entries_when_restricted(folder).await? != 1 {
         // Somebody added an entry by hand. What the folder gets from the one above it is less than
@@ -108,8 +150,8 @@ pub(super) async fn private_folder(folder: &Path) -> io::Result<()> {
         }
     }
     // What is inside could have entries of its own too.
-    if read_dir(folder)?.next().is_some() {
-        rights(&folder.join("*"), &["/reset", "/t", "/q"]).await?;
+    if !empty {
+        rights(&folder.join("*"), &["/reset", "/q"]).await?;
     }
     Ok(())
 }
@@ -183,7 +225,8 @@ impl Listener {
     pub(super) async fn accept(&mut self) -> io::Result<Caller> {
         let stream = self.pipe.accept().await?;
         let program = stream.client_process_id().ok().and_then(who_is);
-        let (reader, mut writer) = stream.split();
+        let (reader, writer) = stream.split();
+        let mut writer = Outgoing(writer);
         // It fits into the pipe, so this does not wait for the caller. One that has left already
         // is found out when it is read from.
         let _ = writer.write_all(&self.proof).await;

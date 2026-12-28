@@ -99,7 +99,7 @@ The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agen
 - Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.180.0.
 - `isolatedDynamicTools` is part of what Codex calls its experimental interface. If a later version drops it, Mirno stops the session and says so.
 - A service that Codex reaches with a key from the environment does not work, because Mirno passes on only the listed variables.
-- Another program of the same user can read the environment of a running program, and the key of Claude Code with it. Mirno asks the system who is calling, so the key is of no use to that program. A program that can take over a process of the same user is outside what Mirno can defend against.
+- Another program of the same user can read the environment of a running program, and the key of Claude Code with it. Mirno asks the system who is calling, so the key is of no use to that program. On Windows the system names the program that opened the connection, which can have passed it on. A program that can take over a process of the same user is outside what Mirno can defend against.
 - A setting that an organisation manages on the computer still applies to Claude Code, hooks included. The settings and hooks of the person and of a project do not. This was checked with version 2.1.356 by planting hooks. When Codex runs a hook, Mirno stops it. Settings an organisation manages for Codex were not tested.
 - An agent that hangs after it has started is not stopped by a time limit, because it may be waiting for a person. Stop ends it.
 - When Mirno crashes, the agent loses its tools at once, but can take a few seconds to finish its sentence.
