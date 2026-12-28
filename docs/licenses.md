@@ -31,7 +31,7 @@ A changed file under MPL-2.0 would have to be published. So such a part is repla
 
 - **Linux.** Mirno uses GTK, WebKitGTK and D-Bus of the system. They are under the LGPL and other licences, and a `.deb` or `.rpm` does not contain them. An AppImage does, and then their terms apply to us. Decide this with the packaging.
 - **D-Bus.** The build feature that compiles `libdbus` in is refused by the check. Its licence is AFL-2.1 or GPL-2.0.
-- **Windows.** What a build takes from Microsoft's C runtime, and the installer of WebView2 if we include it, come with terms of their own. They have not been read.
+- **Windows.** The programs contain Microsoft's C runtime, as those of most Rust projects do. The licence of Visual Studio lets a program contain it, also an open-source one. It also asks the maker to have users agree to terms that protect that code, and the MIT licence has no such words. Whether that matters for a runtime that is compiled in is a question for a lawyer. The setup program fetches WebView2 from Microsoft when it is missing, and does not contain it.
 
 ## For the owner and a lawyer
 

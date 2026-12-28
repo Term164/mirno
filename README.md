@@ -32,7 +32,7 @@
 You have the right SQL open, two connections that look alike, and your finger above Enter. Mirno is built for that moment. Ask a question in plain English, follow the answer back to the SQL, and see exactly which rows a change would touch before you decide.
 
 > [!NOTE]
-> Mirno is in early development, and has only been tested on made-up data. [Download it](https://github.com/Term164/mirno/releases/latest) for a Mac with Apple silicon and macOS 14 or later, or [build it from source](#build-it-from-source).
+> Mirno is in early development, and has only been tested on made-up data. [Download it](https://github.com/Term164/mirno/releases/latest) for a Mac with Apple silicon and macOS 14 or later, or for 64-bit Windows 10 or later. You can also [build it from source](#build-it-from-source).
 
 ## What you get
 
@@ -82,13 +82,18 @@ Mirno puts tables that belong together into areas, from their foreign keys and n
 | Connect         | TLS with a checked certificate, or an SSH tunnel                                                               |
 | Agents          | Claude Code. Codex is built in, but has not answered a real question in Mirno yet                              |
 | Other programs  | Any that speak MCP and that you [pair](docs/programs.md). Results can appear [inside T3 Code](docs/t3-code.md) |
-| Platforms       | macOS. Windows is built and tested, without a download yet. Linux is planned                                   |
+| Platforms       | macOS and Windows. Linux is planned                                                                            |
 
 Rows can be added and deleted on local databases only. Not there yet: changing table definitions. [What works, and what does not](docs/capabilities.md) has the full list, with every version that was tested.
 
 ## Try it
 
-[Download the disk image](https://github.com/Term164/mirno/releases/latest), open it and drag Mirno into your Applications folder. It works without an account. On the first start you can open a sample shop with made-up data, or connect a database of your own.
+Mirno has its [downloads](https://github.com/Term164/mirno/releases/latest) on GitHub:
+
+- **Mac:** open the disk image and drag Mirno into your Applications folder.
+- **Windows:** run the setup program. It is not signed, so Windows warns that it does not know who made it. Choose **More info**, then **Run anyway**.
+
+It works without an account. On the first start you can open a sample shop with made-up data, or connect a database of your own.
 
 When you connect a real database, your own login is enough to start. Outside Production, Mirno uses it once to create an account that can only read. For Production it writes the [script](docs/accounts.md) for your administrator.
 
@@ -140,6 +145,6 @@ Mirno means "calmly" in Slovenian. Say MEER-no. It is named after the feeling we
 
 ## Licence
 
-The source code is under the [MIT licence](LICENSE). You may build and use it for any purpose, including commercial work. The official build of 0.1.0 is free for everyone, at work too. Later official builds may need a paid licence for work. The source code stays under the MIT licence for every version released. What others wrote is named in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+The source code is under the [MIT licence](LICENSE). You may build and use it for any purpose, including commercial work. The official builds so far are free for everyone, at work too. Later ones may need a paid licence for work. The source code stays under the MIT licence for every version released. What others wrote is named in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
-When official signed builds exist, the plan is to make them free for personal use and paid for commercial use, with every feature in both. Those terms are not final and nothing is on sale.
+The plan is to make later official builds free for personal use and paid for commercial use, with every feature in both. Those terms are not final and nothing is on sale.

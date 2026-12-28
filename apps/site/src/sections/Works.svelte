@@ -3,7 +3,10 @@
   import { download, fileUrl, sourceIsPublic } from "../links";
 
   const install = download
-    ? { today: "A signed disk image, or build it from source", later: "Updates from inside Mirno" }
+    ? {
+        today: "A signed disk image for Macs, a setup program for Windows, or build it from source",
+        later: "A signed setup program for Windows, and updates from inside Mirno",
+      }
     : { today: sourceIsPublic ? "Build it from source" : "", later: "Downloads and signed builds" };
 
   /** What docs/capabilities.md says, in short. Change both together. */
@@ -36,8 +39,8 @@
     },
     {
       area: "Platforms",
-      today: "macOS on Apple silicon",
-      later: "Windows and Linux",
+      today: "macOS on Apple silicon, and 64-bit Windows",
+      later: "Linux",
     },
     { area: "Install", ...install },
   ];

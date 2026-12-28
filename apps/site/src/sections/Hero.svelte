@@ -1,7 +1,12 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { download, repositoryUrl, sourceIsPublic } from "../links";
   import Horizon from "../parts/Horizon.svelte";
   import Shot from "../parts/Shot.svelte";
+
+  /** Without a script, and on a phone, the page offers the one for Macs and leads to all of them. */
+  let onWindows = $state(false);
+  onMount(() => (onWindows = navigator.userAgent.includes("Windows NT")));
 </script>
 
 <div class="sea" data-theme="dark">
@@ -13,8 +18,13 @@
     </p>
     <div class="actions">
       {#if download}
-        <a class="main" href={download.url}>Download Mirno</a>
+        {#if onWindows}
+          <a class="main" href={download.windows}>Download for Windows</a>
+        {:else}
+          <a class="main" href={download.mac}>Download for macOS</a>
+        {/if}
         <a class="other" href={repositoryUrl}>View on GitHub</a>
+        <a class="other" href={download.page}>All platforms</a>
       {:else if sourceIsPublic}
         <a class="main" href={repositoryUrl}>View on GitHub</a>
         <a class="other" href="#build">Build it from source</a>
@@ -25,15 +35,24 @@
     </div>
     <p class="state">
       {#if download}
-        Version {download.version}, in early development. For Macs with Apple silicon and
-        {download.system}.
+        Version {download.version}, in early development. For
+        {onWindows
+          ? "64-bit Windows 10 or later"
+          : `Macs with Apple silicon and ${download.macSystem}`}.
       {:else}
-        In early development, for macOS.
+        In early development, for macOS and Windows.
         {sourceIsPublic
           ? "There are no downloads yet, so you build it from source."
           : "There are no downloads yet."}
       {/if}
     </p>
+    {#if download && onWindows}
+      <p class="state">
+        The setup program is not signed, so Windows warns that it does not know who made it. Choose <b>
+          More info
+        </b>, then <b>Run anyway</b>.
+      </p>
+    {/if}
   </div>
   <Horizon />
 </div>
@@ -86,11 +105,15 @@
     color: var(--mirno-on-accent);
     text-decoration: none;
   }
+  .state + .state {
+    margin-top: var(--mirno-space-2);
+  }
   .main:hover {
     filter: brightness(0.93);
     transition: filter var(--mirno-duration-hover);
   }
   .state {
+    max-width: 42em;
     margin-top: 20px;
     color: var(--mirno-muted);
     font-size: 16px;

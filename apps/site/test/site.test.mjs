@@ -194,21 +194,40 @@ describe("the page", () => {
     await close();
   });
 
-  it("offers the disk image that the build makes, once there is one", async () => {
+  it("offers what the build makes for the system of the visitor, once there is something", async () => {
     const { version } = JSON.parse(read("apps/site/package.json"));
     const { name } = JSON.parse(read("config/defaults.json")).product;
-    const { page, close } = await open("released");
-    const link = page.getByRole("link", { name: "Download Mirno" });
-    assert.equal(
-      await link.getAttribute("href"),
-      `${repository.url}/releases/download/v${version}/${name}_${version}_aarch64.dmg`,
-    );
-    const text = await page.locator("body").innerText();
-    assert.doesNotMatch(text, /no downloads yet/i);
     const { bundle } = JSON.parse(read("apps/desktop/src-tauri/tauri.bundle.conf.json"));
     const oldest = parseInt(bundle.macOS.minimumSystemVersion, 10);
-    assert.ok(text.includes(`macOS ${oldest} or later`));
-    await close();
+    const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+    for (const { system, kind, needs, warns, options } of [
+      { system: "macOS", kind: "aarch64.dmg", needs: `macOS ${oldest} or later`, warns: false },
+      {
+        system: "Windows",
+        kind: "x64-setup.exe",
+        needs: "Windows 10 or later",
+        warns: true,
+        options: { userAgent: windows },
+      },
+    ]) {
+      const { page, close } = await open("released", "/", options);
+      const link = page.getByRole("link", { name: `Download for ${system}` });
+      await link.waitFor();
+      assert.equal(
+        await link.getAttribute("href"),
+        `${repository.url}/releases/download/v${version}/${name}_${version}_${kind}`,
+      );
+      assert.equal(await page.getByRole("link", { name: /^download/i }).count(), 1);
+      assert.equal(
+        await page.getByRole("link", { name: "All platforms" }).getAttribute("href"),
+        `${repository.url}/releases/tag/v${version}`,
+      );
+      const text = await page.locator("body").innerText();
+      assert.doesNotMatch(text, /no downloads yet/i);
+      assert.ok(text.includes(needs));
+      assert.equal(/not signed[^]*Run anyway/.test(text), warns, `the warning, on ${system}`);
+      await close();
+    }
     const before = await open("public");
     assert.equal(await before.page.getByRole("link", { name: /download/i }).count(), 0);
     await before.close();
@@ -280,7 +299,8 @@ describe("the page", () => {
     for (const state of STATES) {
       const { page, close } = await open(state);
       const text = await page.locator("body").innerText();
-      assert.doesNotMatch(text, /100 ?%|always reversible|stays local|download (for|now)|€|\$\d/i);
+      assert.doesNotMatch(text, /100 ?%|always reversible|stays local|download now|€|\$\d/i);
+      if (state !== "released") assert.doesNotMatch(text, /download for/i);
       await close();
     }
   });

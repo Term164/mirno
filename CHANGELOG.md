@@ -4,9 +4,15 @@ What changed for the people who use Mirno, newest version first. The reasons are
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version can change how something works.
 
-## Not released yet
+## 0.2.0 · 2026-12-28
 
-- **Windows.** Mirno runs on Windows, with a setup program. Agents and paired programs work there too.
+Mirno runs on Windows. For Macs it works as before.
+
+This official build is free for everyone, at work too, like the one before it.
+
+- **Windows.** A setup program for 64-bit Windows 10 or later, on Intel and AMD processors. Agents and paired programs work there too. It was tested on Windows Server 2025 and tried on one Windows computer.
+- **The warning of Windows.** The setup program is not signed. Windows says that it does not know who made it. Choose **More info**, then **Run anyway**. Where an administrator does not allow that, it cannot be installed.
+- **Agents on Windows.** Claude Code and Codex are found when they come from the installers of their makers. One that was installed with npm is not found.
 
 ## 0.1.0 · 2026-12-27
 

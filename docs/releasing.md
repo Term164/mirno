@@ -5,9 +5,9 @@ How a version of Mirno gets its number, its tag and its page.
 ## What it takes
 
 - **A certificate.** Without one, macOS refuses a downloaded Mirno until its owner allows it in the settings of the system. It takes a membership in the [Apple Developer Program](https://developer.apple.com/programs/) and a certificate called "Developer ID Application". Only the holder of the account can make it.
-- **A certificate for Windows.** There is none yet. Without one, Windows warns that it does not know who made Mirno, and a person has to choose **More info** and **Run anyway**.
+- **No certificate for Windows.** Mirno is released there without one, see the [decision](decisions.md#product-and-process). Windows warns that it does not know who made Mirno, and a person has to choose **More info** and **Run anyway**. Say so wherever the download is offered.
 - **Terms.** The app comes with the MIT licence of its source, for everyone. Other terms for later official builds wait for the owner and a lawyer, see the [first decision](decisions.md#product-and-process).
-- **Systems.** macOS on Apple silicon is released. Windows is built and tested on a machine of GitHub, and has not been released. Linux needs a build and a try of its own.
+- **Systems.** macOS on Apple silicon and Windows are released. The one for Windows is built and tested on a machine of GitHub. Linux needs a build and a try of its own.
 
 The app looks for newer versions on the page of the newest release. Such a release must not be marked as a pre-release, because GitHub leaves those out.
 
@@ -47,24 +47,29 @@ An installed Mirno has its own data folder and its own credentials, apart from a
    ```
 
 5. Merge it into `main` through a pull request.
-6. Build the download from that commit, install it from the disk image, and open it once.
+6. Build both downloads from that commit. Install the one for Macs from the disk image, and open it once. The run on GitHub does the same with the one for Windows. Fetch what it made, into the folder where the disk image is:
+
+   ```sh
+   gh run download <number of the run> -n mirno-windows -D target/release/bundle/dmg
+   ```
+
 7. Tag that commit. The name is `v` and the number, because the app reads it from there:
 
    ```sh
-   git tag -a v0.1.0 -m "Mirno 0.1.0"
+   git tag -a v0.2.0 -m "Mirno 0.2.0"
    ```
 
    ```sh
-   git push origin v0.1.0
+   git push origin v0.2.0
    ```
 
-8. Make the page of the release from the part of the changelog, with the disk image:
+8. Make the page of the release from the part of the changelog, with both files. Add the SHA-256 of each, so that people can check what they got:
 
    ```sh
-   gh release create v0.1.0 --verify-tag --title "Mirno 0.1.0" --notes-file notes.md target/release/bundle/dmg/*.dmg
+   gh release create v0.2.0 --verify-tag --title "Mirno 0.2.0" --notes-file notes.md target/release/bundle/dmg/*.dmg target/release/bundle/dmg/*.exe
    ```
 
-9. Write the number into `released` in `config/site.json`, so that the website offers the download. Say the same in the note at the top of `README.md` and in [what works](capabilities.md#the-app). Then publish the website.
+9. Write the number into `released` in `config/site.json`, so that the website offers the downloads. Say the same in the note at the top of `README.md` and in [what works](capabilities.md#the-app). Then publish the website.
 
 A tag that is public is not moved. A mistake gets a new number.
 

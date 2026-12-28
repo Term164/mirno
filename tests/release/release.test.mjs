@@ -53,7 +53,8 @@ it("installs under a name of its own, so a build for development keeps its data 
   const domain = new URL(json("config/site.json").address).hostname.split(".").reverse().join(".");
   assert.equal(identifier, `${domain}.desktop`);
   assert.notEqual(identifier, product.developmentIdentifier);
-  assert.ok(bundle.targets.includes("dmg"), "there is something to download");
+  for (const kind of ["dmg", "nsis"])
+    assert.ok(bundle.targets.includes(kind), `${kind} is something to download`);
 });
 
 it("leaves the sample projects and the simulated agent out of what people install", () => {

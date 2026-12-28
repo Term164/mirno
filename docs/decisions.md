@@ -6,8 +6,10 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 
 - Source under MIT. Official signed binaries: free for personal use, paid for commercial use, with a perpetual fallback licence. No feature gates, accounts or AI credits.
   Why: Owner's choice, following Yaak. No licence check ships before owner and legal review. (2026-12-22)
-- The official build of 0.1.0 is under the MIT licence, for work as well. The providers' terms were not reviewed before it.
-  Why: The owner wants people to download Mirno and not build it, and decided so knowing both. Later versions can have other terms, this one keeps its own. The README and the changelog say so from the start, because a price that comes as a surprise costs trust. (2026-12-27)
+- The official builds up to 0.2.0 are under the MIT licence, for work as well. The providers' terms were not reviewed before them.
+  Why: The owner wants people to download Mirno and not build it, and decided so knowing both. Later versions can have other terms, these keep their own. The README and the changelog say so from the start, because a price that comes as a surprise costs trust. (2026-12-27)
+- The setup program for Windows is released without a certificate, and the site, the README and the release say so before anyone downloads it.
+  Why: Owner's choice for now. A new certificate would not end the warning of Windows until many people have installed Mirno. The one that is cheap for open source is withdrawn once software is sold, which is planned. (2026-12-28)
 - What ships from others is under a licence listed in `config/licenses.json`. A check asks Cargo and Vite what ships and writes the notices from it. See [`docs/licenses.md`](licenses.md).
   Why: An update can bring a new licence in unnoticed, and a list written by hand is wrong after the next one. A script of our own reads Rust and JavaScript together and needs no other tool. (2026-12-24)
 - The app names only the licence of the source code. It says nothing about official builds.
@@ -638,7 +640,7 @@ How it works is in [Changing data](changes.md).
 - When the chosen agent is not ready and another one is, Mirno offers the other and does not switch by itself.
   Why: Questions and rows would go to another company without a word. (2026-12-25)
 - Mirno looks for a newer version when a person asks, or at the start once they turned that on. It installs nothing.
-  Why: Mirno is described as quiet, and GitHub sees the network address of whoever asks. A program that replaces itself needs signed builds, which do not exist yet. (2026-12-25)
+  Why: Mirno is described as quiet, and GitHub sees the network address of whoever asks. A program that replaces itself needs signed builds, which do not exist for Windows. (2026-12-25)
 - The update check asks for the head of the page of the newest release and reads the version from the address it leads to.
   Why: It is one short question without a library for the web, and nothing from the network is shown but a version that could be read as one. (2026-12-25)
 - The log file takes lines of Mirno's own code only, whatever `MIRNO_LOG` says, and of a panic only where it happened.
