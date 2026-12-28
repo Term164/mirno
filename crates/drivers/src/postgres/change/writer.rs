@@ -71,7 +71,7 @@ async fn admit(
     }
     account::verify_writer(&signed_in.link.client, signed_in.version, rights)
         .await
-        .map_err(|reason| unfit_account(reason, rights))?;
+        .map_err(|refusal| unfit_account(&refusal.for_people(), rights))?;
     Ok(signed_in)
 }
 

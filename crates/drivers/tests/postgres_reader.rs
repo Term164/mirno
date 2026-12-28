@@ -331,7 +331,15 @@ async fn verdict(db: &TestDb, login: &mirno_fixtures::Login) -> Option<String> {
                 .err()
                 .expect("an unverified account is refused for agents");
             assert_eq!(error.code, ErrorCode::CapabilityDisabled);
-            assert!(error.message.contains(&reason), "{error:?} / {reason}");
+            // An agent hears the reason, and not where PUBLIC has a right.
+            let (told, places) = reason
+                .split_once(" PUBLIC has")
+                .unwrap_or((reason.as_str(), ""));
+            assert!(error.message.contains(told), "{error:?} / {reason}");
+            assert!(
+                places.is_empty() || !error.message.contains("PUBLIC"),
+                "{error:?}"
+            );
             assert!(!reason.is_empty());
             Some(reason)
         }
@@ -464,24 +472,61 @@ async fn rights_borrowed_from_a_role_count_even_when_not_inherited() {
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn a_right_granted_to_public_counts_for_everyone() {
+async fn a_right_granted_to_public_counts_for_everyone_and_people_are_told_where() {
     let db = TestDb::new(SETUP).await;
     let admin = db.admin().await;
     assert_eq!(verdict(&db, &db.reader).await, None);
     admin
-        .batch_execute("GRANT INSERT ON app.t TO PUBLIC")
+        .batch_execute("CREATE TABLE app.a (x int); CREATE TABLE app.b (x int);")
         .await
-        .expect("grant");
-    assert!(
-        verdict(&db, &db.reader)
-            .await
-            .expect("refused")
-            .contains("can change data")
-    );
+        .expect("tables");
+    for (grant, revoke, places) in [
+        (
+            "GRANT INSERT ON app.t TO PUBLIC",
+            "REVOKE INSERT ON app.t FROM PUBLIC",
+            "app.t",
+        ),
+        // A table counts once, whatever the rights on it and its columns.
+        (
+            "GRANT ALL ON app.t TO PUBLIC; GRANT UPDATE (v) ON app.t TO PUBLIC",
+            "REVOKE ALL ON app.t FROM PUBLIC; REVOKE UPDATE (v) ON app.t FROM PUBLIC",
+            "app.t",
+        ),
+        (
+            "GRANT UPDATE (v) ON app.t TO PUBLIC",
+            "REVOKE UPDATE (v) ON app.t FROM PUBLIC",
+            "app.t",
+        ),
+        (
+            "GRANT CREATE ON SCHEMA app TO PUBLIC",
+            "REVOKE CREATE ON SCHEMA app FROM PUBLIC",
+            "the schema app",
+        ),
+        (
+            "GRANT CREATE ON DATABASE {database} TO PUBLIC",
+            "REVOKE CREATE ON DATABASE {database} FROM PUBLIC",
+            "the database",
+        ),
+        (
+            "GRANT ALL ON app.a, app.b, app.t TO PUBLIC; GRANT USAGE ON SEQUENCE app.s TO PUBLIC",
+            "REVOKE ALL ON app.a, app.b, app.t FROM PUBLIC; REVOKE USAGE ON SEQUENCE app.s FROM PUBLIC",
+            "app.a, app.b, app.s and 1 more",
+        ),
+    ] {
+        let fill = |sql: &str| sql.replace("{database}", &db.name);
+        admin.batch_execute(&fill(grant)).await.expect(grant);
+        assert_eq!(
+            verdict(&db, &db.reader).await,
+            Some(format!(
+                "Everybody can change data in this database. PUBLIC has write rights on {places}."
+            )),
+            "{grant}"
+        );
+        admin.batch_execute(&fill(revoke)).await.expect(revoke);
+        assert_eq!(verdict(&db, &db.reader).await, None, "{revoke}");
+    }
     admin
-        .batch_execute(
-            "REVOKE INSERT ON app.t FROM PUBLIC; GRANT EXECUTE ON FUNCTION app.definer() TO PUBLIC",
-        )
+        .batch_execute("GRANT EXECUTE ON FUNCTION app.definer() TO PUBLIC")
         .await
         .expect("definer");
     assert!(
@@ -489,6 +534,24 @@ async fn a_right_granted_to_public_counts_for_everyone() {
             .await
             .expect("refused")
             .contains("another account")
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_right_of_the_account_itself_is_named_before_one_of_public() {
+    let db = TestDb::new(SETUP).await;
+    db.admin()
+        .await
+        .batch_execute(&format!(
+            "GRANT INSERT ON app.t TO PUBLIC; GRANT INSERT ON app.t TO \"{}\"",
+            db.reader.user
+        ))
+        .await
+        .expect("grant");
+    assert_eq!(
+        verdict(&db, &db.reader).await.as_deref(),
+        Some("This account can change data.")
     );
 }
 

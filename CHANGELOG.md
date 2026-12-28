@@ -6,13 +6,14 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new min
 
 ## 0.2.0 · 2026-12-28
 
-Mirno runs on Windows. For Macs it works as before.
+Mirno runs on Windows.
 
 This official build is free for everyone, at work too, like the one before it.
 
 - **Windows.** A setup program for 64-bit Windows 10 or later, on Intel and AMD processors. Agents and paired programs work there too. It was tested on Windows Server 2025 and tried on one Windows computer.
 - **The warning of Windows.** The setup program is not signed. Windows says that it does not know who made it. Choose **More info**, then **Run anyway**. Where an administrator does not allow that, it cannot be installed.
 - **Agents on Windows.** Claude Code and Codex are found when they come from the installers of their makers. One that was installed with npm is not found.
+- **Accounts.** When everybody can change data in a PostgreSQL database, Mirno says so and names the tables. Before, it blamed the account it had just created.
 
 ## 0.1.0 · 2026-12-27
 
