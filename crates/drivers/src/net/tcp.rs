@@ -16,7 +16,8 @@ use tokio::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reach {
     Anywhere,
-    /// The connection has no encryption, so only this machine may answer. A name is trusted for
+    /// The connection has no encryption because the server is on this machine, so only this machine
+    /// may answer. A name is trusted for
     /// that only through the addresses it resolves to now.
     LoopbackOnly,
 }

@@ -59,6 +59,9 @@ pub enum TlsPolicy {
     /// No encryption. Refused unless the traffic stays on one machine: a loopback host, reached
     /// directly or from the SSH host at the end of a tunnel.
     LoopbackOnly,
+    /// No encryption, wherever the server is. A person chose it for a server that offers none.
+    /// The password itself is still never sent as plain text.
+    Unencrypted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

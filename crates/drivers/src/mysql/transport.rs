@@ -25,7 +25,7 @@ pub(crate) fn build_opts(
             }
             Some(ssl)
         }
-        TlsPolicy::LoopbackOnly => None,
+        TlsPolicy::LoopbackOnly | TlsPolicy::Unencrypted => None,
     };
     OptsBuilder::default()
         .ip_or_hostname(address.ip().to_string())

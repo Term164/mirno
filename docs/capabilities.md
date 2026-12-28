@@ -20,7 +20,7 @@ What Mirno can do on each database, which versions were tested, and the limits t
 | Change rows after a review                       | Yes, when the file can be written | With a second account, on the main server, on 18 | With a second account, on the main server, on 8.4 |
 | Undo a change for seven days                     | Wherever a change is possible     | Wherever a change is possible                    | Wherever a change is possible                     |
 | Test a change on a dump first                    | Yes                               | Yes                                              | Yes                                               |
-| Encrypted connection                             | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
+| Encrypted connection                             | A file, so there is none          | Checked TLS, SSH, or none when a person chooses  | Checked TLS, SSH, or none when a person chooses   |
 
 - **Reading** always means one statement that cannot change anything. A person's own query is held to that as well. A tab can hold several statements, and **Run** takes the one under the cursor or the selection.
 - **A MySQL account that can only read** usually has no rights on functions and triggers. MySQL then hides them, and the Explorer says that some may be missing.

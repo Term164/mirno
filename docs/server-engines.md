@@ -58,8 +58,10 @@ A system database or schema (`mysql`, `information_schema`, `performance_schema`
 
 ## Transport
 
-- TLS always verifies the certificate and the host name. There is no "encrypt without checking" option.
-- No encryption is allowed only when the server is on a loopback address. A name such as `localhost` is resolved first and only its loopback addresses are used; if it has none the connection is refused.
+- TLS always verifies the certificate and the host name, and it is the default. There is no "encrypt without checking" option.
+- A person can choose to connect unencrypted to a server elsewhere. It is never the default, a test of the connection warns about it, and a stored password has to be typed again for it. When a server says that it has no TLS, the connection ends with that reason. Mirno never goes on without encryption by itself.
+- Without encryption over a network, a server that asks for the password as plain text does not get it, on either engine. Everything else can be read and changed on the way: statements, rows, and on MySQL the passwords of accounts that Mirno creates.
+- The choice of no encryption for this computer is only for a loopback address. A name such as `localhost` is resolved first and only its loopback addresses are used; if it has none the connection is refused.
 - An SSH tunnel pins the host key. A different key ends the connection. The database's TLS name stays the configured host, not the local end of the tunnel.
 - Identity is the server's own identifier plus the database, never the address: `system_identifier`, database OID and replica state on PostgreSQL, `server_uuid` and database on MySQL. It is compared before each execution. On MySQL the server is compared on every connection the driver opens, see below.
 

@@ -200,6 +200,14 @@ pub(super) fn route_unavailable() -> DriverError {
     )
 }
 
+/// The server answered that it has no TLS. Someone on the way can answer that too, so Mirno never
+/// goes on without encryption by itself.
+pub(crate) fn tls_not_offered() -> DriverError {
+    tls_failed(
+        "This server does not offer encryption. Turn on TLS on the server, use an SSH tunnel, or choose to connect unencrypted.",
+    )
+}
+
 /// The reason a certificate or handshake was refused.
 pub(crate) fn tls_error(error: &TlsError) -> DriverError {
     let message = match error {

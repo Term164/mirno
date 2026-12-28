@@ -99,6 +99,7 @@ fn to_server(server: &DraftServer) -> ServerEndpoint {
                 ca_file: ca_file.as_ref().map(PathBuf::from),
             },
             DraftTls::LoopbackOnly => TlsPolicy::LoopbackOnly,
+            DraftTls::Unencrypted => TlsPolicy::Unencrypted,
         },
         ssh: server.ssh.as_ref().map(|ssh| SshTunnel {
             host: ssh.host.clone(),
@@ -344,6 +345,7 @@ fn validate_server(
             },
         },
         DraftTls::LoopbackOnly => DraftTls::LoopbackOnly,
+        DraftTls::Unencrypted => DraftTls::Unencrypted,
     };
     let ssh = server
         .ssh
@@ -370,18 +372,18 @@ pub(crate) fn is_on_this_computer(draft: &ValidDraft) -> bool {
         .is_none_or(|server| server.ssh.is_none() && is_loopback(&server.host))
 }
 
-/// The loopback rule: no encryption is allowed only when the server is on this machine, reached
-/// directly or from the SSH host at the end of a tunnel. A check reports it as a step; a save
-/// refuses it.
+/// The loopback rule: that choice is only for a server on this machine, reached directly or from
+/// the SSH host at the end of a tunnel. A server elsewhere needs a choice of its own. A check
+/// reports it as a step; a save refuses it.
 pub(crate) fn transport_problem(draft: &ValidDraft) -> Option<&'static str> {
     let server = draft.server()?;
     (matches!(server.tls, DraftTls::LoopbackOnly) && !is_loopback(&server.host))
         .then_some(TRANSPORT_REFUSED)
 }
 
-/// Shown when the loopback rule refuses an unencrypted connection.
+/// Shown when the loopback rule refuses a connection.
 pub(crate) const TRANSPORT_REFUSED: &str =
-    "This server is on another machine, so the connection must be encrypted. Turn on TLS for it.";
+    "This server is on another machine. Turn on TLS for it, or choose to connect unencrypted.";
 
 fn validate_ssh(rules: &Rules<'_>, ssh: &DraftSsh) -> Result<DraftSsh, ServiceError> {
     let host = rules.host("SSH host", &ssh.host)?;

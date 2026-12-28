@@ -83,6 +83,21 @@ fn tls_failure(error: &tokio_postgres::Error) -> Option<DriverError> {
     None
 }
 
+/// What the driver library says when the server answers the request for TLS with a no.
+const NO_TLS: &str = "server does not support TLS";
+
+/// Whether the error or one it came from reads `text`. For reasons that have no type of their own.
+fn says(error: &tokio_postgres::Error, text: &str) -> bool {
+    let mut source = error.source();
+    while let Some(inner) = source {
+        if inner.to_string() == text {
+            return true;
+        }
+        source = inner.source();
+    }
+    false
+}
+
 pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
     let failed = |message: &str| {
         DriverError::new(ErrorCode::ConnectionFailed, message)
@@ -107,10 +122,21 @@ pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
     if let Some(told) = tls_failure(error) {
         return told;
     }
+    if says(error, NO_TLS) {
+        return crate::net::tls_not_offered();
+    }
+    if says(error, super::transport::PLAIN_PASSWORD) {
+        return failed(
+            "The server asked for the password in plain text, which Mirno does not send without encryption.",
+        )
+        .in_category(FailureCategory::Login);
+    }
     if too_large(error) {
         return failed("The server sent more data than a login allows.");
     }
-    failed("The server could not be reached, or it does not accept this kind of connection.")
+    failed(
+        "The server ended the connection before Mirno could sign in. Check that PostgreSQL answers on this port.",
+    )
 }
 
 fn position(db: &DbError) -> Option<u32> {

@@ -169,6 +169,19 @@ describe("the setup form", () => {
     expect(chosen.closest("[role=radiogroup]")?.getAttribute("aria-invalid")).toBe("true");
   });
 
+  it("connects unencrypted to a server elsewhere only when that is chosen", async () => {
+    const { transport } = await mountSetup({ draft: saved() });
+    const unencrypted = page.getByRole("radio", { name: /Unencrypted, over the network/ });
+    await expect.element(unencrypted).not.toBeChecked();
+    await unencrypted.click();
+    await button("Test connection").click();
+    await expect.element(page.getByText("Connected.")).toBeVisible();
+    const sent = transport.requests.filter((r) => r.kind === "checkDraft").at(-1);
+    expect(sent).toMatchObject({
+      draft: { endpoint: { server: { tls: { kind: "unencrypted" } } } },
+    });
+  });
+
   it("does not take the focus from someone who types while a check runs", async () => {
     await mountSetup({ draft: saved(), delayMs: 80 });
     const start = page.getByRole("button", { name: "Test connection" });

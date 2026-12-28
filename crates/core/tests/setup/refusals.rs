@@ -179,6 +179,26 @@ async fn the_loopback_rule_is_a_report_step_and_a_save_refusal() {
     assert_eq!(step.status, StepStatus::Failed);
     assert!(h.connector.attempts.lock().unwrap().is_empty());
     assert!(save(&h, d.clone(), keep()).await.is_err());
+    // A server elsewhere needs a choice of its own, and the report says what that means.
+    let mut chosen = d.clone();
+    if let DraftEndpoint::Postgres { server } = &mut chosen.endpoint {
+        server.tls = DraftTls::Unencrypted;
+    }
+    let report = check(&h, chosen.clone(), keep()).await;
+    assert_eq!(report.outcome, CheckOutcome::Connected);
+    let step = report
+        .steps
+        .iter()
+        .find(|s| s.step == CheckStepKind::Transport)
+        .unwrap();
+    assert_eq!(step.status, StepStatus::Warning);
+    assert!(step.message.contains("can read"), "{}", step.message);
+    let (saved, _, _) = save(&h, chosen, keep()).await.unwrap();
+    let (kept, _) = load(&h, &saved.id).await;
+    let DraftEndpoint::Postgres { server } = kept.endpoint else {
+        panic!("another engine")
+    };
+    assert_eq!(server.tls, DraftTls::Unencrypted);
     if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
         server.host = "localhost".into();
     }

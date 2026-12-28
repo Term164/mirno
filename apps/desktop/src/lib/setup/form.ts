@@ -16,7 +16,7 @@ import {
 
 import { isLoopbackHost } from "./validate";
 
-export type TlsChoice = "verify" | "loopbackOnly";
+export type TlsChoice = "verify" | "loopbackOnly" | "unencrypted";
 export type SshAuthChoice = "agent" | "keyFile";
 
 /** What the person is editing. Everything is text, so a half-typed port is not an error yet. */
@@ -154,12 +154,8 @@ export function fromDraft(draft: ConnectionDraft): FormValues {
   values.schema = server.schema ?? "";
   values.user = server.user;
   values.changeUser = server.changeUser ?? "";
-  if (server.tls.kind === "verify") {
-    values.tls = "verify";
-    values.caFile = server.tls.caFile ?? "";
-  } else {
-    values.tls = "loopbackOnly";
-  }
+  values.tls = server.tls.kind;
+  if (server.tls.kind === "verify") values.caFile = server.tls.caFile ?? "";
   if (server.ssh) {
     values.ssh = true;
     values.sshHost = server.ssh.host;
@@ -190,9 +186,9 @@ function serverOf(values: FormValues): DraftServer {
     user: trimmed(values.user),
     changeUser: usesChangePassword(values) ? trimmed(values.changeUser) : null,
     tls:
-      values.tls === "loopbackOnly"
-        ? { kind: "loopbackOnly" }
-        : { kind: "verify", caFile: trimmed(values.caFile) === "" ? null : trimmed(values.caFile) },
+      values.tls === "verify"
+        ? { kind: "verify", caFile: trimmed(values.caFile) === "" ? null : trimmed(values.caFile) }
+        : { kind: values.tls },
     ssh: values.ssh
       ? {
           host: trimmed(values.sshHost),

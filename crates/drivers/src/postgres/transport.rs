@@ -6,7 +6,7 @@
 
 use super::limits;
 use crate::{
-    Credentials, DriverError, ServerEndpoint,
+    Credentials, DriverError, ServerEndpoint, TlsPolicy,
     net::{BoxedStream, Road, server_name, tls_config},
 };
 use mirno_contracts::ErrorCode;
@@ -30,14 +30,25 @@ fn refused(message: &str) -> DriverError {
     DriverError::new(ErrorCode::ConnectionFailed, message)
 }
 
+/// The request for the password as plain text, as the protocol numbers it.
+const CLEARTEXT_PASSWORD: [u8; 4] = 3_i32.to_be_bytes();
+
+/// Why the stream ended when the server made that request on an unencrypted network.
+pub(super) const PLAIN_PASSWORD: &str = "the server asked for the password in plain text";
+
 /// Watches the bytes the server sends, once the protocol is in its framed phase, and fails the
-/// stream when a message is larger than any limit allows.
+/// stream when a message is larger than any limit allows, or when it asks for the password as plain
+/// text on a network that others can read. The client library would answer that.
 #[derive(Debug, Default)]
 struct Frames {
     header: [u8; 5],
     header_len: usize,
     remaining: u64,
     fetch_bytes: u64,
+    keeps_password: bool,
+    /// The kind of login the server asks for, and how much of it has arrived.
+    login: [u8; 4],
+    login_len: usize,
 }
 
 impl Frames {
@@ -47,6 +58,9 @@ impl Frames {
                 let take = usize::try_from(self.remaining)
                     .unwrap_or(usize::MAX)
                     .min(data.len());
+                if self.keeps_password && self.header[0] == b'R' {
+                    self.read_login(&data[..take])?;
+                }
                 self.remaining -= take as u64;
                 data = &data[take..];
                 continue;
@@ -60,6 +74,7 @@ impl Frames {
                 break;
             }
             self.header_len = 0;
+            self.login_len = 0;
             let length = i32::from_be_bytes([
                 self.header[1],
                 self.header[2],
@@ -91,6 +106,19 @@ impl Frames {
         }
         Ok(())
     }
+
+    fn read_login(&mut self, data: &[u8]) -> io::Result<()> {
+        let take = (self.login.len() - self.login_len).min(data.len());
+        self.login[self.login_len..self.login_len + take].copy_from_slice(&data[..take]);
+        self.login_len += take;
+        if take > 0 && self.login_len == self.login.len() && self.login == CLEARTEXT_PASSWORD {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                PLAIN_PASSWORD,
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn too_large() -> io::Error {
@@ -118,6 +146,17 @@ impl<S> Wire<S> {
         Self {
             inner,
             frames: Some(Frames::default()),
+        }
+    }
+
+    /// Without encryption, on a network that others can read.
+    fn exposed(inner: S) -> Self {
+        Self {
+            inner,
+            frames: Some(Frames {
+                keeps_password: true,
+                ..Frames::default()
+            }),
         }
     }
 }
@@ -269,10 +308,10 @@ impl Dial {
 
     async fn stream(&self) -> Result<Wire<Conn>, DriverError> {
         let stream = Conn(self.road.open().await?);
-        Ok(if self.tls.is_some() {
-            Wire::plain(stream)
-        } else {
-            Wire::framed(stream)
+        Ok(match self.server.tls {
+            TlsPolicy::Verify { .. } => Wire::plain(stream),
+            TlsPolicy::LoopbackOnly => Wire::framed(stream),
+            TlsPolicy::Unencrypted => Wire::exposed(stream),
         })
     }
 
@@ -390,6 +429,90 @@ mod tests {
         assert!(frames.feed(&notice).is_err());
         let mut frames = Frames::default();
         assert!(frames.feed(&[b'D', 0, 0, 0, 2]).is_err());
+    }
+
+    #[test]
+    fn a_plain_password_is_refused_only_where_others_can_read_it() {
+        let asks = |kind: i32| {
+            let mut out = vec![b'R'];
+            out.extend_from_slice(&8_i32.to_be_bytes());
+            out.extend_from_slice(&kind.to_be_bytes());
+            out
+        };
+        for step in [1, 2, 5, 7, 9] {
+            let feed = |frames: &mut Frames, bytes: &[u8]| {
+                bytes.chunks(step).try_for_each(|chunk| frames.feed(chunk))
+            };
+            let mut exposed = Wire::exposed(()).frames.expect("framed");
+            feed(&mut exposed, &asks(0)).expect("no password is asked for");
+            let error = feed(&mut exposed, &asks(3)).expect_err("refused");
+            assert_eq!(error.to_string(), PLAIN_PASSWORD, "{step}");
+            let mut framed = Wire::framed(()).frames.expect("framed");
+            feed(&mut framed, &asks(3)).expect("nobody else can read it");
+        }
+    }
+
+    /// A server that reads one message, sends `answer` and waits for the client to go. It returns
+    /// what the client sent after that.
+    async fn answering(answer: Vec<u8>) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let task = tokio::spawn(async move {
+            let (mut client, _) = listener.accept().await.expect("a client");
+            let length = client.read_i32().await.expect("a length");
+            let mut message = vec![0; usize::try_from(length).expect("a length") - 4];
+            client.read_exact(&mut message).await.expect("a message");
+            client.write_all(&answer).await.expect("sent");
+            let mut rest = Vec::new();
+            let _ = client.read_to_end(&mut rest).await;
+            rest
+        });
+        (port, task)
+    }
+
+    async fn refusal(port: u16, tls: TlsPolicy) -> DriverError {
+        let server = ServerEndpoint {
+            host: "127.0.0.1".to_owned(),
+            port,
+            database: "app".to_owned(),
+            schema: None,
+            user: "reader".to_owned(),
+            tls,
+            ssh: None,
+        };
+        let credentials = Credentials {
+            password: Some(crate::Secret::new("SENTINEL-PASSWORD")),
+            ssh_passphrase: None,
+        };
+        let dial = Dial::new(&server, &credentials).expect("settings");
+        dial.connect("").await.err().expect("refused")
+    }
+
+    #[tokio::test]
+    async fn a_server_without_tls_is_told_as_that_and_gets_nothing_more() {
+        let (port, server) = answering(b"N".to_vec()).await;
+        let error = refusal(port, TlsPolicy::Verify { ca_file: None }).await;
+        assert_eq!(error.category, crate::FailureCategory::Tls);
+        assert!(
+            error.message.contains("does not offer encryption"),
+            "{}",
+            error.message
+        );
+        assert!(server.await.expect("ended").is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unencrypted_server_that_asks_for_the_plain_password_does_not_get_it() {
+        let ask = [&b"R"[..], &8_i32.to_be_bytes(), &3_i32.to_be_bytes()].concat();
+        let (port, server) = answering(ask).await;
+        let error = refusal(port, TlsPolicy::Unencrypted).await;
+        assert_eq!(error.category, crate::FailureCategory::Login);
+        assert!(error.message.contains("plain text"), "{}", error.message);
+        let sent = server.await.expect("ended");
+        assert!(!String::from_utf8_lossy(&sent).contains("SENTINEL"));
     }
 
     #[test]

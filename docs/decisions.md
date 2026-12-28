@@ -256,6 +256,10 @@ How it works is in [Changing data](changes.md).
   Why: The person has just answered the same question in the window, and the owner found the second one too much. An address that belongs to a tunnel does not say where the database is. (2026-12-26)
 - When the certificate of a server on this computer is not trusted, the test offers to connect without encryption. It is never chosen for the person.
   Why: Local servers make certificates that nobody signed, and the way out was further down in the form. (2026-12-26)
+- A person can choose to connect unencrypted to a server on another computer. It is never preselected, an address with `sslmode=disable` does not choose it, and the test warns each time. There is still no way to encrypt without checking the certificate.
+  Why: Many developers work with servers that offer no encryption and that they cannot change. The owner decided that Mirno has to reach them. The error now says that the server offers none, since the old one named no cause. (2026-12-28)
+- Over such a connection Mirno does not answer a request for the password as plain text.
+  Why: Anyone on the way could make that request and would then have the password. (2026-12-28)
 
 ## What Mirno stores
 

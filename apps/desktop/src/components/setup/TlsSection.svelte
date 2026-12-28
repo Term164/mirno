@@ -49,13 +49,35 @@
         }}
       />
       <span>
-        No encryption, for this computer only
+        {setup.values.ssh
+          ? "No encryption, for a database on the SSH host only"
+          : "No encryption, for this computer only"}
         <span class="note">
-          {#if loopback}
+          {#if loopback && setup.values.ssh}
+            SSH encrypts the way to its host, and the database is there.
+          {:else if loopback}
             Allowed because the host is on this computer.
           {:else}
             Only for localhost or a loopback address. Enter one as the host to use it.
           {/if}
+        </span>
+      </span>
+    </label>
+    <label class="s-choice">
+      <input
+        type="radio"
+        name="tls"
+        checked={setup.values.tls === "unencrypted"}
+        onchange={() => {
+          setup.values.tls = "unencrypted";
+          setup.fields.leave("tls");
+        }}
+      />
+      <span>
+        Unencrypted, over the network
+        <span class="note">
+          For a server that offers no encryption. Others on the network can read and change what is
+          sent, your data included. Use it only on a network you trust.
         </span>
       </span>
     </label>

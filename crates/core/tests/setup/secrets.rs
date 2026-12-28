@@ -358,6 +358,7 @@ async fn the_password_is_bound_to_everything_that_decides_which_server_gets_it()
             }),
         ),
         ("tls off", Box::new(|s| s.tls = DraftTls::LoopbackOnly)),
+        ("unencrypted", Box::new(|s| s.tls = DraftTls::Unencrypted)),
     ];
     for (what, change) in refused {
         let mut d = edit(&c, ssh_with(&p, "jump.test", KEY_A, "me"));

@@ -369,7 +369,7 @@ impl Service {
         }
     }
 
-    /// The rule that only a server on this machine may be reached without encryption.
+    /// The rule that a server elsewhere is reached without encryption only when a person chose that.
     fn check_transport(valid: &ValidDraft, server: &DraftServer, found: &Findings) -> bool {
         found.begin(CheckStepKind::Transport);
         if let Some(problem) = transport_problem(valid) {
@@ -382,6 +382,17 @@ impl Service {
             }
             DraftTls::LoopbackOnly => {
                 "Not encrypted. That is allowed here because the server is on this machine."
+            }
+            DraftTls::Unencrypted => {
+                found.warned(
+                    CheckStepKind::Transport,
+                    if server.ssh.is_some() {
+                        "Not encrypted between the SSH host and the server. Others on that network can read and change what is sent."
+                    } else {
+                        "Not encrypted. Others on the network can read and change what is sent."
+                    },
+                );
+                return true;
             }
         };
         found.passed(CheckStepKind::Transport, message);
