@@ -38,7 +38,7 @@ An installed Mirno has its own data folder and its own credentials, apart from a
 ## Each time
 
 1. Choose the number. A fault that is fixed raises the last part. Something new raises the middle one.
-2. Write it into `Cargo.toml` at the root, into `apps/desktop/src-tauri/tauri.conf.json` and into every `package.json` that has a version. Run `cargo check`, so that `Cargo.lock` follows. `pnpm test:release` fails when one was missed.
+2. Write it into `Cargo.toml` at the root, into `apps/desktop/src-tauri/tauri.conf.json` and into every `package.json` that has a version. Run `cargo check`, so that `Cargo.lock` follows. Run `pnpm --filter @mirno/mcp-view build`, because the view holds the number too. `pnpm test:release` fails when one was missed.
 3. In [`CHANGELOG.md`](../CHANGELOG.md), describe what changed for the people who use Mirno, and give it the day.
 4. Run every check, also the ones that need Docker and the installed agents:
 
