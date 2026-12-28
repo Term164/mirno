@@ -18,6 +18,10 @@
 //! Rights that reach beyond tables are refused too: an explicit grant on a system function (such as
 //! `pg_read_file`), a language, a foreign data wrapper or a foreign server.
 //!
+//! A write right of PUBLIC is told apart from one of the account, because no other account would be
+//! without it. People are told where it is. An agent is not: the names may be of tables that it was
+//! not given.
+//!
 //! Predefined roles: only `pg_read_all_data` is accepted. The others reach settings, other
 //! sessions' statements, server files, programs or writes.
 //!
@@ -33,26 +37,59 @@
 use tokio_postgres::Client;
 
 use super::code_paths;
-use crate::WriteRights;
+use crate::{
+    WriteRights,
+    limits::{CHECK_TIMEOUT_MS, MAX_NAMED_OBJECTS},
+    messages::label,
+};
 use std::time::Duration;
 
-/// What the check found. A reason is a sentence for people.
+/// Why an account does not fit, in a sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Refusal {
+    /// Names nothing of the database, so an agent may read it too.
+    pub reason: &'static str,
+    /// Where the rights are, with names from the database. For people only.
+    places: Option<String>,
+}
+
+impl Refusal {
+    pub fn for_people(&self) -> String {
+        match &self.places {
+            Some(places) => format!("{} {places}", self.reason),
+            None => self.reason.to_owned(),
+        }
+    }
+}
+
+impl From<&'static str> for Refusal {
+    fn from(reason: &'static str) -> Self {
+        Self {
+            reason,
+            places: None,
+        }
+    }
+}
+
+/// What the check found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Verdict {
     /// An account that can do nothing but read.
     Verified,
     /// The reason is about the account, so another account could be used. A check that could not
     /// be answered is this too.
-    AccountRefused(&'static str),
+    AccountRefused(Refusal),
     /// The reason is about the database itself.
-    DatabaseRefused(&'static str),
+    DatabaseRefused(Refusal),
 }
 
 /// What the roles of the account allow.
 enum Roles {
     /// Nothing beyond the purpose.
     Restricted,
-    Refused(&'static str),
+    Refused(Refusal),
+    /// PUBLIC has the right, so every account of the database has it.
+    EverybodyRefused(Refusal),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,60 +148,122 @@ struct Role {
 #[derive(Default)]
 struct Findings {
     writes: bool,
+    everybody_writes: bool,
     owns: bool,
     definer: bool,
     reaches: bool,
 }
 
-fn scan_sql(version: i32, purpose: Purpose) -> String {
+/// One kind of object whose rights can change something.
+struct Place {
+    /// SQL for what the object is called in a sentence.
+    name: &'static str,
+    /// The objects, with each of their rights as a row of `a`.
+    from: &'static str,
+    /// Which of these rights do more than the purpose allows.
+    harmful: String,
+}
+
+fn places(version: i32, purpose: Purpose) -> Vec<Place> {
     let rights = purpose.harmless_rights();
     let sequences = purpose.harmless_for_sequences();
-    // In the system schemas only reading is harmless, whatever the purpose.
-    let harmless = |relation: &str| {
-        format!(
-            "(a.privilege_type IN ('SELECT') OR (a.privilege_type IN ({rights}) \
-             OR {relation}.relkind = 'S' AND a.privilege_type IN ({sequences})) AND {relation}.relnamespace \
-             NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace))"
-        )
-    };
-    // Each clause is one way to change something. `a.grantee = 0` is PUBLIC. PostgreSQL itself
+    // In the system schemas only reading is harmless, whatever the purpose. PostgreSQL itself
     // grants PUBLIC `UPDATE` on `pg_settings`, which is `set_config` under another name; a read-only
     // transaction and the session's `SET LOCAL` settings already contain that, so it is not a finding.
-    let mut clauses = [
-        format!(
-            "EXISTS (SELECT 1 FROM pg_catalog.pg_class c, LATERAL pg_catalog.aclexplode(c.relacl) a \
-             WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND NOT {} \
-             AND NOT (c.oid = 'pg_catalog.pg_settings'::regclass AND a.grantee = 0 AND a.privilege_type = 'UPDATE'))",
-            harmless("c")
-        )
-        .as_str(),
-        format!(
-            "EXISTS (SELECT 1 FROM pg_catalog.pg_attribute t JOIN pg_catalog.pg_class c ON c.oid = t.attrelid, \
-             LATERAL pg_catalog.aclexplode(t.attacl) a \
-             WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND NOT {})",
-            harmless("c")
-        )
-        .as_str(),
-        "EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n, LATERAL pg_catalog.aclexplode(n.nspacl) a \
-         WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND a.privilege_type <> 'USAGE')",
-        "EXISTS (SELECT 1 FROM pg_catalog.pg_database d, LATERAL pg_catalog.aclexplode(d.datacl) a \
-         WHERE d.datname = pg_catalog.current_database() \
-         AND (a.grantee = ANY($1::oid[]) OR a.grantee = 0) \
-         AND a.privilege_type NOT IN ('CONNECT', 'TEMPORARY'))",
-        "EXISTS (SELECT 1 FROM pg_catalog.pg_tablespace s, LATERAL pg_catalog.aclexplode(s.spcacl) a \
-         WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0))",
-        "EXISTS (SELECT 1 FROM pg_catalog.pg_largeobject_metadata l, LATERAL pg_catalog.aclexplode(l.lomacl) a \
-         WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND a.privilege_type <> 'SELECT')",
-    ]
-    .join(" OR ");
+    let relation = format!(
+        "NOT (a.privilege_type IN ('SELECT') OR (a.privilege_type IN ({rights}) \
+         OR c.relkind = 'S' AND a.privilege_type IN ({sequences})) AND c.relnamespace \
+         NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace))"
+    );
+    let mut places = vec![
+        Place {
+            name: "n.nspname || '.' || c.relname",
+            from: "pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace, \
+                   LATERAL pg_catalog.aclexplode(c.relacl) a",
+            harmful: format!(
+                "{relation} AND NOT (c.oid = 'pg_catalog.pg_settings'::regclass \
+                 AND a.grantee = 0 AND a.privilege_type = 'UPDATE')"
+            ),
+        },
+        Place {
+            name: "n.nspname || '.' || c.relname",
+            from: "pg_catalog.pg_attribute t JOIN pg_catalog.pg_class c ON c.oid = t.attrelid \
+                   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace, \
+                   LATERAL pg_catalog.aclexplode(t.attacl) a",
+            harmful: relation,
+        },
+        Place {
+            name: "'the schema ' || n.nspname",
+            from: "pg_catalog.pg_namespace n, LATERAL pg_catalog.aclexplode(n.nspacl) a",
+            harmful: "a.privilege_type <> 'USAGE'".to_owned(),
+        },
+        Place {
+            name: "'the database'",
+            from: "pg_catalog.pg_database d, LATERAL pg_catalog.aclexplode(d.datacl) a",
+            harmful: "d.datname = pg_catalog.current_database() \
+                      AND a.privilege_type NOT IN ('CONNECT', 'TEMPORARY')"
+                .to_owned(),
+        },
+        Place {
+            name: "'the tablespace ' || s.spcname",
+            from: "pg_catalog.pg_tablespace s, LATERAL pg_catalog.aclexplode(s.spcacl) a",
+            harmful: "true".to_owned(),
+        },
+        Place {
+            name: "'the large object ' || l.oid::text",
+            from: "pg_catalog.pg_largeobject_metadata l, LATERAL pg_catalog.aclexplode(l.lomacl) a",
+            harmful: "a.privilege_type <> 'SELECT'".to_owned(),
+        },
+    ];
     if version >= 150_000 {
-        clauses.push_str(
-            " OR EXISTS (SELECT 1 FROM pg_catalog.pg_parameter_acl p, LATERAL pg_catalog.aclexplode(p.paracl) a \
-             WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0))",
-        );
+        places.push(Place {
+            name: "'the setting ' || p.parname",
+            from: "pg_catalog.pg_parameter_acl p, LATERAL pg_catalog.aclexplode(p.paracl) a",
+            harmful: "true".to_owned(),
+        });
     }
+    places
+}
+
+/// Whether `grantee` has a harmful right in any of the places.
+fn any_right(places: &[Place], grantee: &str) -> String {
+    places
+        .iter()
+        .map(|Place { from, harmful, .. }| {
+            format!("EXISTS (SELECT 1 FROM {from} WHERE {grantee} AND {harmful})")
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+/// How many objects PUBLIC has a harmful right on, and the names of the first ones.
+fn everybody_sql(version: i32, purpose: Purpose) -> String {
+    let named = places(version, purpose)
+        .iter()
+        .map(
+            |Place {
+                 name,
+                 from,
+                 harmful,
+             }| {
+                format!(
+                    "SELECT ({name})::text AS name FROM {from} WHERE a.grantee = 0 AND {harmful}"
+                )
+            },
+        )
+        .collect::<Vec<_>>()
+        .join(" UNION ");
     format!(
-        "SELECT ({clauses}) AS writes,
+        "SELECT o.name, pg_catalog.count(*) OVER () FROM ({named}) o ORDER BY o.name LIMIT {MAX_NAMED_OBJECTS}"
+    )
+}
+
+fn scan_sql(version: i32, purpose: Purpose) -> String {
+    let places = places(version, purpose);
+    let own = any_right(&places, "a.grantee = ANY($1::oid[])");
+    let everybody = any_right(&places, "a.grantee = 0");
+    format!(
+        "SELECT ({own}) AS writes,
          EXISTS (SELECT 1 FROM pg_catalog.pg_shdepend d
                  WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.refobjid = ANY($1::oid[])
                    AND d.deptype = 'o'
@@ -183,14 +282,15 @@ fn scan_sql(version: i32, purpose: Purpose) -> String {
           OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_data_wrapper w, LATERAL pg_catalog.aclexplode(w.fdwacl) a
                      WHERE a.grantee = ANY($1::oid[]) OR a.grantee = 0)
           OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_server v, LATERAL pg_catalog.aclexplode(v.srvacl) a
-                     WHERE a.grantee = ANY($1::oid[]) OR a.grantee = 0)) AS reaches"
+                     WHERE a.grantee = ANY($1::oid[]) OR a.grantee = 0)) AS reaches,
+         ({everybody}) AS everybody_writes"
     )
 }
 
 async fn ask<T>(
     work: impl std::future::Future<Output = Result<T, tokio_postgres::Error>>,
 ) -> Option<T> {
-    tokio::time::timeout(Duration::from_millis(crate::limits::CHECK_TIMEOUT_MS), work)
+    tokio::time::timeout(Duration::from_millis(CHECK_TIMEOUT_MS), work)
         .await
         .ok()?
         .ok()
@@ -204,7 +304,52 @@ async fn scan(client: &Client, version: i32, purpose: Purpose, roles: &[u32]) ->
         owns: row.try_get::<_, Option<bool>>(1).ok()?.unwrap_or(true),
         definer: row.try_get::<_, Option<bool>>(2).ok()?.unwrap_or(true),
         reaches: row.try_get::<_, Option<bool>>(3).ok()?.unwrap_or(true),
+        everybody_writes: row.try_get::<_, Option<bool>>(4).ok()?.unwrap_or(true),
     })
+}
+
+/// Where PUBLIC has the rights. Without an answer the refusal stands and names nothing.
+async fn everybody(client: &Client, version: i32, purpose: Purpose) -> Refusal {
+    let rows = ask(client.query(everybody_sql(version, purpose).as_str(), &[])).await;
+    let names: Option<Vec<String>> = rows
+        .iter()
+        .flatten()
+        .map(|row| row.try_get(0).ok())
+        .collect();
+    let total = rows
+        .iter()
+        .flatten()
+        .next()
+        .and_then(|row| usize::try_from(row.try_get::<_, i64>(1).ok()?).ok());
+    Refusal {
+        reason: match purpose {
+            Purpose::Read => "Everybody can change data in this database.",
+            Purpose::Change(WriteRights::UpdateRows) => {
+                "Everybody can do more than read and update rows in this database."
+            }
+            Purpose::Change(WriteRights::EveryRow) => {
+                "Everybody can do more than read and change rows in this database."
+            }
+        },
+        places: names
+            .zip(total)
+            .and_then(|(names, total)| where_public_writes(&names, total)),
+    }
+}
+
+fn where_public_writes(names: &[String], total: usize) -> Option<String> {
+    let mut parts: Vec<String> = names.iter().map(|name| label(name)).collect();
+    let more = total.saturating_sub(parts.len());
+    if more > 0 {
+        parts.push(format!("{more} more"));
+    }
+    let last = parts.pop()?;
+    let list = if parts.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", parts.join(", "))
+    };
+    Some(format!("PUBLIC has write rights on {list}."))
 }
 
 fn reason(findings: &Findings, purpose: Purpose, borrowed: bool) -> Option<&'static str> {
@@ -251,12 +396,13 @@ fn reason(findings: &Findings, purpose: Purpose, borrowed: bool) -> Option<&'sta
 pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdict {
     match run(client, version, Purpose::Read).await {
         Some(Roles::Restricted) => match code_paths(client, schema).await {
-            Some(true) => Verdict::DatabaseRefused(code_paths::REASON),
+            Some(true) => Verdict::DatabaseRefused(code_paths::REASON.into()),
             Some(false) => Verdict::Verified,
-            None => Verdict::AccountRefused(UNCHECKED),
+            None => Verdict::AccountRefused(UNCHECKED.into()),
         },
-        Some(Roles::Refused(reason)) => Verdict::AccountRefused(reason),
-        None => Verdict::AccountRefused(UNCHECKED),
+        Some(Roles::Refused(refusal)) => Verdict::AccountRefused(refusal),
+        Some(Roles::EverybodyRefused(refusal)) => Verdict::DatabaseRefused(refusal),
+        None => Verdict::AccountRefused(UNCHECKED.into()),
     }
 }
 
@@ -265,11 +411,11 @@ pub(super) async fn verify_writer(
     client: &Client,
     version: i32,
     rights: WriteRights,
-) -> Result<(), &'static str> {
+) -> Result<(), Refusal> {
     match run(client, version, Purpose::Change(rights)).await {
         Some(Roles::Restricted) => Ok(()),
-        Some(Roles::Refused(reason)) => Err(reason),
-        None => Err(UNCHECKED),
+        Some(Roles::Refused(refusal) | Roles::EverybodyRefused(refusal)) => Err(refusal),
+        None => Err(UNCHECKED.into()),
     }
 }
 
@@ -302,32 +448,42 @@ async fn run(client: &Client, version: i32, purpose: Purpose) -> Option<Roles> {
     }
     for role in &roles {
         if role.administrative {
-            return Some(Roles::Refused(if role.is_self {
-                "This account has administrative rights."
-            } else {
-                "A role this account belongs to has administrative rights."
-            }));
+            return Some(Roles::Refused(
+                (if role.is_self {
+                    "This account has administrative rights."
+                } else {
+                    "A role this account belongs to has administrative rights."
+                })
+                .into(),
+            ));
         }
         if role.predefined && !role.harmless {
-            return Some(Roles::Refused(match purpose {
+            return Some(Roles::Refused((match purpose {
                 Purpose::Read => {
                     "This account belongs to a built-in role that reaches beyond reading tables."
                 }
                 Purpose::Change(_) => {
                     "This account belongs to a built-in role that reaches beyond changing rows."
                 }
-            }));
+            }).into()));
         }
         if role.admin_option && !role.is_self {
             return Some(Roles::Refused(
-                "This account can hand a role it belongs to on to other accounts.",
+                "This account can hand a role it belongs to on to other accounts.".into(),
             ));
         }
     }
     let own: Vec<u32> = roles.iter().filter(|r| r.is_self).map(|r| r.oid).collect();
     let others: Vec<u32> = roles.iter().filter(|r| !r.is_self).map(|r| r.oid).collect();
-    if let Some(reason) = reason(&scan(client, version, purpose, &own).await?, purpose, false) {
-        return Some(Roles::Refused(reason));
+    let found = scan(client, version, purpose, &own).await?;
+    // A right of its own comes first: there another account helps.
+    if found.everybody_writes && !found.writes {
+        return Some(Roles::EverybodyRefused(
+            everybody(client, version, purpose).await,
+        ));
+    }
+    if let Some(reason) = reason(&found, purpose, false) {
+        return Some(Roles::Refused(reason.into()));
     }
     if !others.is_empty()
         && let Some(reason) = reason(
@@ -336,7 +492,7 @@ async fn run(client: &Client, version: i32, purpose: Purpose) -> Option<Roles> {
             true,
         )
     {
-        return Some(Roles::Refused(reason));
+        return Some(Roles::Refused(reason.into()));
     }
     Some(Roles::Restricted)
 }
@@ -367,10 +523,44 @@ mod tests {
         assert!(
             sql.contains("NOT (a.privilege_type IN ('SELECT') OR (a.privilege_type IN ('SELECT') ")
         );
+        // Both questions are asked in every place: for the account, and for PUBLIC.
+        for place in places(180_000, Purpose::Read) {
+            let harmful = &place.harmful;
+            let public = format!("a.grantee = 0 AND {harmful}");
+            assert!(sql.contains(&format!("a.grantee = ANY($1::oid[]) AND {harmful}")));
+            assert!(sql.contains(&public));
+            assert!(everybody_sql(180_000, Purpose::Read).contains(&public));
+        }
         assert!(!sql.contains("'INSERT'"));
         let updates = scan_sql(180_000, Purpose::Change(WriteRights::UpdateRows));
         assert!(!updates.contains("'INSERT'") && !updates.contains("'SELECT', 'USAGE'"));
         assert!(sql.contains("a.privilege_type <> 'USAGE'"));
         assert!(sql.contains("NOT IN ('CONNECT', 'TEMPORARY')"));
+    }
+
+    #[test]
+    fn the_places_of_public_are_a_sentence() {
+        let say = |names: &[&str], total| {
+            let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+            where_public_writes(&names, total)
+        };
+        assert_eq!(say(&[], 0), None);
+        assert_eq!(
+            say(&["the schema public"], 1).as_deref(),
+            Some("PUBLIC has write rights on the schema public.")
+        );
+        assert_eq!(
+            say(&["app.a", "app.b"], 2).as_deref(),
+            Some("PUBLIC has write rights on app.a and app.b.")
+        );
+        assert_eq!(
+            say(&["app.a", "app.b", "app.c"], 20).as_deref(),
+            Some("PUBLIC has write rights on app.a, app.b, app.c and 17 more.")
+        );
+        // A name cannot start a line of its own.
+        assert_eq!(
+            say(&["app.a\nb"], 1).as_deref(),
+            Some("PUBLIC has write rights on app.ab.")
+        );
     }
 }

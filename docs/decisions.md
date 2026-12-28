@@ -248,6 +248,8 @@ How it works is in [Changing data](changes.md).
   Why: A password that is kept for one session would leave an account behind that nobody can use. (2026-12-26)
 - Accounts that Mirno made are replaced when they are made again, and removed when the save fails. Accounts of other people are never changed. Removing a connection leaves its accounts on the server.
   Why: By then Mirno no longer has a login that could remove them. The names carry an ending of their own, so two connections never share one. (2026-12-26)
+- When `PUBLIC` may write on PostgreSQL, the refusal says so and names the first objects. An agent gets the reason without the names. Mirno does not take the rights away.
+  Why: Mirno had just made a reader and then said that this account can change data, and nobody could tell where to look. An agent must not learn of tables it was not given, and other programs may rely on the rights. (2026-12-28)
 - A database on this computer needs no system dialog, neither to let agents read without asking nor to create accounts. Another computer's server does, and so does everything behind an SSH tunnel.
   Why: The person has just answered the same question in the window, and the owner found the second one too much. An address that belongs to a tunnel does not say where the database is. (2026-12-26)
 - When the certificate of a server on this computer is not trusted, the test offers to connect without encryption. It is never chosen for the person.

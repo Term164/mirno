@@ -26,6 +26,9 @@ pub(crate) const MAX_ENGINE_MESSAGE_CHARS: usize = 240;
 /// Longest name copied into a message.
 pub(crate) const MAX_LABEL_CHARS: usize = 64;
 
+/// Objects a refusal names before it only counts the rest. Enough to recognise where they are from.
+pub(crate) const MAX_NAMED_OBJECTS: usize = 3;
+
 /// How long a server lets a transaction of this driver stay open without a statement, on top of
 /// the time its statements have. A slow reader does not lose its transaction, and a stuck driver
 /// cannot hold one open for long.
