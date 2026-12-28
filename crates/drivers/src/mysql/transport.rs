@@ -48,7 +48,7 @@ pub(crate) fn build_opts(
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
-    use crate::Secret;
+    use crate::{DriverError, Secret};
     use std::path::PathBuf;
 
     fn server(tls: TlsPolicy) -> ServerEndpoint {
@@ -104,7 +104,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_loopback_servers_connect_without_tls_and_nothing_weakens_the_rest() {
+    async fn without_tls_nothing_else_is_weakened() {
         let opts = opts(
             &server(TlsPolicy::LoopbackOnly),
             &Credentials {
@@ -121,6 +121,74 @@ mod tests {
         assert!(opts.compression().is_none());
         assert_eq!(opts.max_allowed_packet(), Some(engine::MAX_ROW_PACKET));
         assert_eq!(opts.stmt_cache_size(), 0);
+    }
+
+    /// The first packet of a MySQL 8.4 server without TLS.
+    fn greeting() -> Vec<u8> {
+        const CAPABILITIES: u32 = 0x1 | 0x8 | 0x200 | 0x2000 | 0x8000 | 0x8_0000;
+        let [a, b, c, d] = CAPABILITIES.to_le_bytes();
+        [
+            &b"\x0a8.4.0\0"[..],
+            &[1, 0, 0, 0],
+            b"abcdefgh\0",
+            &[a, b, 0xff, 2, 0, c, d, 21],
+            &[0; 10],
+            b"ijklmnopqrst\0",
+            b"caching_sha2_password\0",
+        ]
+        .concat()
+    }
+
+    /// Answers a login by asking for the password itself. Returns what the client sent to that.
+    async fn answer_to_full_authentication(tls: TlsPolicy) -> (DriverError, Vec<u8>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (listener, port) = listener().await;
+        let mut server = server(tls);
+        "127.0.0.1".clone_into(&mut server.host);
+        server.port = port;
+        let credentials = Credentials {
+            password: Some(Secret::new("SENTINEL-PASSWORD")),
+            ssh_passphrase: None,
+        };
+        let packet = |sequence: u8, payload: &[u8]| {
+            let length = u32::try_from(payload.len()).expect("short").to_le_bytes();
+            [&length[..3], &[sequence], payload].concat()
+        };
+        let speaks = async {
+            let (mut client, _) = listener.accept().await.expect("a client");
+            client
+                .write_all(&packet(0, &greeting()))
+                .await
+                .expect("sent");
+            let mut header = [0; 4];
+            client.read_exact(&mut header).await.expect("a login");
+            let length = usize::from(header[0]) | usize::from(header[1]) << 8;
+            let mut login = vec![0; length];
+            client.read_exact(&mut login).await.expect("a login");
+            client.write_all(&packet(2, &[1, 4])).await.expect("sent");
+            let mut answer = vec![0; 64];
+            let read = client.read(&mut answer).await.unwrap_or(0);
+            answer.truncate(read);
+            answer
+        };
+        let (answer, opened) = tokio::join!(speaks, crate::mysql::open(&server, &credentials));
+        (opened.expect_err("no login"), answer)
+    }
+
+    #[tokio::test]
+    async fn unencrypted_the_password_is_not_given_to_a_key_from_the_network() {
+        let (error, answer) = answer_to_full_authentication(TlsPolicy::Unencrypted).await;
+        assert!(!answer.contains(&2), "the key was asked for: {answer:?}");
+        assert_eq!(error.category, crate::FailureCategory::Login);
+        assert!(
+            error.message.contains("did not send it"),
+            "{}",
+            error.message
+        );
+        // On this machine nobody is in between, and the library does ask. That shows the server
+        // above gets as far as the question.
+        let (_, answer) = answer_to_full_authentication(TlsPolicy::LoopbackOnly).await;
+        assert_eq!(answer, [1, 0, 0, 3, 2]);
     }
 
     /// A server that takes a connection and says nothing useful.

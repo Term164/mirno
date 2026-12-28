@@ -265,6 +265,23 @@ export function isOnThisComputer(values: FormValues): boolean {
   return values.engine === "sqlite" || (!values.ssh && isLoopbackHost(values.host));
 }
 
+/** Where the form leads to: the server and the way there, without the account and the encryption. */
+export function routeOf(values: FormValues): string {
+  const name = (text: string) => text.trim().toLowerCase();
+  const ssh = values.ssh ? [name(values.sshHost), values.sshPort.trim()] : [];
+  return JSON.stringify([values.engine, name(values.host), values.port.trim(), ...ssh]);
+}
+
+/** Whether the connection leads to another database, as the service decides it. */
+function leadsElsewhere(before: FormValues, after: FormValues): boolean {
+  const place = (values: FormValues) => {
+    if (values.engine === "sqlite") return JSON.stringify(endpointOf(values));
+    const { database, schema } = serverOf(values);
+    return JSON.stringify([routeOf(values), database, schema ?? ""]);
+  };
+  return place(before) !== place(after);
+}
+
 /**
  * Whether a save lets agents read something without a question that they could not read so before.
  * The service decides it and asks the person outside the window. It asks nothing about a database
@@ -274,7 +291,8 @@ export function opensReading(before: FormValues | null, after: FormValues): bool
   if (after.agentReads !== "withoutAsking" || isOnThisComputer(after)) return false;
   return (
     before?.agentReads !== "withoutAsking" ||
-    JSON.stringify(endpointOf(before)) !== JSON.stringify(endpointOf(after)) ||
+    leadsElsewhere(before, after) ||
+    (before.tls !== "unencrypted" && after.tls === "unencrypted") ||
     before.restricted.some((column) => !hides(after.restricted, column))
   );
 }

@@ -5,6 +5,7 @@
 //! [`server_name`]. A failed handshake goes through [`tls_failure`] to be told in words.
 
 mod failure;
+mod key_request;
 mod limits;
 mod peer;
 mod road;
@@ -77,6 +78,12 @@ mod tests {
         assert!(check(&server(TlsPolicy::Unencrypted)).is_ok());
         assert!(tcp::reach(&server(TlsPolicy::LoopbackOnly)) == tcp::Reach::LoopbackOnly);
         assert!(tcp::reach(&server(TlsPolicy::Unencrypted)) == tcp::Reach::Anywhere);
+        // What counts as this computer elsewhere in Mirno may not lead to another one.
+        for tls in [TlsPolicy::Unencrypted, TlsPolicy::Verify { ca_file: None }] {
+            let mut here = server(tls);
+            here.host = "localhost".to_owned();
+            assert!(tcp::reach(&here) == tcp::Reach::LoopbackOnly);
+        }
     }
 
     #[test]

@@ -60,7 +60,8 @@ pub enum TlsPolicy {
     /// directly or from the SSH host at the end of a tunnel.
     LoopbackOnly,
     /// No encryption, wherever the server is. A person chose it for a server that offers none.
-    /// The password itself is still never sent as plain text.
+    /// The password itself is still never sent, neither as plain text nor for a key that the network
+    /// hands in. What a login does send can be used to guess a weak one.
     Unencrypted,
 }
 

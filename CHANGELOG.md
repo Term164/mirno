@@ -6,7 +6,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new min
 
 ## Not released yet
 
-- **Servers without encryption.** You can choose to connect unencrypted to a server on another computer. Others on the network can then read and change what is sent, so use it only on a network you trust. A version before this one cannot open such a connection.
+- **Servers without encryption.** You can choose to connect unencrypted to a server on another computer. Others on the network can then read and change what is sent, so use it only on a network you trust. The password itself is never sent that way, so many MySQL 8 accounts cannot sign in without encryption. A version before this one cannot open such a connection.
 - **Why a connection failed.** When a server offers no encryption, Mirno says so and names the ways to go on.
 
 ## 0.2.0 · 2026-12-28

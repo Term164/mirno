@@ -142,6 +142,35 @@ async fn localhost_behind_a_tunnel_is_another_computer() {
 }
 
 #[tokio::test]
+async fn the_yes_is_asked_for_again_when_the_connection_loses_its_encryption() {
+    let h = Harness::build(None, |_| {}, true).await;
+    add_server(&h, "db.test:5432");
+    let project = project(&h, "Mine").await;
+    let mut d = local(&project, AgentReads::WithoutAsking);
+    d.endpoint = DraftEndpoint::Postgres {
+        server: server("db.test", 5432, "reader"),
+    };
+    let (saved, _, _) = save(&h, d, keep()).await.unwrap();
+    assert_eq!(h.confirm.readings.lock().unwrap().len(), 1);
+    let (mut d, _) = load(&h, &saved.id).await;
+    if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
+        server.tls = DraftTls::Unencrypted;
+    }
+    let (after, _, _) = save(&h, d, keep()).await.unwrap();
+    assert!(after.revision > saved.revision);
+    {
+        let asked = h.confirm.readings.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[1].endpoint_label, "db.test:5432 (unencrypted)");
+    }
+    // Once it was agreed to, another name needs no question.
+    let (mut d, _) = load(&h, &saved.id).await;
+    d.name = "Store".into();
+    save(&h, d, keep()).await.unwrap();
+    assert_eq!(h.confirm.readings.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn without_the_yes_nothing_is_saved() {
     let h = Harness::build(None, |_| {}, true).await;
     add_server(&h, "db.test:5432");

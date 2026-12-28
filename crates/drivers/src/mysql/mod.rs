@@ -118,7 +118,17 @@ async fn reach(
         match tokio::time::timeout(share, Conn::new(opts)).await {
             Ok(Ok(conn)) => return Ok(conn),
             Ok(Err(error)) => {
-                let told = map(&error, Phase::Connect);
+                if let Some(refusal) = route.refusal() {
+                    return Err(refusal);
+                }
+                let told = if matches!(
+                    error,
+                    mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer)
+                ) {
+                    crate::net::tls_not_offered(server.ssh.is_some())
+                } else {
+                    map(&error, Phase::Connect)
+                };
                 if !is_unreachable(&error) {
                     return Err(told);
                 }
@@ -158,7 +168,8 @@ pub(crate) async fn connect(
                     "A second connection is needed to cancel queries. {}",
                     error.message
                 ),
-            ));
+            )
+            .in_category(error.category));
         }
     };
     let established = match establish(&mut conn, &mut control, server, role).await {

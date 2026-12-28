@@ -5,8 +5,8 @@ use super::{
     denied,
     secrets::{SecretPlan, resolve_secrets, states_view},
     validate::{
-        ValidDraft, endpoint_changed, is_on_this_computer, require_pinned_host_key, to_endpoint,
-        transport_problem, validate_draft,
+        ValidDraft, endpoint_changed, is_exposed, is_on_this_computer, require_pinned_host_key,
+        to_endpoint, transport_problem, validate_draft,
     },
 };
 use crate::{
@@ -33,6 +33,15 @@ fn is_lowering(from: Environment, to: Environment) -> bool {
     EnvironmentRules::of(from).production_like && !EnvironmentRules::of(to).production_like
 }
 
+/// The server as a system dialog names it. The person has to see there that others can read along.
+fn label_to_confirm(valid: &ValidDraft) -> String {
+    if is_exposed(&valid.endpoint) {
+        format!("{} (unencrypted)", valid.label())
+    } else {
+        valid.label()
+    }
+}
+
 /// What a save does to the database Mirno expects at the address.
 ///
 /// The one it learned stays the expected one unless the connection now points at another server. A
@@ -42,6 +51,8 @@ struct IdentityChange {
     accepted: Option<String>,
     was_known: bool,
     is_kept: bool,
+    /// The connection was protected and no longer is.
+    loses_encryption: bool,
     /// Another database takes the place of one that was known.
     is_replaced: bool,
     /// The database that has to answer now, when one is known.
@@ -65,6 +76,10 @@ impl IdentityChange {
             accepted: accepted.map(str::to_owned),
             was_known: known.is_some(),
             is_kept: same_place,
+            loses_encryption: is_exposed(endpoint)
+                && existing
+                    .and_then(|rt| rt.user.as_ref())
+                    .is_some_and(|user| !is_exposed(&user.endpoint)),
             is_replaced: known.is_some() && accepted.is_some_and(|a| known.as_deref() != Some(a)),
         }
     }
@@ -78,7 +93,8 @@ impl IdentityChange {
     }
 }
 
-/// Whether a save lets agents read something without a question that they could not read so before.
+/// Whether a save lets agents read something without a question that they could not read so before,
+/// or lets others on the network read along from now on.
 fn opens_reading(
     existing: Option<&ConnRuntime>,
     valid: &ValidDraft,
@@ -96,7 +112,11 @@ fn opens_reading(
         .entries()
         .iter()
         .any(|(table, column)| !hidden.contains(table, column));
-    !rt.reads_without_asking() || !identity.is_kept || identity.is_replaced || shows_more
+    !rt.reads_without_asking()
+        || !identity.is_kept
+        || identity.is_replaced
+        || identity.loses_encryption
+        || shows_more
 }
 
 fn seed_from(
@@ -291,7 +311,7 @@ impl Service {
         let prompt = ReadingPrompt {
             project_name: project.name.clone(),
             connection_name: valid.name.clone(),
-            endpoint_label: valid.label(),
+            endpoint_label: label_to_confirm(valid),
             database: valid.database(),
             hidden_columns: valid
                 .restricted
@@ -320,7 +340,7 @@ impl Service {
             project_name: project.name.clone(),
             connection_name: valid.name.clone(),
             environment: valid.environment,
-            endpoint_label: valid.label(),
+            endpoint_label: label_to_confirm(valid),
             database: valid.database(),
         };
         if self.confirm(Question::Accounts(prompt)).await {

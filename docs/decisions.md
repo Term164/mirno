@@ -258,8 +258,10 @@ How it works is in [Changing data](changes.md).
   Why: Local servers make certificates that nobody signed, and the way out was further down in the form. (2026-12-26)
 - A person can choose to connect unencrypted to a server on another computer. It is never preselected, an address with `sslmode=disable` does not choose it, and the test warns each time. There is still no way to encrypt without checking the certificate.
   Why: Many developers work with servers that offer no encryption and that they cannot change. The owner decided that Mirno has to reach them. The error now says that the server offers none, since the old one named no cause. (2026-12-28)
-- Over such a connection Mirno does not answer a request for the password as plain text.
-  Why: Anyone on the way could make that request and would then have the password. (2026-12-28)
+- Over such a connection the password itself is never sent: not as plain text, and on MySQL not encrypted for a key that the server hands in. Many MySQL 8 accounts can then sign in only while the server remembers an earlier login.
+  Why: Anyone on the way could make that request, or hand in a key, and would then have the password. The owner chose the refusal over a warning. (2026-12-28)
+- The choice to connect unencrypted belongs to one server and one way to it. The form takes it back when either changes, and a connection that agents read without asking needs the system dialog again when it loses its encryption.
+  Why: Trust in one network says nothing about another. (2026-12-28)
 
 ## What Mirno stores
 

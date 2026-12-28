@@ -380,6 +380,9 @@ impl Service {
             DraftTls::Verify { .. } => {
                 "Encrypted. Mirno verifies the certificate and the host name."
             }
+            DraftTls::LoopbackOnly if server.ssh.is_some() => {
+                "SSH encrypts the way to its host. From there it is not encrypted, which is allowed because the server is on that host."
+            }
             DraftTls::LoopbackOnly => {
                 "Not encrypted. That is allowed here because the server is on this machine."
             }
@@ -504,7 +507,7 @@ impl Service {
         found.begin(CheckStepKind::AgentAccess);
         Self::check_agent_access(session, found);
         if valid.server().is_some() {
-            found.learn(|progress| progress.account_creation = creation_of(session));
+            found.learn(|progress| progress.account_creation = creation_of(valid, session));
         }
     }
 

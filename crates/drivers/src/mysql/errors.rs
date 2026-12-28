@@ -333,15 +333,17 @@ fn lost() -> DriverError {
 
 fn driver_error(error: &Driver, connecting: bool) -> DriverError {
     match error {
-        Driver::NoClientSslFlagFromServer => crate::net::tls_not_offered(),
+        Driver::NoClientSslFlagFromServer => crate::net::tls_not_offered(false),
         Driver::CleartextPluginDisabled => DriverError::new(
             ErrorCode::ConnectionFailed,
             "The server asked for the password in plain text, which Mirno never sends.",
-        ),
+        )
+        .in_category(FailureCategory::Login),
         Driver::UnknownAuthPlugin { .. } | Driver::MysqlOldPasswordDisabled => DriverError::new(
             ErrorCode::ConnectionFailed,
             "The server uses a login method Mirno does not support.",
-        ),
+        )
+        .in_category(FailureCategory::Login),
         Driver::PacketTooLarge => DriverError::new(
             ErrorCode::DatabaseError,
             "A row is larger than this connection reads.",

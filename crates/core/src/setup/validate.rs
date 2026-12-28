@@ -430,6 +430,16 @@ pub(crate) fn require_pinned_host_key(draft: &ValidDraft) -> Result<(), ServiceE
     Ok(())
 }
 
+/// Whether what is sent to the server crosses a network that others can read.
+pub(crate) fn is_exposed(endpoint: &DraftEndpoint) -> bool {
+    match endpoint {
+        DraftEndpoint::Sqlite { .. } => false,
+        DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => {
+            server.tls == DraftTls::Unencrypted
+        }
+    }
+}
+
 /// Whether `new` points at another server than `old`: another file, engine, host, port, database
 /// or schema, or another SSH route to it. A different user, TLS policy or secret is the same
 /// server, so what Mirno learned about its identity still applies.

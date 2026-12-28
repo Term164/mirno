@@ -42,8 +42,10 @@ import {
   isOnThisComputer,
   opensReading,
   portAfterEngineChange,
+  routeOf,
   toDraft,
   type FormValues,
+  type TlsChoice,
 } from "./form";
 import { SECRET_KINDS, usesSecret, type SecretInput, type SecretKind } from "./secret-input";
 import { validateSecrets, validateValues, type FieldErrors } from "./validate";
@@ -216,6 +218,8 @@ export class SetupState {
   /** Makes `values` the starting point the form is compared with. */
   #adopt(values: FormValues): void {
     this.values = values;
+    this.#unencryptedRoute = values.tls === "unencrypted" ? routeOf(values) : null;
+    this.encryptionReset = false;
     this.pins.adopt(values);
     this.columns.adopt();
     this.#markSaved(values, null);
@@ -287,6 +291,32 @@ export class SetupState {
     return opensReading(this.editing ? this.original : null, this.values);
   }
 
+  /** The server and the way there that the choice to connect unencrypted was made for. */
+  #unencryptedRoute: string | null = null;
+  /** The choice was taken back because the form leads elsewhere now. */
+  encryptionReset = $state(false);
+
+  chooseEncryption(tls: TlsChoice): void {
+    this.values.tls = tls;
+    this.#unencryptedRoute = tls === "unencrypted" ? routeOf(this.values) : null;
+    this.encryptionReset = false;
+    this.fields.leave("tls");
+  }
+
+  /** One server is no reason to send anything unencrypted to another one. */
+  keepEncryptionToItsServer(): void {
+    if (this.values.tls !== "unencrypted" || routeOf(this.values) === this.#unencryptedRoute)
+      return;
+    this.values.tls = "verify";
+    this.#unencryptedRoute = null;
+    this.encryptionReset = true;
+  }
+
+  /** The passwords of new accounts would cross the network readable. The service refuses it too. */
+  get exposesNewAccounts(): boolean {
+    return this.values.engine === "mysql" && this.values.tls === "unencrypted";
+  }
+
   /** For a server on this computer. The person chose it, and the test says whether it works. */
   async testWithoutEncryption(): Promise<void> {
     this.values.tls = "loopbackOnly";
@@ -305,6 +335,7 @@ export class SetupState {
   get accountWay(): AccountWay {
     if (this.values.engine === "sqlite" || !mayCreateAccounts(this.values.environment))
       return "script";
+    if (this.exposesNewAccounts) return "script";
     if (this.connectionReport?.accountCreation.kind !== "possible") return "signIn";
     return this.#keepsNothing ? "store" : "create";
   }

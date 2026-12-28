@@ -240,6 +240,7 @@ describe("a save that lets agents read without asking", () => {
     expect(opensReading({ ...before, agentReads: "ask" }, before)).toBe(true);
     expect(opensReading(before, { ...before, database: "other" })).toBe(true);
     expect(opensReading(before, { ...before, restricted: [] })).toBe(true);
+    expect(opensReading(before, { ...before, tls: "unencrypted" })).toBe(true);
   });
 
   it("needs none when agents can read no more than before", () => {
@@ -250,6 +251,11 @@ describe("a save that lets agents read without asking", () => {
     ];
     expect(opensReading(before, same)).toBe(false);
     expect(opensReading(before, { ...before, agentReads: "never" })).toBe(false);
+    // The service asks about neither of these.
+    expect(opensReading(before, { ...before, user: "other" })).toBe(false);
+    expect(opensReading(before, { ...before, caFile: "/ca.pem" })).toBe(false);
+    const open = { ...before, tls: "unencrypted" as const };
+    expect(opensReading(open, { ...open, name: "Another name" })).toBe(false);
   });
 
   it("needs none for a database on this computer", () => {

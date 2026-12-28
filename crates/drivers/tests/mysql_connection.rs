@@ -103,7 +103,11 @@ async fn a_server_that_offers_no_encryption_is_refused_before_anything_is_sent()
     .await
     .expect_err("no fallback");
     assert_eq!(error.code, ErrorCode::ConnectionFailed, "{error:?}");
-    assert!(error.message.contains("encrypted"), "{}", error.message);
+    assert!(
+        error.message.contains("does not offer encryption"),
+        "{}",
+        error.message
+    );
     assert_eq!(
         seen.await.unwrap(),
         0,
@@ -192,7 +196,7 @@ async fn loopback_without_encryption_is_refused_by_a_server_that_requires_it() {
     )
     .await
     .expect_err("remote without TLS");
-    assert!(error.message.contains("encrypted"), "{}", error.message);
+    assert!(error.message.contains("Turn on TLS"), "{}", error.message);
 }
 
 #[tokio::test]

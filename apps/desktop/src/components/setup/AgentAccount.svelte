@@ -44,6 +44,11 @@
     <p>You can use the connection yourself. Agents need an account that can only read.</p>
     {#if way === "signIn"}
       <p>{signInText(setup.values.engine)}</p>
+    {:else if setup.exposesNewAccounts}
+      <p>
+        The passwords of new MySQL accounts would cross the network readable. Run the script over a
+        protected connection instead.
+      </p>
     {:else if way === "store"}
       <p>Mirno creates one only when it can store the password in your system.</p>
     {/if}

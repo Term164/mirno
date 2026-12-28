@@ -128,6 +128,24 @@ fn too_large() -> io::Error {
     )
 }
 
+/// Why the stream ended when the server answered the request for TLS with a clear no.
+pub(super) const NO_TLS: &str = "the server offers no TLS";
+/// The same when it answered with an error of its own.
+pub(super) const TLS_ERROR: &str = "the server answered the request for TLS with an error";
+/// The same when the answer is none that PostgreSQL gives.
+pub(super) const NOT_POSTGRES: &str = "the answer to the request for TLS is not from PostgreSQL";
+
+/// The client library takes everything but a yes for a server without TLS. Advice to go on
+/// unencrypted has to wait for a clear no.
+fn check_tls_answer(answer: u8) -> io::Result<()> {
+    Err(io::Error::other(match answer {
+        b'S' => return Ok(()),
+        b'N' => NO_TLS,
+        b'E' => TLS_ERROR,
+        _ => NOT_POSTGRES,
+    }))
+}
+
 /// A stream that is unframed until TLS is settled (the SSL request answer is a single byte).
 pub(super) struct Wire<S> {
     inner: S,
@@ -173,6 +191,8 @@ impl<S: AsyncRead + Unpin> AsyncRead for Wire<S> {
             Poll::Ready(Ok(())) => {
                 if let Some(frames) = &mut this.frames {
                     frames.feed(&buf.filled()[before..])?;
+                } else if let Some(answer) = buf.filled().get(before) {
+                    check_tls_answer(*answer)?;
                 }
                 Poll::Ready(Ok(()))
             }
@@ -337,7 +357,7 @@ impl Dial {
             config
                 .connect_raw(stream, self.make_tls())
                 .await
-                .map_err(|error| super::error::connect_error(&error))
+                .map_err(|error| super::error::connect_error(&error, &self.server))
         };
         let (client, connection) = tokio::time::timeout(
             Duration::from_millis(crate::limits::CONNECT_TIMEOUT_MS),
@@ -474,6 +494,10 @@ mod tests {
     }
 
     async fn refusal(port: u16, tls: TlsPolicy) -> DriverError {
+        refusal_of(port, tls, Some("SENTINEL-PASSWORD")).await
+    }
+
+    async fn refusal_of(port: u16, tls: TlsPolicy, password: Option<&str>) -> DriverError {
         let server = ServerEndpoint {
             host: "127.0.0.1".to_owned(),
             port,
@@ -484,7 +508,7 @@ mod tests {
             ssh: None,
         };
         let credentials = Credentials {
-            password: Some(crate::Secret::new("SENTINEL-PASSWORD")),
+            password: password.map(crate::Secret::new),
             ssh_passphrase: None,
         };
         let dial = Dial::new(&server, &credentials).expect("settings");
@@ -502,6 +526,54 @@ mod tests {
             error.message
         );
         assert!(server.await.expect("ended").is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_a_clear_no_is_told_as_a_server_without_tls() {
+        for (answer, words) in [
+            (&b"E"[..], "refused the connection"),
+            (b"J", "not PostgreSQL"),
+            (b"\x4a\0\0\0", "not PostgreSQL"),
+            (b"HTTP/1.1 400", "not PostgreSQL"),
+            (b"", "ended the connection"),
+        ] {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .expect("a port");
+            let port = listener.local_addr().expect("an address").port();
+            let server = async {
+                let (mut client, _) = listener.accept().await.expect("a client");
+                client.read_exact(&mut [0; 8]).await.expect("a request");
+                client.write_all(answer).await.expect("sent");
+            };
+            let (error, ()) =
+                tokio::join!(refusal(port, TlsPolicy::Verify { ca_file: None }), server);
+            assert!(
+                error.message.contains(words),
+                "{answer:?}: {}",
+                error.message
+            );
+            assert!(!error.message.contains("unencrypted"), "{}", error.message);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_login_mirno_cannot_make_is_told_as_that() {
+        let ask = |kind: i32| [&b"R"[..], &8_i32.to_be_bytes(), &kind.to_be_bytes()].concat();
+        // GSSAPI, which Mirno does not speak.
+        let (port, _server) = answering(ask(7)).await;
+        let error = refusal(port, TlsPolicy::LoopbackOnly).await;
+        assert_eq!(error.category, crate::FailureCategory::Login);
+        assert!(error.message.contains("login method"), "{}", error.message);
+        let (port, _server) = answering(ask(3)).await;
+        let error = refusal_of(port, TlsPolicy::LoopbackOnly, None).await;
+        assert_eq!(error.category, crate::FailureCategory::Login);
+        assert!(
+            error.message.contains("wants a password"),
+            "{}",
+            error.message
+        );
     }
 
     #[tokio::test]

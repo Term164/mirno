@@ -3,6 +3,7 @@
 use super::{
     bare_host,
     failure::{self, Hop},
+    is_loopback,
     limits::TCP_NEXT_ADDRESS_AFTER,
 };
 use crate::{DriverError, ServerEndpoint, TlsPolicy};
@@ -16,15 +17,15 @@ use tokio::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reach {
     Anywhere,
-    /// The connection has no encryption because the server is on this machine, so only this machine
-    /// may answer. A name is trusted for
-    /// that only through the addresses it resolves to now.
+    /// Only this machine may answer. A name is trusted for that only through the addresses it
+    /// resolves to now.
     LoopbackOnly,
 }
 
-/// What the endpoint's encryption setting allows for the direct connection to the server.
+/// What is allowed for the direct connection to the server. A name for this machine never leads to
+/// another one, whatever the encryption: less is asked of the person for a server that is here.
 pub(super) fn reach(server: &ServerEndpoint) -> Reach {
-    if server.tls == TlsPolicy::LoopbackOnly {
+    if server.tls == TlsPolicy::LoopbackOnly || is_loopback(&server.host) {
         Reach::LoopbackOnly
     } else {
         Reach::Anywhere
@@ -172,7 +173,7 @@ mod tests {
         let error = resolve("192.0.2.1", 5432, Hop::Server, Reach::LoopbackOnly)
             .await
             .expect_err("refused");
-        assert!(error.message.contains("encrypt"), "{}", error.message);
+        assert!(error.message.contains("this machine"), "{}", error.message);
         let found = resolve("localhost", 5432, Hop::Server, Reach::LoopbackOnly)
             .await
             .expect("loopback");

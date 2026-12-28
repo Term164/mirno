@@ -182,6 +182,50 @@ describe("the setup form", () => {
     });
   });
 
+  it("takes the choice to connect unencrypted back when the form leads to another server", async () => {
+    const draft = saved();
+    if (draft.endpoint.kind !== "postgres") throw new Error("unexpected");
+    draft.endpoint.server.tls = { kind: "unencrypted" };
+    await mountSetup({ draft });
+    const unencrypted = page.getByRole("radio", { name: /Unencrypted, over the network/ });
+    const verified = page.getByRole("radio", { name: /Verify the server's certificate/ });
+    // What was saved stays, also when only the account changes.
+    await page.getByLabelText("User name", { exact: true }).fill("someone");
+    await expect.element(unencrypted).toBeChecked();
+    const changes = [
+      () => page.getByLabelText("Host", { exact: true }).fill("other.example.test"),
+      () => page.getByLabelText("Port", { exact: true }).fill("5433"),
+      () => page.getByRole("checkbox", { name: /Connect through an SSH tunnel/ }).click(),
+      () => page.getByRole("checkbox", { name: /Connect through an SSH tunnel/ }).click(),
+    ];
+    for (const change of changes) {
+      await change();
+      await expect.element(verified).toBeChecked();
+      await expect.element(page.getByText(/leads to another server now/)).toBeVisible();
+      await unencrypted.click();
+      await expect.element(unencrypted).toBeChecked();
+      expect(page.getByText(/leads to another server now/).elements()).toHaveLength(0);
+    }
+  });
+
+  it("offers the script and no new accounts where MySQL passwords could be read", async () => {
+    const draft = saved();
+    if (draft.endpoint.kind !== "postgres") throw new Error("unexpected");
+    const { server } = draft.endpoint;
+    draft.endpoint = {
+      kind: "mysql",
+      server: { ...server, port: 3306, tls: { kind: "unencrypted" } },
+    };
+    const refused = passedReport({
+      agentAccess: { kind: "refused", reasons: ["The account can write."] },
+      accountCreation: { kind: "possible" },
+    });
+    await mountSetup({ draft, reports: [refused] });
+    await button("Test connection").click();
+    await expect.element(page.getByText(/would cross the network readable/)).toBeVisible();
+    expect(page.getByRole("checkbox", { name: /Create them/ }).elements()).toHaveLength(0);
+  });
+
   it("does not take the focus from someone who types while a check runs", async () => {
     await mountSetup({ draft: saved(), delayMs: 80 });
     const start = page.getByRole("button", { name: "Test connection" });
