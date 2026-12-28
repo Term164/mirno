@@ -20,6 +20,24 @@ const PROJECT = "prj_lumen";
 export const OPEN = "con_lumen_local";
 const GUARDED = "con_lumen_production";
 const COUNT = "select count(*) as people from accounts";
+/** Windows ends what a program started a moment after the program itself. */
+const LEAVES_WITHIN_MS = process.platform === "win32" ? 3000 : 0;
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    assert.equal(error.code, "ESRCH");
+    return false;
+  }
+}
+
+async function isGone(pid) {
+  const latest = Date.now() + LEAVES_WITHIN_MS;
+  while (isRunning(pid) && Date.now() < latest) await new Promise((done) => setTimeout(done, 20));
+  assert.ok(!isRunning(pid), "the agent is still running");
+}
 
 export async function newThread(at) {
   const { thread } = await at.request({ kind: "createThread", projectId: PROJECT, title: null });
@@ -165,7 +183,7 @@ export function describeAgent(agent, { version, install, finally: check }) {
         await other.nextAgent("accessRequested");
         const [pid] = other.notes("pid");
         await other.quit();
-        assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+        await isGone(pid);
       } finally {
         await other.stop();
       }

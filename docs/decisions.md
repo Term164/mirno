@@ -314,6 +314,14 @@ How it works is in [Changing data](changes.md).
   Why: The person said which one they want. Another version or sign-in would answer without a word. (2026-12-23)
 - An agent that ends without a word and without using a tool has failed, not answered.
   Why: The conversation showed nothing at all, and a changed program would have gone unnoticed. (2026-12-24)
+- On Windows an agent runs in a job of its own, and a key is only good for members of that job. The libraries are `process-wrap` and `win32job`.
+  Why: Windows has no process groups. Whatever a member starts is a member too, and the system ends them all when Mirno goes, also after a crash. (2026-12-27)
+- On Windows an agent is not asked to stop. Its input ends, it gets the usual moment, and then its job is ended.
+  Why: There is no request that a program without a window would get. (2026-12-27)
+- A batch file is no program of an agent on Windows. The file dialog refuses one, and Mirno finds only `.exe` files.
+  Why: The shell of Windows reads the arguments of a batch file again, by other rules. (2026-12-27)
+- On Windows the link is a named pipe with a new random name for each run, made for this user only. A file in the private folder holds the name and a proof, and `mirno-mcp` sends its key only to a pipe that shows the proof.
+  Why: Any program can make a pipe with a name that is free, and would be given the key. It cannot read the proof. (2026-12-27)
 
 ## Programs a person pairs
 
@@ -591,6 +599,8 @@ How it works is in [Changing data](changes.md).
   Why: Tauri cannot read the defaults. (2026-12-23)
 - The installed Codex is tested with a script as its model.
   Why: It shows what the real program sends and saves, without an account and without usage. (2026-12-23)
+- What only Windows can show runs on a machine of GitHub, started by hand. It installs Mirno, opens it and removes it again. The install scripts of the agents run in a job that saves no cache.
+  Why: There is no Windows computer for development. Nobody here has checked those scripts, so nothing they leave behind may reach what people download. (2026-12-27)
 - The whole answers in `tests/agents` are the same for every agent.
   Why: A rule that holds for one agent and not for another would be a gap. (2026-12-23)
 - What the installed Claude Code and Codex give to their model is tested, with a script as the model.

@@ -75,23 +75,3 @@ impl ToolHost for Notes {
         })
     }
 }
-
-/// Whether a program ends soon. The system takes a moment to clear one away.
-pub(super) async fn ends(pid: &str) -> bool {
-    for _ in 0..500 {
-        if !is_running(pid) {
-            return true;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    false
-}
-
-pub(super) fn is_running(pid: &str) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-0", pid.trim()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-}

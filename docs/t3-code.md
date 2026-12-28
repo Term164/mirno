@@ -62,4 +62,4 @@ Which command covers what is in [`CONTRIBUTING.md`](../CONTRIBUTING.md). For vie
 - `pnpm --filter @mirno/mcp-view render` opens the built view in Chromium, inside the stand-in in `tests/mcp/host`: first with the sample data, then paired with the real service, with two pages of rows, the button, and access taken back.
 - `cargo test -p mirno-core --test clients` shows who a ticket counts for, and when it ends.
 
-Versions tested: Claude Code 2.1.357 and Codex 0.180.0, on macOS. T3 Code on another computer is out of scope.
+Versions tested: Claude Code 2.1.357 and Codex 0.180.0 on macOS, Claude Code 2.1.358 and Codex 0.180.0 on Windows. T3 Code on another computer is out of scope.

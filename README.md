@@ -82,7 +82,7 @@ Mirno puts tables that belong together into areas, from their foreign keys and n
 | Connect         | TLS with a checked certificate, or an SSH tunnel                                                               |
 | Agents          | Claude Code. Codex is built in, but has not answered a real question in Mirno yet                              |
 | Other programs  | Any that speak MCP and that you [pair](docs/programs.md). Results can appear [inside T3 Code](docs/t3-code.md) |
-| Platforms       | macOS. Windows and Linux are planned, and the app has not been started there yet                               |
+| Platforms       | macOS. Windows is built and tested, without a download yet. Linux is planned                                   |
 
 Rows can be added and deleted on local databases only. Not there yet: changing table definitions. [What works, and what does not](docs/capabilities.md) has the full list, with every version that was tested.
 

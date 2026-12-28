@@ -116,6 +116,18 @@ pub(crate) fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     )
 }
 
+/// Where a window opens that has no place of its own. Windows puts each a step further down, also
+/// when it does not fit there.
+pub(crate) fn placed_new<'a, R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    if cfg!(windows) {
+        builder.center()
+    } else {
+        builder
+    }
+}
+
 /// The page address of a second window: the app's own page, the surface it is and what to show.
 pub(crate) fn page_query(surface: &str, target: &[(&str, &str)]) -> String {
     let mut query = format!("surface={surface}");
@@ -148,7 +160,7 @@ pub(crate) fn open_child<R: Runtime>(
     .title(title)
     .inner_size(f64::from(size.width_px), f64::from(size.height_px))
     .min_inner_size(f64::from(size.min_width_px), f64::from(size.min_height_px));
-    let mut builder = guarded(builder, app);
+    let mut builder = placed_new(guarded(builder, app));
     if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
         builder = builder.parent(&main)?;
     }
@@ -156,8 +168,9 @@ pub(crate) fn open_child<R: Runtime>(
     Ok(())
 }
 
-/// A window that cannot be pointed anywhere but at the app, and cannot open another one. Every
-/// window is made through this.
+/// A window that cannot be pointed anywhere but at the app, and cannot open another one. It is
+/// never larger than the screen, with the title bar that Windows adds. Every window is made through
+/// this.
 pub(crate) fn guarded<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
     manager: &M,
@@ -176,6 +189,7 @@ pub(crate) fn guarded<'a, R: Runtime, M: Manager<R>>(
             allowed
         })
         .on_new_window(|_url, _features| NewWindowResponse::Deny)
+        .prevent_overflow()
 }
 
 #[cfg(test)]

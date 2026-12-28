@@ -68,7 +68,8 @@ async function answer(allow) {
 it("reads after a yes, until that is taken back or the program is removed", async () => {
   const client = await pair("Editor");
   const ticket = client.start.arguments.at(-1);
-  assert.equal(statSync(ticket).mode & 0o777, 0o600);
+  // Who can open it on Windows is tested where the link is.
+  if (process.platform !== "win32") assert.equal(statSync(ticket).mode & 0o777, 0o600);
   const { key } = JSON.parse(readFileSync(ticket, "utf8"));
   assert.ok(!JSON.stringify(client).includes(key));
 

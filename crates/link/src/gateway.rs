@@ -22,16 +22,15 @@ impl Gateway {
             tracing::warn!(%error, "other programs cannot reach Mirno's tools");
         }
         Self {
-            link: link.map_err(|error| match error.kind() {
-                io::ErrorKind::Unsupported => {
-                    "Other programs need a private link to Mirno, which this version does not have on this system yet."
+            link: link.map_err(|error| {
+                match error.kind() {
+                    io::ErrorKind::AddrInUse => {
+                        "Another Mirno is open with the same data. Close it, then check again."
+                    }
+                    _ => "Mirno could not open its private link for other programs.",
                 }
-                io::ErrorKind::AddrInUse => {
-                    "Another Mirno is open with the same data. Close it, then check again."
-                }
-                _ => "Mirno could not open its private link for other programs.",
-            }
-            .to_owned()),
+                .to_owned()
+            }),
             tool_server: beside_this_program(TOOL_SERVER),
         }
     }

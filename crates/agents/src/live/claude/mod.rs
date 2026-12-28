@@ -164,9 +164,7 @@ impl ClaudeCode {
             tracing::warn!(%error, "Claude Code did not start");
             failed(format!("{} could not be started.", name()))
         })?;
-        if let Some(group) = running.group() {
-            pass.hand_to(group);
-        }
+        pass.hand_to(running.family());
         Ok(running)
     }
 }

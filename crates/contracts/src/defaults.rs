@@ -168,6 +168,8 @@ pub struct LiveAgent {
 pub struct LiveAgentSetup {
     /// The command its maker documents for macOS and Linux.
     pub install: String,
+    /// The same for PowerShell on Windows.
+    pub install_windows: String,
     /// What follows the name of the program to sign in.
     pub sign_in: Vec<String>,
     /// Which account it needs, as a sentence.

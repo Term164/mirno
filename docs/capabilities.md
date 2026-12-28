@@ -54,18 +54,18 @@ Claude Code and Codex use a remote model. The only agent that stays on this comp
 
 ## Versions
 
-| Part        | Accepted             | Tested                         | Not tested                                                |
-| ----------- | -------------------- | ------------------------------ | --------------------------------------------------------- |
-| SQLite      | The one inside Mirno | 3.55.0                         |                                                           |
-| PostgreSQL  | 14 or later          | 18                             | 14 to 17, and hosted services                             |
-| MySQL       | 8.0.16 or later      | 8.4                            | 8.0.16 to 8.3, 9, and hosted services. MariaDB is refused |
-| macOS       |                      | 27.3 on Apple silicon          | Older versions, and Intel                                 |
-| Windows     |                      | Rust tests only, some time ago | The app has not been started there                        |
-| Linux       |                      | Rust tests only, some time ago | The app has not been started there                        |
-| Claude Code | 2.1.248 or later     | 2.1.356                        | Everything else                                           |
-| Codex       | 0.180.0 or later     | 0.180.0, without a real answer | A real answer. It needs an account with usage left        |
+| Part        | Accepted             | Tested                                                         | Not tested                                                   |
+| ----------- | -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| SQLite      | The one inside Mirno | 3.55.0                                                         |                                                              |
+| PostgreSQL  | 14 or later          | 18                                                             | 14 to 17, and hosted services                                |
+| MySQL       | 8.0.16 or later      | 8.4                                                            | 8.0.16 to 8.3, 9, and hosted services. MariaDB is refused    |
+| macOS       |                      | 27.3 on Apple silicon                                          | Older versions, and Intel                                    |
+| Windows     |                      | Server 2025 on GitHub, by tests. One Windows computer, by hand | Everything else. What was tried by hand was not written down |
+| Linux       |                      | Rust tests only, some time ago                                 | The app has not been started there                           |
+| Claude Code | 2.1.248 or later     | 2.1.356                                                        | Everything else                                              |
+| Codex       | 0.180.0 or later     | 0.180.0, without a real answer                                 | A real answer. It needs an account with usage left           |
 
-On Windows, agents and paired programs are off. The reason is in [agents](agents.md#limits). Only the ssh-agent of OpenSSH is used there, not Pageant.
+On Windows, only the ssh-agent of OpenSSH is used, not Pageant.
 
 ## Known limits
 
@@ -102,11 +102,11 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 - Quit from the Dock and logging out end the app without asking about unsaved input.
 - The menu bar with its Help menu is there on macOS only. Elsewhere the same is in **Settings → Help**.
 - The update check uses no proxy.
-- The native windows and dialogs were only seen on macOS. On Linux, Enter presses Allow because Allow has the default focus.
+- The dialogs and the second windows were only seen on macOS. On Windows the app was tried once, and there is no record that the dialogs that approve something were seen. On Linux, Enter presses Allow because Allow has the default focus.
 - It was not tried with a screen reader. See [accessibility](accessibility.md).
 
 ### The tests
 
-- The checks run on one Mac. The Rust tests passed on Linux before pairing was added, and not since. On Windows eight failed because of how the tests were written. They were changed, and that has not been confirmed there.
+- The checks run on one Mac. The Rust tests passed on Linux before pairing was added, and not since. On Windows they run on a machine of GitHub, started by hand, with the tests of agents and of paired programs. The same run installs Mirno, opens it and removes it.
 - The browser tests run in Chromium. The macOS app draws with WebKit, where layout can differ, and that is only looked at by hand.
-- The tests use a stand-in for the credential store. The macOS Keychain was only used by hand.
+- The tests use a stand-in for the credential store. The macOS Keychain was only used by hand, and there is no record that the Credential Manager of Windows was.

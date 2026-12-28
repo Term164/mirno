@@ -53,6 +53,19 @@ impl FileConnector {
         })
     }
 
+    /// Puts the file of one connection in the place of another. Windows refuses that while Mirno has
+    /// the file open, so there is nothing left to detect. Returns whether it is replaced.
+    pub fn replace(&self, id: &str, by: &str) -> bool {
+        let replaced = std::fs::rename(self.path(by), self.path(id));
+        if cfg!(windows) {
+            let refused = replaced.unwrap_err().kind();
+            assert_eq!(refused, std::io::ErrorKind::PermissionDenied);
+            return false;
+        }
+        replaced.unwrap();
+        true
+    }
+
     pub fn path(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.sqlite"))
     }

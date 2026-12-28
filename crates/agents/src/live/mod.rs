@@ -12,6 +12,8 @@ mod installation;
 mod process;
 mod program;
 pub(crate) mod session;
+#[cfg(test)]
+mod test_programs;
 #[cfg(all(test, unix))]
 mod testing;
 mod trouble;
@@ -19,10 +21,7 @@ mod trouble;
 pub use claude::ClaudeCode;
 pub use codex::Codex;
 
-use crate::{
-    AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost,
-    platform::{SUPPORTED, UNSUPPORTED},
-};
+use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
 use installation::{Installation, ModelChoice};
 use mirno_contracts::{ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults};
@@ -60,9 +59,6 @@ impl Surroundings {
 
     /// The folder programs run in, or why no agent can work here.
     fn folder(&self) -> Result<&Path, String> {
-        if !SUPPORTED {
-            return Err(UNSUPPORTED.to_owned());
-        }
         self.folder.as_deref().map_err(Clone::clone)
     }
 
@@ -96,7 +92,7 @@ impl<P: LiveProgram> AgentProvider for P {
     }
 
     fn program_choice(&self) -> Option<&ProgramChoice> {
-        self.installation().choice()
+        Some(&self.installation().choice)
     }
 
     async fn discover(&self) -> Provider {

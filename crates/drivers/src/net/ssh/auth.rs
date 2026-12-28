@@ -172,7 +172,8 @@ impl AgentSocket {
         Self(std::env::var_os("SSH_AUTH_SOCK").filter(|value| !value.is_empty()))
     }
 
-    #[cfg(test)]
+    /// For the tests with an agent of their own, which need a Unix socket.
+    #[cfg(all(test, unix))]
     pub(crate) fn at(path: impl Into<OsString>) -> Self {
         Self(Some(path.into()))
     }

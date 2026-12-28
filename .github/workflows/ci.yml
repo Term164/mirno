@@ -10,6 +10,10 @@ on:
         type: choice
         options: [ubuntu-24.04, windows-2025, macos-15, all]
         default: ubuntu-24.04
+      windows-only:
+        description: Only what concerns Windows, with the installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +30,7 @@ env:
 jobs:
   web:
     name: Types, format and component tests
+    if: ${{ !inputs.windows-only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -53,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.system == 'all' && '["ubuntu-24.04", "windows-2025", "macos-15"]' || format('["{0}"]', inputs.system)) }}
+        os: ${{ fromJSON(inputs.system == 'all' && '["ubuntu-24.04", "windows-2025", "macos-15"]' || format('["{0}"]', inputs.windows-only && 'windows-2025' || inputs.system)) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +83,7 @@ jobs:
   servers:
     # Docker is only available on the Linux runners. The drivers are the same code everywhere.
     name: PostgreSQL and MySQL
+    if: ${{ !inputs.windows-only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -94,3 +100,81 @@ jobs:
       - run: node scripts/servers.mjs test -p mirno-drivers -p mirno-bridge --locked
       - if: always()
         run: node scripts/servers.mjs down
+
+  windows:
+    # What people install on Windows, and the programs that talk to the app there.
+    name: Windows installer and programs
+    if: ${{ inputs.windows-only || inputs.system == 'all' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [installer, programs]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.part == 'installer'
+        run: pnpm build:release
+      - if: matrix.part == 'installer'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mirno-windows
+          path: target/release/bundle/nsis/*.exe
+          retention-days: 7
+      - if: matrix.part == 'installer'
+        shell: pwsh
+        run: scripts/check-installer.ps1 -Picture mirno.png
+      - if: ${{ !cancelled() && matrix.part == 'installer' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture
+          path: mirno.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - if: matrix.part == 'programs'
+        run: pnpm test:mcp
+      - if: ${{ !cancelled() && matrix.part == 'programs' }}
+        run: pnpm test:agents
+
+  windows-agents:
+    # Runs what the makers of the agents offer today, which nobody here has checked. So it saves no
+    # cache that another job reads, and makes nothing that people install.
+    name: Claude Code and Codex on Windows
+    if: ${{ inputs.windows-only || inputs.system == 'all' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install them the way their makers say
+        shell: pwsh
+        run: |
+          $agents = (Get-Content config/defaults.json -Raw | ConvertFrom-Json).agents
+          powershell -ExecutionPolicy ByPass -Command $agents.claudeCode.setup.installWindows
+          powershell -ExecutionPolicy ByPass -Command $agents.codex.setup.installWindows
+          "$HOME\.local\bin" >> $env:GITHUB_PATH
+          "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin" >> $env:GITHUB_PATH
+      # Their model is a script on the same machine, so no account is needed.
+      - run: pnpm test:agents:codex
+      - if: ${{ !cancelled() }}
+        run: pnpm test:agents:views

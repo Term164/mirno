@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds what people install: the app, and on macOS the disk image it comes in.
+// Builds what people install: a disk image on macOS, and a setup program on Windows.
 //
 //   pnpm build:release
 //
@@ -16,6 +16,7 @@ import { defaults, failAs, root } from "./lib/project.mjs";
 
 const fail = failAs("build:release");
 const onMac = process.platform === "darwin";
+const onWindows = process.platform === "win32";
 const bundles = join(root, "target", "release", "bundle");
 const app = join(bundles, "macos", `${defaults.product.name}.app`);
 
@@ -25,6 +26,9 @@ const rustFlags = [
   `--remap-path-prefix=${root}=${defaults.product.slug}`,
   // Leaves out the list of object files, which names folders too.
   ...(onMac ? ["-Clink-arg=-Wl,-S"] : []),
+  // Nobody has to install a library of Microsoft first, and the program names no folder. Tauri has a
+  // way of its own to leave that library out, for its own program only, so its settings turn it off.
+  ...(onWindows ? ["-Ctarget-feature=+crt-static", "-Clink-arg=/PDBALTPATH:%_PDB%"] : []),
 ];
 
 // An older download must not be taken for this one.
@@ -39,10 +43,34 @@ const built = spawnSync(
   {
     cwd: join(root, "apps", "desktop"),
     stdio: "inherit",
+    // On Windows pnpm is a batch file, which only a shell starts.
+    shell: onWindows,
     env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustFlags.join("\x1f") },
   },
 );
 if (built.status !== 0) fail("the app could not be built");
+
+/** The one file of this kind that was built. */
+function only(folder, ending) {
+  const found = readdirSync(join(bundles, folder)).filter((name) => name.endsWith(ending));
+  if (found.length !== 1) fail(`one ${ending} file was expected, not ${found.length}`);
+  return join(bundles, folder, found[0]);
+}
+
+/** Folders of whoever built it stand in no program. */
+function checkPrograms(folder, names) {
+  for (const name of names) {
+    const program = readFileSync(join(folder, name));
+    if (program.includes(homedir())) fail(`${name} contains the path of your home folder`);
+    if (program.includes("VCRUNTIME140")) fail(`${name} needs a library that Windows lacks`);
+  }
+}
+
+if (onWindows) {
+  checkPrograms(join(root, "target", "release"), ["mirno-desktop.exe", "mirno-mcp.exe"]);
+  process.stdout.write(`${only("nsis", ".exe")}\n`);
+  process.exit(0);
+}
 if (!onMac) process.exit(0);
 
 const run = (command, ...args) => spawnSync(command, args, { encoding: "utf8" });
@@ -51,14 +79,9 @@ const sealed = run("codesign", "--verify", "--deep", "--strict", app);
 if (sealed.status !== 0) fail(`the signature does not fit the app\n${sealed.stderr}`);
 
 const programs = join(app, "Contents", "MacOS");
-for (const name of readdirSync(programs))
-  if (readFileSync(join(programs, name)).includes(homedir()))
-    fail(`${name} contains the path of your home folder`);
+checkPrograms(programs, readdirSync(programs));
 
-const images = readdirSync(join(bundles, "dmg")).filter((name) => name.endsWith(".dmg"));
-if (images.length !== 1) fail(`one disk image was expected, not ${images.length}`);
-
-const image = join(bundles, "dmg", images[0]);
+const image = only("dmg", ".dmg");
 // Tauri has Apple check the app, and leaves out the disk image around it.
 const { APPLE_API_ISSUER: issuer, APPLE_API_KEY: id, APPLE_API_KEY_PATH: key } = process.env;
 if (issuer && id && key) {

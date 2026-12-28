@@ -1,13 +1,13 @@
-#![cfg(unix)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use async_trait::async_trait;
 use mirno_contracts::{
     ErrorCode, ServiceError, ToolCall, ToolOutput, ToolView, ViewPage, ViewRequest, defaults,
 };
-use mirno_link::{Client, ConnectError, Guest, Key, KeyFile, LinkServer, Pass, ToolHost};
+use mirno_link::{
+    Client, ConnectError, Guest, Key, KeyFile, LinkServer, Pass, ToolHost, open_silently, who_is,
+};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{
         Arc,
@@ -17,9 +17,13 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::UnixStream,
     sync::Notify,
 };
+
+/// What the tests need from the system they run on.
+#[cfg_attr(unix, path = "system/unix.rs")]
+#[cfg_attr(windows, path = "system/windows.rs")]
+mod system;
 
 /// Answers with its own name. A search for "wait" never answers, and one for "much" too much.
 struct Named {
@@ -109,15 +113,15 @@ async fn start(dir: &Path) -> LinkServer {
     LinkServer::start(dir, defaults()).await.expect("listens")
 }
 
-fn own_group() -> u32 {
-    let group = rustix::process::getpgrp().as_raw_nonzero().get();
-    u32::try_from(group).unwrap()
+/// Lets in the program these tests run in.
+fn this_program(caller: u32) -> bool {
+    Some(caller) == who_is(std::process::id())
 }
 
 /// A key for the program these tests run in.
 fn admit(server: &LinkServer, host: Arc<Named>) -> Pass {
     let pass = server.admit(host);
-    pass.hand_to(own_group());
+    pass.hand_to(this_program);
     pass
 }
 
@@ -198,20 +202,13 @@ async fn a_key_is_only_for_the_program_it_was_handed_to() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path()).await;
     let pass = server.admit(named("one"));
-    let mut other = tokio::process::Command::new("/bin/sleep")
-        .arg("30")
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    pass.hand_to(other.id().unwrap());
+    pass.hand_to(|caller| !this_program(caller));
     assert!(matches!(
         connect(pass.socket(), pass.key()).await,
         Err(ConnectError::Refused(_))
     ));
-    pass.hand_to(own_group());
+    pass.hand_to(this_program);
     assert!(connect(pass.socket(), pass.key()).await.is_ok());
-    other.kill().await.unwrap();
 }
 
 #[tokio::test]
@@ -223,7 +220,7 @@ async fn a_program_that_connects_before_it_is_known_waits() {
     tokio::pin!(connecting);
     let early = tokio::time::timeout(Duration::from_millis(100), &mut connecting).await;
     assert!(early.is_err(), "nobody is let in yet");
-    pass.hand_to(own_group());
+    pass.hand_to(this_program);
     assert!(connecting.await.is_ok());
 }
 
@@ -286,19 +283,18 @@ async fn only_this_user_can_open_the_folder_and_socket() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join(&defaults().link.folder);
     std::fs::create_dir(&folder).unwrap();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    system::open_to_others(&folder);
     let server = start(dir.path()).await;
     let pass = admit(&server, named("one"));
-    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&folder), 0o700);
-    assert_eq!(mode(pass.socket()), 0o600);
+    system::assert_private(&folder);
+    system::assert_private(pass.socket());
 }
 
 #[tokio::test]
 async fn a_folder_that_is_a_link_is_refused() {
     let (dir, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let folder = dir.path().join(&defaults().link.folder);
-    std::os::unix::fs::symlink(elsewhere.path(), folder).unwrap();
+    system::link_to(elsewhere.path(), &folder);
     assert!(LinkServer::start(dir.path(), defaults()).await.is_err());
 }
 
@@ -308,16 +304,7 @@ async fn a_socket_left_behind_is_replaced_and_one_in_use_is_not() {
     let folder = dir.path().join(&defaults().link.folder);
     std::fs::create_dir(&folder).unwrap();
     let socket = folder.join(&defaults().link.socket);
-    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
-    // A program that another test starts at this moment holds a copy of it until it runs.
-    let dead = async {
-        while UnixStream::connect(&socket).await.is_ok() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(5), dead)
-        .await
-        .expect("nobody listens any more");
+    system::leave_behind(&socket).await;
     assert!(socket.exists());
     let server = start(dir.path()).await;
     assert!(LinkServer::start(dir.path(), defaults()).await.is_err());
@@ -325,6 +312,34 @@ async fn a_socket_left_behind_is_replaced_and_one_in_use_is_not() {
     assert!(connect(&socket, pass.key()).await.is_ok());
     drop(server);
     assert!(!socket.exists());
+}
+
+#[tokio::test]
+async fn something_else_in_the_place_of_the_socket_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("link/mirno.sock");
+    std::fs::create_dir_all(&socket).unwrap();
+    assert!(LinkServer::start(dir.path(), defaults()).await.is_err());
+    assert!(socket.is_dir());
+}
+
+/// The app is told at once, also when no call is open.
+#[tokio::test]
+async fn a_client_that_is_dropped_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let (key, lobby) = (Key::generate(), lobby(false));
+    let _standing = server.admit_paired(key.digest(), lobby.clone());
+    let client = connect(&dir.path().join("link/mirno.sock"), key.expose()).await;
+    drop(client.unwrap());
+    let left = async {
+        while lobby.left.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), left)
+        .await
+        .expect("leaves");
 }
 
 #[tokio::test]
@@ -339,11 +354,11 @@ async fn nothing_but_a_greeting_is_understood_first() {
         b"nonsense\n".to_vec(),
         too_long,
     ] {
-        let mut stream = UnixStream::connect(pass.socket()).await.unwrap();
+        let (mut reader, mut writer) = open_silently(pass.socket(), defaults()).await.unwrap();
         // The server may hang up before it has read everything.
-        let _ = stream.write_all(&first).await;
+        let _ = writer.write_all(&first).await;
         let mut answer = Vec::new();
-        let read = stream.read_to_end(&mut answer);
+        let read = reader.read_to_end(&mut answer);
         let _ = tokio::time::timeout(Duration::from_secs(5), read)
             .await
             .expect("hangs up");
@@ -356,17 +371,17 @@ async fn an_answer_holds_text_and_never_the_view() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path()).await;
     let pass = admit(&server, named("one"));
-    let mut stream = UnixStream::connect(pass.socket()).await.unwrap();
+    let (mut reader, mut writer) = open_silently(pass.socket(), defaults()).await.unwrap();
     let hello = format!(
         "{{\"kind\":\"hello\",\"version\":3,\"key\":\"{}\"}}\n{}\n",
         pass.key(),
         r#"{"kind":"call","id":7,"call":{"tool":"list_targets","arguments":{}}}"#
     );
-    stream.write_all(hello.as_bytes()).await.unwrap();
+    writer.write_all(hello.as_bytes()).await.unwrap();
     let mut seen = String::new();
     while seen.lines().count() < 2 || !seen.ends_with('\n') {
         let mut part = [0u8; 512];
-        let read = stream.read(&mut part).await.unwrap();
+        let read = reader.read(&mut part).await.unwrap();
         assert!(read > 0, "hung up after {seen}");
         seen.push_str(std::str::from_utf8(&part[..read]).unwrap());
     }
@@ -563,15 +578,15 @@ async fn a_program_that_reads_no_answers_cannot_pile_calls_up() {
     let server = start(dir.path()).await;
     let host = Arc::new(Holding::default());
     let pass = server.admit(host.clone());
-    pass.hand_to(own_group());
-    let mut stream = UnixStream::connect(pass.socket()).await.unwrap();
+    pass.hand_to(this_program);
+    let (mut reader, mut writer) = open_silently(pass.socket(), defaults()).await.unwrap();
     let hello = format!(
         "{{\"kind\":\"hello\",\"version\":3,\"key\":\"{}\"}}\n",
         pass.key()
     );
-    stream.write_all(hello.as_bytes()).await.unwrap();
+    writer.write_all(hello.as_bytes()).await.unwrap();
     let mut welcome = [0_u8; 64];
-    let read = stream.read(&mut welcome).await.unwrap();
+    let read = reader.read(&mut welcome).await.unwrap();
     assert!(String::from_utf8_lossy(&welcome[..read]).contains("welcome"));
 
     let limits = &defaults().link;
@@ -585,12 +600,12 @@ async fn a_program_that_reads_no_answers_cannot_pile_calls_up() {
                 let line = format!(
                     "{{\"kind\":\"call\",\"id\":{id},\"call\":{{\"tool\":\"list_targets\",\"arguments\":{{}}}}}}\n"
                 );
-                if stream.write_all(line.as_bytes()).await.is_err() {
-                    return stream;
+                if writer.write_all(line.as_bytes()).await.is_err() {
+                    return writer;
                 }
                 sent.fetch_add(1, Ordering::SeqCst);
             }
-            stream
+            writer
         }
     });
     tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -612,8 +627,7 @@ async fn a_key_file_is_private_and_goes_with_its_program() {
     server.write_key_file("cli_1", &key).unwrap();
     server.write_key_file("cli_2", &key).unwrap();
     let path = server.key_file_path("cli_1");
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
+    system::assert_private(&path);
     assert!(KeyFile::read(&path).unwrap().key == key);
     assert!(
         server.write_key_file("cli_1", &key).is_err(),
@@ -632,10 +646,7 @@ async fn only_a_small_plain_file_is_read_as_a_key_file() {
     let dir = tempfile::tempdir().unwrap();
     let large = dir.path().join("large.json");
     std::fs::write(&large, vec![b' '; 1024 * 1024]).unwrap();
-    let pipe = dir.path().join("pipe.json");
-    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
-    assert!(made.unwrap().success());
-    for path in [dir.path(), &large, &pipe] {
+    for path in [dir.path(), &large] {
         assert!(KeyFile::read(path).is_err(), "{}", path.display());
     }
 }

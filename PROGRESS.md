@@ -17,11 +17,11 @@ Updated 2026-12-27. What was decided on the way is in [`docs/decisions.md`](docs
 
 **M0 · Risk checks**
 
-| Criterion                          | Result                                                                                                                                                                                                         |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native shell launches              | Yes, on macOS. Start, restart, quit, the pairing and access dialogs, the connection window, the removal dialog, the review window and the file dialogs were looked at on sample data. Not on Windows or Linux. |
-| Large grid scrolls                 | Yes. One million generated rows, in a browser.                                                                                                                                                                 |
-| T3 renders a result, or a fallback | Partly. The view works in a stand-in with the rules of T3 Code, and the fallback is a text. T3 Code itself was not opened. See [`docs/t3-code.md`](docs/t3-code.md).                                           |
+| Criterion                          | Result                                                                                                                                                                                                                                                                                             |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native shell launches              | Yes, on macOS. Start, restart, quit, the pairing and access dialogs, the connection window, the removal dialog, the review window and the file dialogs were looked at on sample data. On Windows it starts and quits, and was tried on one computer without a record of which parts. Not on Linux. |
+| Large grid scrolls                 | Yes. One million generated rows, in a browser.                                                                                                                                                                                                                                                     |
+| T3 renders a result, or a fallback | Partly. The view works in a stand-in with the rules of T3 Code, and the fallback is a text. T3 Code itself was not opened. See [`docs/t3-code.md`](docs/t3-code.md).                                                                                                                               |
 
 **M1 · Vertical slice.** Checked by hand on 2026-12-22 with `pnpm dev:web`, which runs the real service against sample data:
 
@@ -49,10 +49,10 @@ Updated 2026-12-27. What was decided on the way is in [`docs/decisions.md`](docs
 
 | Part of M3                                 | State                                                                                                                             |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code                                | Works on macOS. Unavailable on Windows, with a reason. Not run on Linux.                                                          |
+| Claude Code                                | Works on macOS. On Windows tested with a script as its model. Not run on Linux.                                                   |
 | Conversation history                       | Done. A provider is only reminded of its own answers.                                                                             |
 | Codex                                      | Built. The real 0.180.0 was tested with a script as its model. No real answer yet: no usage left.                                 |
-| Pairing with programs Mirno did not start  | Done on macOS and Linux. Unavailable on Windows, with a reason. Not tried from T3 Code itself.                                    |
+| Pairing with programs Mirno did not start  | Done on macOS, Linux and Windows. Not tried from T3 Code itself.                                                                  |
 | Views in T3 Code                           | Built, with real connections. Tested in a stand-in and with the installed Claude Code and Codex. Not looked at in T3 Code itself. |
 | Choosing the agent's program by hand       | Built. Tested with a stand-in that lies where Mirno does not look. The system's file dialog was seen on macOS.                    |
 | Reviewed summary when the provider changes | Built. Mirno drafts it, a person checks it, and only then it goes along.                                                          |

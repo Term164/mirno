@@ -1,7 +1,7 @@
 //! Finding a program a person installed. An app started from the Dock or a menu does not get the
 //! search path of a terminal, so the usual install folders are looked through as well.
 
-use crate::platform::can_run;
+use crate::platform::{can_run, command_line};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -10,13 +10,18 @@ use std::{
 /// `~/x` in the home folder of this user. `None` when the folder is not known.
 fn expand(folder: &str, home: Option<&Path>) -> Option<PathBuf> {
     match folder.strip_prefix("~/") {
-        Some(rest) => Some(home?.join(rest)),
+        // Joined part by part, so that the whole path is written the way of the system.
+        Some(rest) => Some(
+            rest.split('/')
+                .fold(home?.to_path_buf(), |f, part| f.join(part)),
+        ),
         None => Some(PathBuf::from(folder)),
     }
 }
 
 /// The folders to look in, in order and without repeats: the search path first, then `usual`.
-/// Relative entries are left out, because they would depend on where Mirno was started.
+/// Relative entries are left out, because they would depend on where Mirno was started. On Windows
+/// `/usr/bin` is one of them: it names no drive, and anyone could make such a folder.
 pub(super) fn folders(usual: &[String]) -> Vec<PathBuf> {
     let home = std::env::home_dir();
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -42,23 +47,9 @@ pub(super) fn search_path(program: &Path, folders: &[PathBuf]) -> OsString {
     std::env::join_paths(own.iter().chain(folders)).unwrap_or_default()
 }
 
-/// A line that starts the program in the shell of a person. Below their home it is `~`, which a
-/// shell only reads outside quotes.
+/// A line that starts the program in the shell of a person.
 pub(super) fn command(program: &Path, arguments: &[String], home: Option<&Path>) -> String {
-    let below_home = home
-        .and_then(|home| program.strip_prefix(home).ok())
-        .map(|rest| format!("~/{}", rest.display()));
-    let plain = |text: &str| {
-        text.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-~+".contains(c))
-    };
-    let whole = program.display().to_string();
-    let named = match below_home {
-        Some(short) if plain(&short) => short,
-        _ if plain(&whole) => whole,
-        _ => format!("'{}'", whole.replace('\'', r"'\''")),
-    };
-    std::iter::once(named)
+    std::iter::once(command_line(program, home))
         .chain(arguments.iter().cloned())
         .collect::<Vec<_>>()
         .join(" ")
@@ -125,6 +116,51 @@ mod tests {
             line("/home/person/My $(tools)/it's"),
             r"'/home/person/My $(tools)/it'\''s' auth login"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_command_for_a_terminal_names_the_program_with_its_folder() {
+        let line = |program: &str| command(Path::new(program), &["login".into()], None);
+        assert_eq!(
+            line(r"C:\Users\person\.local\bin\claude.exe"),
+            r"C:\Users\person\.local\bin\claude.exe login"
+        );
+        assert_eq!(
+            line(r"C:\My $(tools)\it's\claude.exe"),
+            r"& 'C:\My $(tools)\it''s\claude.exe' login"
+        );
+        assert_eq!(
+            line("C:\\it\u{2019}s; calc\\claude.exe"),
+            "& 'C:\\it\u{2019}\u{2019}s; calc\\claude.exe' login"
+        );
+    }
+
+    /// Anyone on the computer could make such a folder and put a program into it.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_without_a_drive_is_not_searched() {
+        let usual = ["/usr/bin", "/bin", "~/bin"].map(str::to_owned);
+        let found = folders(&usual);
+        assert!(found.contains(&std::env::home_dir().unwrap().join("bin")));
+        assert!(!found.contains(&PathBuf::from("/usr/bin")));
+        assert!(!found.contains(&PathBuf::from("/bin")));
+        assert!(found.iter().all(|folder| folder.is_absolute()));
+    }
+
+    /// A batch file reads its arguments in its own way.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_program_is_found() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["tool", "tool.cmd", "tool.exe", "other.cmd"] {
+            std::fs::write(folder.path().join(name), "").unwrap();
+        }
+        let folders = [folder.path().to_path_buf()];
+        assert_eq!(find("tool", &folders), Some(folder.path().join("tool.exe")));
+        assert_eq!(find("other", &folders), None);
+        assert!(!can_run(&folder.path().join("tool.cmd")));
+        assert!(!can_run(&folder.path().join("gone.exe")));
     }
 
     #[cfg(unix)]

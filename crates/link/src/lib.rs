@@ -14,6 +14,8 @@
 //! view travel only when the view itself shows its ticket.
 
 mod client;
+#[cfg(windows)]
+mod door;
 mod gateway;
 mod key;
 mod key_file;
@@ -21,12 +23,14 @@ mod limited;
 mod server;
 mod wire;
 
+#[doc(hidden)]
+pub use client::open_silently;
 pub use client::{Answer, Client, ConnectError};
 pub use gateway::Gateway;
 pub use key::{Key, KeyDigest};
 pub use key_file::KeyFile;
 pub use limited::{Limited, Place};
-pub use server::{LinkServer, Pass, Standing};
+pub use server::{LinkServer, Pass, Standing, who_is};
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, ViewPage, ViewRequest};

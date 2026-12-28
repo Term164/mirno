@@ -1,6 +1,5 @@
 //! Programs a person paired, through the real link.
 
-#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 
 mod common;
@@ -9,7 +8,6 @@ use mirno_agents::ToolHost;
 use mirno_contracts::*;
 use mirno_link::{Client, ConnectError, KeyFile};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -118,9 +116,14 @@ async fn pairing_waits_for_a_person_and_keeps_the_key_in_one_private_file() {
         assert_eq!(asked[0].project_name, "Test");
     }
     let ticket = ticket_of(&client);
-    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&ticket), 0o600);
-    assert_eq!(mode(ticket.parent().unwrap()), 0o700);
+    // Who can open them on Windows is tested where the link is.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&ticket), 0o600);
+        assert_eq!(mode(ticket.parent().unwrap()), 0o700);
+    }
     let key = KeyFile::read(&ticket).unwrap().key;
     assert!(!format!("{key:?}").contains(key.expose()));
 

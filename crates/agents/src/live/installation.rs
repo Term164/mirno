@@ -1,10 +1,7 @@
 //! A program a person installed: where it is, which version it is, and how it is shown.
 
 use super::{process::Launch, program};
-use crate::{
-    ProgramChoice, Prompt,
-    platform::{SUPPORTED, can_run},
-};
+use crate::{ProgramChoice, Prompt, platform::can_run};
 use mirno_contracts::{
     AgentProgram, ErrorCode, NextAction, Provider, ProviderModel, ProviderSetup, ProviderStatus,
     ServiceError, defaults, defaults::LiveAgent,
@@ -145,36 +142,35 @@ impl Installation {
         }
     }
 
-    /// `None` where no agent can work, because a choice would change nothing there.
-    pub(super) fn choice(&self) -> Option<&ProgramChoice> {
-        SUPPORTED.then_some(&self.choice)
-    }
-
-    fn described_program(&self) -> Option<AgentProgram> {
-        let chosen = self.choice()?.get();
-        let (path, chosen) = match chosen {
+    fn described_program(&self) -> AgentProgram {
+        let (path, chosen) = match self.choice.get() {
             Some(path) => (Some(path), true),
             None => (self.find(None), false),
         };
-        Some(AgentProgram {
+        AgentProgram {
             path: path.map(|path| path.display().to_string()),
             chosen,
-        })
+        }
     }
 
     /// The program is named with its folder, because the terminal of a person may not look there
     /// right after it was installed.
-    fn described_setup(&self) -> Option<ProviderSetup> {
-        let picked = self.choice()?.get();
+    fn described_setup(&self) -> ProviderSetup {
+        let picked = self.choice.get();
         let setup = &self.settings.setup;
         let home = std::env::home_dir();
-        Some(ProviderSetup {
-            install: setup.install.clone(),
+        let install = if cfg!(windows) {
+            &setup.install_windows
+        } else {
+            &setup.install
+        };
+        ProviderSetup {
+            install: install.clone(),
             sign_in: self
                 .find(picked)
                 .map(|path| program::command(&path, &setup.sign_in, home.as_deref())),
             account: setup.account.clone(),
-        })
+        }
     }
 
     pub(super) fn models(&self) -> Vec<ProviderModel> {
@@ -226,8 +222,8 @@ impl Installation {
             name: self.settings.name.clone(),
             status,
             capabilities: self.settings.capabilities.clone(),
-            program: self.described_program(),
-            setup: self.described_setup(),
+            program: Some(self.described_program()),
+            setup: Some(self.described_setup()),
             leaves_device: self.settings.leaves_device,
             models: self.models(),
             disclosure: Some(self.settings.disclosure.clone()),
@@ -236,16 +232,20 @@ impl Installation {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     fn install(folder: &Path) -> PathBuf {
-        let program = folder.join(&defaults().agents.codex.program);
+        let name = &defaults().agents.codex.program;
+        let program = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&program, "").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         program
     }
 

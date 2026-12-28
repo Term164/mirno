@@ -32,7 +32,7 @@ For each connection the person decides what agents may do there, when it is adde
 
 Grants stay the one way to read. The choice only decides who answers the question, so hidden columns, the limits and the history work the same.
 
-When the answer is done, stopped or has failed, its tool calls end first, and their queries with them. Then the program and everything in its process group is stopped.
+When the answer is done, stopped or has failed, its tool calls end first, and their queries with them. Then the program and everything it started is stopped. On macOS and Linux that is its process group, on Windows the job it runs in.
 
 What was said before comes from Mirno's encrypted store, up to `limits.agentHistoryMaxChars`. A provider only gets back what it said itself, together with the questions and the SQL behind its answers. The programs are told to save nothing about the session.
 
@@ -56,7 +56,7 @@ A summary gives no access. The new agent asks for its own.
 ### Claude Code
 
 1. Mirno makes a key for this answer and starts `claude` with it in the environment.
-2. Claude Code starts `mirno-mcp`, which connects to a private socket and shows the key. The key opens one connection, and only for the process group of the program it was made for.
+2. Claude Code starts `mirno-mcp`, which connects to a private socket and shows the key. The key opens one connection, and only for the program it was made for and what that started.
 3. Claude Code lists its tools. Until they are exactly Mirno's, no tool call passes.
 4. When the answer ends, the key ends first.
 
@@ -92,13 +92,14 @@ The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agen
 
 ## Limits
 
-- Not on Windows yet. Mirno cannot end everything an agent starts there, and the private pipe for Claude Code needs code this project does not allow itself. Both agents are shown as unavailable.
+- On Windows, Mirno starts `.exe` files only. An agent that was installed with npm is a batch file there and is not found. Use the installer of its maker, which Mirno shows.
+- On Windows an agent is not told to stop. Its input ends, and after a moment it is ended.
 - On a Mac, Mirno asks the file dialog for the link a person picks and not for the file behind it, so an update that moves the link is followed.
 - Mirno does not check who made a picked program. It runs with the rights of the person, like one started from a terminal.
 - Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.180.0.
 - `isolatedDynamicTools` is part of what Codex calls its experimental interface. If a later version drops it, Mirno stops the session and says so.
 - A service that Codex reaches with a key from the environment does not work, because Mirno passes on only the listed variables.
-- Another program of the same user can read the environment of a running program, and the key of Claude Code with it. Mirno asks the system who is calling, so the key is of no use to that program. A program that can take over a process of the same user is outside what Mirno can defend against.
+- Another program of the same user can read the environment of a running program, and the key of Claude Code with it. Mirno asks the system who is calling, so the key is of no use to that program. On Windows the system names the program that opened the connection, which can have passed it on. A program that can take over a process of the same user is outside what Mirno can defend against.
 - A setting that an organisation manages on the computer still applies to Claude Code, hooks included. The settings and hooks of the person and of a project do not. This was checked with version 2.1.356 by planting hooks. When Codex runs a hook, Mirno stops it. Settings an organisation manages for Codex were not tested.
 - An agent that hangs after it has started is not stopped by a time limit, because it may be waiting for a person. Stop ends it.
 - When Mirno crashes, the agent loses its tools at once, but can take a few seconds to finish its sentence.
