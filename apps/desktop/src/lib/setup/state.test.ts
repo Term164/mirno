@@ -1,5 +1,7 @@
+import type { CheckReport } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { SECRET, existing, fill, focusAsked, open, sent } from "../testing/setup-harness";
+import { passedReport } from "../testing/setup-memory";
 
 describe("loading", () => {
   it("starts a new connection with the one own project chosen and nothing else", async () => {
@@ -346,5 +348,71 @@ describe("closing", () => {
     expect(state.requestClose()).toBe(false);
     expect(state.requestClose()).toBe(false);
     expect(state.closeAsk).toBe(true);
+  });
+});
+
+describe("the choice to connect unencrypted", () => {
+  const KEY = `SHA256:${"a".repeat(43)}`;
+  const OTHER_KEY = `SHA256:${"b".repeat(43)}`;
+
+  function unencrypted(hostKey: string | null) {
+    const draft = existing();
+    if (draft.endpoint.kind !== "postgres") throw new Error("unexpected");
+    draft.endpoint.server.tls = { kind: "unencrypted" };
+    draft.endpoint.server.ssh = {
+      host: "jump.example.test",
+      port: 22,
+      user: "me",
+      hostKey,
+      auth: { kind: "agent" },
+    };
+    return draft;
+  }
+
+  const encryptionOf = (request: { draft: ReturnType<typeof existing> } | undefined) => {
+    const endpoint = request?.draft.endpoint;
+    return endpoint && endpoint.kind !== "sqlite" ? endpoint.server.tls.kind : null;
+  };
+
+  it("is not sent for another server, also when the form had no time to take it back", async () => {
+    const { state, transport } = await open({ draft: unencrypted(KEY) });
+    await state.check();
+    expect(encryptionOf(sent(transport.requests, "checkDraft").at(-1))).toBe("unencrypted");
+    state.values.port = "05432";
+    await state.check();
+    expect(encryptionOf(sent(transport.requests, "checkDraft").at(-1))).toBe("unencrypted");
+    state.values.host = "other.example.test";
+    await state.check();
+    expect(encryptionOf(sent(transport.requests, "checkDraft").at(-1))).toBe("verify");
+  });
+
+  function asking(hostKey: string | null): CheckReport {
+    return passedReport({
+      outcome: "needsHostKey",
+      steps: [{ step: "sshHostKey", status: "needsConfirmation", message: "Compare the key." }],
+      hostKey: { algorithm: "ssh-ed25519", fingerprint: OTHER_KEY, pinnedFingerprint: hostKey },
+      server: null,
+      identity: "notChecked",
+      agentAccess: { kind: "notChecked" },
+    });
+  }
+
+  it("ends with the SSH host key it was made for, and outlives the first one", async () => {
+    for (const [before, after] of [
+      [KEY, "verify"],
+      [null, "unencrypted"],
+    ] as const) {
+      const { state, transport } = await open({
+        draft: unencrypted(before),
+        reports: [asking(before), passedReport()],
+      });
+      await state.check();
+      state.checkSession.keyChangeConfirmed = true;
+      await state.acceptHostKey();
+      const checks = sent(transport.requests, "checkDraft");
+      expect(checks).toHaveLength(2);
+      expect(encryptionOf(checks.at(-1))).toBe(after);
+      expect(state.encryptionReset).toBe(after === "verify");
+    }
   });
 });

@@ -179,10 +179,70 @@ async fn the_loopback_rule_is_a_report_step_and_a_save_refusal() {
     assert_eq!(step.status, StepStatus::Failed);
     assert!(h.connector.attempts.lock().unwrap().is_empty());
     assert!(save(&h, d.clone(), keep()).await.is_err());
+    // A server elsewhere needs a choice of its own, and the report says what that means.
+    let mut chosen = d.clone();
+    if let DraftEndpoint::Postgres { server } = &mut chosen.endpoint {
+        server.tls = DraftTls::Unencrypted;
+    }
+    let report = check(&h, chosen.clone(), keep()).await;
+    assert_eq!(report.outcome, CheckOutcome::Connected);
+    let step = report
+        .steps
+        .iter()
+        .find(|s| s.step == CheckStepKind::Transport)
+        .unwrap();
+    assert_eq!(step.status, StepStatus::Warning);
+    assert!(step.message.contains("can read"), "{}", step.message);
+    let (saved, _, _) = save(&h, chosen, keep()).await.unwrap();
+    let (kept, _) = load(&h, &saved.id).await;
+    let DraftEndpoint::Postgres { server } = kept.endpoint else {
+        panic!("another engine")
+    };
+    assert_eq!(server.tls, DraftTls::Unencrypted);
     if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
         server.host = "localhost".into();
     }
     add_server(&h, "localhost:5432");
     let report = check(&h, d, keep()).await;
     assert_eq!(report.outcome, CheckOutcome::Connected);
+}
+
+/// The window and every dialog about a connection name its server with this text.
+async fn shown_endpoint(h: &Harness, id: &ConnectionId) -> String {
+    let Response::Bootstrap { connections, .. } = h.req(Request::Bootstrap).await.unwrap() else {
+        panic!("another response")
+    };
+    let connection = connections.into_iter().find(|c| c.id == *id).unwrap();
+    connection.endpoint
+}
+
+#[tokio::test]
+async fn a_server_reached_unencrypted_is_named_so_wherever_it_is_shown() {
+    const UNENCRYPTED: &str = "Unencrypted: db.test:5432";
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let mut d = draft(&p, "Billing");
+    d.environment = Environment::Production;
+    let (protected, _, _) = save(&h, d.clone(), password(SENTINEL)).await.unwrap();
+    assert_eq!(protected.endpoint, "db.test:5432");
+    let mut chosen = edit(&protected, d);
+    if let DraftEndpoint::Postgres { server } = &mut chosen.endpoint {
+        server.tls = DraftTls::Unencrypted;
+    }
+    let (c, _, _) = save(&h, chosen, password(SENTINEL)).await.unwrap();
+    assert_eq!(c.endpoint, UNENCRYPTED);
+    // It comes from how the connection is made, not from a text that was kept beside it.
+    rusqlite::Connection::open(h.dir.join("mirno.sqlite3"))
+        .unwrap()
+        .execute("UPDATE connections SET endpoint_label = 'db.test:5432'", [])
+        .unwrap();
+    let h = h.restart().await;
+    assert_eq!(shown_endpoint(&h, &c.id).await, UNENCRYPTED);
+    let connection_id = c.id.clone();
+    call(&h, SetupRequest::RemoveConnection { connection_id })
+        .await
+        .unwrap();
+    let removals = h.confirm.removals.lock().unwrap();
+    assert_eq!(removals.last().unwrap().endpoint_label, UNENCRYPTED);
 }

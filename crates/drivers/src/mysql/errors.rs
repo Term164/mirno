@@ -333,18 +333,17 @@ fn lost() -> DriverError {
 
 fn driver_error(error: &Driver, connecting: bool) -> DriverError {
     match error {
-        Driver::NoClientSslFlagFromServer => DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "The server does not offer an encrypted connection, so Mirno did not connect.",
-        ),
+        Driver::NoClientSslFlagFromServer => crate::net::tls_not_offered(false),
         Driver::CleartextPluginDisabled => DriverError::new(
             ErrorCode::ConnectionFailed,
             "The server asked for the password in plain text, which Mirno never sends.",
-        ),
+        )
+        .in_category(FailureCategory::Login),
         Driver::UnknownAuthPlugin { .. } | Driver::MysqlOldPasswordDisabled => DriverError::new(
             ErrorCode::ConnectionFailed,
             "The server uses a login method Mirno does not support.",
-        ),
+        )
+        .in_category(FailureCategory::Login),
         Driver::PacketTooLarge => DriverError::new(
             ErrorCode::DatabaseError,
             "A row is larger than this connection reads.",
@@ -456,7 +455,8 @@ mod tests {
             Phase::Connect,
         );
         assert_eq!(no_tls.code, ErrorCode::ConnectionFailed);
-        assert!(no_tls.message.contains("encrypted"));
+        assert_eq!(no_tls.category, FailureCategory::Tls);
+        assert!(no_tls.message.contains("does not offer encryption"));
         let closed = map(&Error::Driver(Driver::ConnectionClosed), Phase::Run);
         assert_eq!(closed.code, ErrorCode::Disconnected);
         assert!(closed.session_lost);

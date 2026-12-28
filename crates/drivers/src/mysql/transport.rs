@@ -25,7 +25,7 @@ pub(crate) fn build_opts(
             }
             Some(ssl)
         }
-        TlsPolicy::LoopbackOnly => None,
+        TlsPolicy::LoopbackOnly | TlsPolicy::Unencrypted => None,
     };
     OptsBuilder::default()
         .ip_or_hostname(address.ip().to_string())
@@ -48,7 +48,10 @@ pub(crate) fn build_opts(
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
-    use crate::Secret;
+    use crate::{
+        DriverError, Secret,
+        mysql::fake_server::{FULL_AUTHENTICATION, OK, answer_login, listener, next, serve},
+    };
     use std::path::PathBuf;
 
     fn server(tls: TlsPolicy) -> ServerEndpoint {
@@ -104,7 +107,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_loopback_servers_connect_without_tls_and_nothing_weakens_the_rest() {
+    async fn without_tls_nothing_else_is_weakened() {
         let opts = opts(
             &server(TlsPolicy::LoopbackOnly),
             &Credentials {
@@ -123,13 +126,95 @@ mod tests {
         assert_eq!(opts.stmt_cache_size(), 0);
     }
 
-    /// A server that takes a connection and says nothing useful.
-    async fn listener() -> (tokio::net::TcpListener, u16) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a port");
-        let port = listener.local_addr().expect("an address").port();
-        (listener, port)
+    fn fake(tls: TlsPolicy, port: u16) -> (ServerEndpoint, Credentials) {
+        let mut server = server(tls);
+        "127.0.0.1".clone_into(&mut server.host);
+        server.port = port;
+        let credentials = Credentials {
+            password: Some(Secret::new("SENTINEL-PASSWORD")),
+            ssh_passphrase: None,
+        };
+        (server, credentials)
+    }
+
+    /// Answers a login by asking for the password itself. Returns what the client sent to that.
+    async fn answer_to_full_authentication(tls: TlsPolicy) -> (DriverError, Option<Vec<u8>>) {
+        let (listener, port) = listener().await;
+        let (server, credentials) = fake(tls, port);
+        let speaks = async {
+            let mut client = answer_login(&listener, FULL_AUTHENTICATION).await;
+            next(&mut client).await
+        };
+        let (answer, opened) = tokio::join!(speaks, crate::mysql::open(&server, &credentials));
+        (opened.expect_err("no login"), answer)
+    }
+
+    #[tokio::test]
+    async fn unencrypted_the_password_is_not_given_to_a_key_from_the_network() {
+        let (error, answer) = answer_to_full_authentication(TlsPolicy::Unencrypted).await;
+        assert_eq!(answer, None, "the key was asked for");
+        assert_eq!(error.category, crate::FailureCategory::Login);
+        assert!(
+            error.message.contains("did not send it"),
+            "{}",
+            error.message
+        );
+        // On this machine nobody is in between, and the library does ask. That shows the server
+        // above gets as far as the question.
+        let (_, answer) = answer_to_full_authentication(TlsPolicy::LoopbackOnly).await;
+        assert_eq!(answer, Some(vec![2]));
+    }
+
+    #[tokio::test]
+    async fn the_second_connection_tells_the_same_reason() {
+        // The server forgot the login between the two.
+        let (listener, port) = listener().await;
+        let (server, credentials) = fake(TlsPolicy::Unencrypted, port);
+        let speaks = async {
+            let mut first = answer_login(&listener, OK).await;
+            let second = async {
+                let mut client = answer_login(&listener, FULL_AUTHENTICATION).await;
+                next(&mut client).await
+            };
+            tokio::join!(serve(&mut first, None), second).1
+        };
+        let connecting = crate::mysql::connect(&server, &credentials, crate::SessionRole::Console);
+        let (answer, connected) = tokio::join!(speaks, connecting);
+        assert_eq!(answer, None);
+        let error = connected.err().expect("refused");
+        assert_eq!(error.category, crate::FailureCategory::Login);
+        assert!(
+            error.message.contains("second connection"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("did not send it"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[tokio::test]
+    async fn an_exposed_address_that_is_silent_leaves_time_for_the_next() {
+        let (_silent, silent_port) = listener().await;
+        let (listener, port) = listener().await;
+        let (server, credentials) = fake(TlsPolicy::Unencrypted, port);
+        let addresses = crate::net::ExposedAddresses::of(
+            [silent_port, port]
+                .map(|port| SocketAddr::from(([127, 0, 0, 1], port)))
+                .to_vec(),
+        );
+        let speaks = async {
+            let mut client = answer_login(&listener, OK).await;
+            serve(&mut client, None).await;
+        };
+        tokio::select! {
+            reached = crate::mysql::reach_exposed(&server, &credentials, &addresses) => {
+                assert!(reached.is_ok(), "{:?}", reached.err());
+            }
+            () = speaks => panic!("the client left"),
+        }
     }
 
     #[tokio::test]

@@ -98,6 +98,9 @@ contract! {
         Verify { ca_file: Option<String> },
         /// No encryption. Allowed only when the server is on a loopback address.
         LoopbackOnly,
+        /// No encryption, to a server anywhere. Only a person chooses it, for a server that offers
+        /// none. Whoever is on the way can read and change what is sent.
+        Unencrypted,
     }
 }
 

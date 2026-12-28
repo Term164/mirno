@@ -16,7 +16,7 @@ import {
 
 import { isLoopbackHost } from "./validate";
 
-export type TlsChoice = "verify" | "loopbackOnly";
+export type TlsChoice = "verify" | "loopbackOnly" | "unencrypted";
 export type SshAuthChoice = "agent" | "keyFile";
 
 /** What the person is editing. Everything is text, so a half-typed port is not an error yet. */
@@ -154,12 +154,8 @@ export function fromDraft(draft: ConnectionDraft): FormValues {
   values.schema = server.schema ?? "";
   values.user = server.user;
   values.changeUser = server.changeUser ?? "";
-  if (server.tls.kind === "verify") {
-    values.tls = "verify";
-    values.caFile = server.tls.caFile ?? "";
-  } else {
-    values.tls = "loopbackOnly";
-  }
+  values.tls = server.tls.kind;
+  if (server.tls.kind === "verify") values.caFile = server.tls.caFile ?? "";
   if (server.ssh) {
     values.ssh = true;
     values.sshHost = server.ssh.host;
@@ -190,9 +186,9 @@ function serverOf(values: FormValues): DraftServer {
     user: trimmed(values.user),
     changeUser: usesChangePassword(values) ? trimmed(values.changeUser) : null,
     tls:
-      values.tls === "loopbackOnly"
-        ? { kind: "loopbackOnly" }
-        : { kind: "verify", caFile: trimmed(values.caFile) === "" ? null : trimmed(values.caFile) },
+      values.tls === "verify"
+        ? { kind: "verify", caFile: trimmed(values.caFile) === "" ? null : trimmed(values.caFile) }
+        : { kind: values.tls },
     ssh: values.ssh
       ? {
           host: trimmed(values.sshHost),
@@ -269,6 +265,25 @@ export function isOnThisComputer(values: FormValues): boolean {
   return values.engine === "sqlite" || (!values.ssh && isLoopbackHost(values.host));
 }
 
+/** Where the form leads to: the server and the way there, without the account and the encryption. */
+export function routeOf(values: FormValues): string {
+  const name = (text: string) => text.trim().toLowerCase();
+  // A half-typed port is not a number yet, and two of those are not the same.
+  const port = (text: string) => parsePort(text) || text.trim();
+  const ssh = values.ssh ? [name(values.sshHost), port(values.sshPort)] : [];
+  return JSON.stringify([values.engine, name(values.host), port(values.port), ...ssh]);
+}
+
+/** Whether the connection leads to another database, as the service decides it. */
+function leadsElsewhere(before: FormValues, after: FormValues): boolean {
+  const place = (values: FormValues) => {
+    if (values.engine === "sqlite") return JSON.stringify(endpointOf(values));
+    const { database, schema } = serverOf(values);
+    return JSON.stringify([routeOf(values), database, schema ?? ""]);
+  };
+  return place(before) !== place(after);
+}
+
 /**
  * Whether a save lets agents read something without a question that they could not read so before.
  * The service decides it and asks the person outside the window. It asks nothing about a database
@@ -278,7 +293,8 @@ export function opensReading(before: FormValues | null, after: FormValues): bool
   if (after.agentReads !== "withoutAsking" || isOnThisComputer(after)) return false;
   return (
     before?.agentReads !== "withoutAsking" ||
-    JSON.stringify(endpointOf(before)) !== JSON.stringify(endpointOf(after)) ||
+    leadsElsewhere(before, after) ||
+    (before.tls !== "unencrypted" && after.tls === "unencrypted") ||
     before.restricted.some((column) => !hides(after.restricted, column))
   );
 }

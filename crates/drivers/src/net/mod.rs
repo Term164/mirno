@@ -1,10 +1,11 @@
 //! The road to a server: which transports are allowed, TLS and SSH tunnels.
 //!
-//! A driver opens its streams with a [`Road`] (or asks for the [`local_address`] when its client
+//! A driver opens its streams with a [`Road`] (or asks for the [`ways`] when its client
 //! library can only connect to an address), then wraps the stream in TLS with [`tls_config`] and
 //! [`server_name`]. A failed handshake goes through [`tls_failure`] to be told in words.
 
 mod failure;
+mod key_request;
 mod limits;
 mod peer;
 mod road;
@@ -26,9 +27,11 @@ use mirno_contracts::ErrorCode;
 
 pub use ssh::{HostKey, probe_host_key};
 
-pub(crate) use failure::{tls_error, tls_failure};
+pub(crate) use failure::{tls_error, tls_failure, tls_not_offered};
 pub(crate) use road::{Road, longest};
-pub(crate) use route::{LocalRoute, local_address};
+#[cfg(test)]
+pub(crate) use route::local_address;
+pub(crate) use route::{ExposedAddresses, LocalRoute, Ways, ways};
 pub(crate) use stream::BoxedStream;
 pub(crate) use tls::{server_name, tls_config};
 
@@ -47,12 +50,12 @@ pub fn is_loopback(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Refuses an endpoint whose traffic would cross a network unprotected.
+/// Refuses an endpoint whose traffic would cross a network unprotected, unless a person chose that.
 pub(crate) fn check(server: &ServerEndpoint) -> Result<(), DriverError> {
     if server.tls == TlsPolicy::LoopbackOnly && !is_loopback(&server.host) {
         return Err(DriverError::new(
             ErrorCode::ConnectionFailed,
-            "This server is on another machine, so the connection must be encrypted. Turn on TLS for it.",
+            "This server is on another machine. Turn on TLS for it, or choose to connect unencrypted.",
         ));
     }
     Ok(())
@@ -61,6 +64,29 @@ pub(crate) fn check(server: &ServerEndpoint) -> Result<(), DriverError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_elsewhere_goes_without_encryption_only_when_that_was_chosen() {
+        let server = |tls| ServerEndpoint {
+            host: "db.example".to_owned(),
+            port: 5432,
+            database: "app".to_owned(),
+            schema: None,
+            user: "reader".to_owned(),
+            tls,
+            ssh: None,
+        };
+        assert!(check(&server(TlsPolicy::LoopbackOnly)).is_err());
+        assert!(check(&server(TlsPolicy::Unencrypted)).is_ok());
+        assert!(tcp::reach(&server(TlsPolicy::LoopbackOnly)) == tcp::Reach::LoopbackOnly);
+        assert!(tcp::reach(&server(TlsPolicy::Unencrypted)) == tcp::Reach::Anywhere);
+        // What counts as this computer elsewhere in Mirno may not lead to another one.
+        for tls in [TlsPolicy::Unencrypted, TlsPolicy::Verify { ca_file: None }] {
+            let mut here = server(tls);
+            here.host = "localhost".to_owned();
+            assert!(tcp::reach(&here) == tcp::Reach::LoopbackOnly);
+        }
+    }
 
     #[test]
     fn only_literal_loopback_hosts_may_skip_encryption() {

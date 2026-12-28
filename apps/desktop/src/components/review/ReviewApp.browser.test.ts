@@ -7,6 +7,7 @@ import {
   sampleTest,
   type MemoryReviewOptions,
 } from "../../lib/testing/review-memory";
+import { lumenConnections } from "../../lib/testing/lumen";
 import ReviewApp from "./ReviewApp.svelte";
 
 async function open(options: MemoryReviewOptions = {}) {
@@ -37,6 +38,16 @@ describe("ReviewApp", () => {
     await expect.element(page.getByText(/Revert is available for seven days/)).toBeVisible();
     await expect.element(page.getByRole("timer")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  it("shows before the approval that the server is reached unencrypted", async () => {
+    const connection = {
+      ...lumenConnections()[0]!,
+      endpoint: "Unencrypted: db.example.test:5432",
+    };
+    await open({ subject: { connection } });
+    await expect.element(approve()).toBeEnabled();
+    await expect.element(page.getByText(connection.endpoint, { exact: true })).toBeVisible();
   });
 
   it("does not approve with the keys that run a query", async () => {

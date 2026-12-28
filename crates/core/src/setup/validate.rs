@@ -52,7 +52,7 @@ impl ValidDraft {
         }
     }
 
-    /// File name or host and port. Never a user name.
+    /// See [`endpoint_label`].
     pub(crate) fn label(&self) -> String {
         endpoint_label(&self.endpoint)
     }
@@ -65,14 +65,22 @@ impl ValidDraft {
     }
 }
 
+/// File name or host and port, as the window and every dialog name it. Never a user name. A person
+/// has to see wherever they decide something that others can read and change what is sent, so that
+/// comes first, where a long name cannot push it out of sight.
 pub(crate) fn endpoint_label(endpoint: &DraftEndpoint) -> String {
-    match endpoint {
+    let place = match endpoint {
         DraftEndpoint::Sqlite { path } => Path::new(path)
             .file_name()
             .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned()),
         DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => {
             format!("{}:{}", server.host, server.port)
         }
+    };
+    if is_exposed(endpoint) {
+        format!("Unencrypted: {place}")
+    } else {
+        place
     }
 }
 
@@ -99,6 +107,7 @@ fn to_server(server: &DraftServer) -> ServerEndpoint {
                 ca_file: ca_file.as_ref().map(PathBuf::from),
             },
             DraftTls::LoopbackOnly => TlsPolicy::LoopbackOnly,
+            DraftTls::Unencrypted => TlsPolicy::Unencrypted,
         },
         ssh: server.ssh.as_ref().map(|ssh| SshTunnel {
             host: ssh.host.clone(),
@@ -344,6 +353,7 @@ fn validate_server(
             },
         },
         DraftTls::LoopbackOnly => DraftTls::LoopbackOnly,
+        DraftTls::Unencrypted => DraftTls::Unencrypted,
     };
     let ssh = server
         .ssh
@@ -370,18 +380,18 @@ pub(crate) fn is_on_this_computer(draft: &ValidDraft) -> bool {
         .is_none_or(|server| server.ssh.is_none() && is_loopback(&server.host))
 }
 
-/// The loopback rule: no encryption is allowed only when the server is on this machine, reached
-/// directly or from the SSH host at the end of a tunnel. A check reports it as a step; a save
-/// refuses it.
+/// The loopback rule: that choice is only for a server on this machine, reached directly or from
+/// the SSH host at the end of a tunnel. A server elsewhere needs a choice of its own. A check
+/// reports it as a step; a save refuses it.
 pub(crate) fn transport_problem(draft: &ValidDraft) -> Option<&'static str> {
     let server = draft.server()?;
     (matches!(server.tls, DraftTls::LoopbackOnly) && !is_loopback(&server.host))
         .then_some(TRANSPORT_REFUSED)
 }
 
-/// Shown when the loopback rule refuses an unencrypted connection.
+/// Shown when the loopback rule refuses a connection.
 pub(crate) const TRANSPORT_REFUSED: &str =
-    "This server is on another machine, so the connection must be encrypted. Turn on TLS for it.";
+    "This server is on another machine. Turn on TLS for it, or choose to connect unencrypted.";
 
 fn validate_ssh(rules: &Rules<'_>, ssh: &DraftSsh) -> Result<DraftSsh, ServiceError> {
     let host = rules.host("SSH host", &ssh.host)?;
@@ -426,6 +436,16 @@ pub(crate) fn require_pinned_host_key(draft: &ValidDraft) -> Result<(), ServiceE
         ));
     }
     Ok(())
+}
+
+/// Whether what is sent to the server crosses a network that others can read.
+pub(crate) fn is_exposed(endpoint: &DraftEndpoint) -> bool {
+    match endpoint {
+        DraftEndpoint::Sqlite { .. } => false,
+        DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => {
+            server.tls == DraftTls::Unencrypted
+        }
+    }
 }
 
 /// Whether `new` points at another server than `old`: another file, engine, host, port, database

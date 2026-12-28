@@ -22,8 +22,9 @@
 //! 5. A statement that is slow, or that runs out of rows or bytes, shows its timing and its size,
 //!    as any statement does.
 
+use super::transport;
 use crate::stop::{self, Stop};
-use crate::{DriverError, FailureCategory};
+use crate::{DriverError, FailureCategory, ServerEndpoint, TlsPolicy};
 use mirno_contracts::ErrorCode;
 use std::error::Error as _;
 use tokio_postgres::error::{DbError, ErrorPosition};
@@ -83,7 +84,19 @@ fn tls_failure(error: &tokio_postgres::Error) -> Option<DriverError> {
     None
 }
 
-pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
+/// Whether the error or one it came from reads `text`. For reasons that have no type of their own.
+fn says(error: &tokio_postgres::Error, text: &str) -> bool {
+    let mut source = error.source();
+    while let Some(inner) = source {
+        if inner.to_string() == text {
+            return true;
+        }
+        source = inner.source();
+    }
+    false
+}
+
+pub(super) fn connect_error(error: &tokio_postgres::Error, server: &ServerEndpoint) -> DriverError {
     let failed = |message: &str| {
         DriverError::new(ErrorCode::ConnectionFailed, message)
             .in_category(FailureCategory::Transport)
@@ -96,6 +109,7 @@ pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
             _ => FailureCategory::Transport,
         };
         return failed(match code {
+            "28000" if !matches!(server.tls, TlsPolicy::Verify { .. }) => "The server refused the login. It may accept only encrypted connections, or none from here for this user and database.",
             c if c.starts_with("28") => "The server refused the login. Check the user name and password, and that the server accepts connections from here.",
             "3D000" => "The database was not found.",
             "53300" => "The server has no free connections.",
@@ -107,10 +121,47 @@ pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
     if let Some(told) = tls_failure(error) {
         return told;
     }
+    if says(error, transport::NO_TLS) {
+        return crate::net::tls_not_offered(server.ssh.is_some());
+    }
+    if says(error, transport::TLS_ERROR) {
+        return failed("The server refused the connection.");
+    }
+    if says(error, transport::NOT_POSTGRES) {
+        return failed("What answers there is not PostgreSQL. Check the host and the port.");
+    }
+    if says(error, transport::PLAIN_PASSWORD) {
+        return failed(
+            "The server asked for the password in plain text, which Mirno does not send without encryption.",
+        )
+        .in_category(FailureCategory::Login);
+    }
     if too_large(error) {
         return failed("The server sent more data than a login allows.");
     }
-    failed("The server could not be reached, or it does not accept this kind of connection.")
+    // The library names these kinds only in words.
+    if says(error, "password missing") {
+        return failed("The server wants a password. Enter one.")
+            .in_category(FailureCategory::Login);
+    }
+    if error.to_string().starts_with("authentication error") {
+        return failed(
+            "Signing in did not work. The server uses a login method that Mirno does not support, or did not prove that it knows the password.",
+        )
+        .in_category(FailureCategory::Login);
+    }
+    if error.is_closed() || is_io(error) {
+        return failed(
+            "The server ended the connection before Mirno could sign in. Check that PostgreSQL answers on this port.",
+        );
+    }
+    failed("Mirno did not understand the server. Check that PostgreSQL answers on this port.")
+}
+
+fn is_io(error: &tokio_postgres::Error) -> bool {
+    error
+        .source()
+        .is_some_and(<dyn std::error::Error>::is::<std::io::Error>)
 }
 
 fn position(db: &DbError) -> Option<u32> {

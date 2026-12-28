@@ -369,7 +369,7 @@ impl Service {
         }
     }
 
-    /// The rule that only a server on this machine may be reached without encryption.
+    /// The rule that a server elsewhere is reached without encryption only when a person chose that.
     fn check_transport(valid: &ValidDraft, server: &DraftServer, found: &Findings) -> bool {
         found.begin(CheckStepKind::Transport);
         if let Some(problem) = transport_problem(valid) {
@@ -380,8 +380,22 @@ impl Service {
             DraftTls::Verify { .. } => {
                 "Encrypted. Mirno verifies the certificate and the host name."
             }
+            DraftTls::LoopbackOnly if server.ssh.is_some() => {
+                "SSH encrypts the way to its host. From there it is not encrypted, which is allowed because the server is on that host."
+            }
             DraftTls::LoopbackOnly => {
                 "Not encrypted. That is allowed here because the server is on this machine."
+            }
+            DraftTls::Unencrypted => {
+                found.warned(
+                    CheckStepKind::Transport,
+                    if server.ssh.is_some() {
+                        "Not encrypted between the SSH host and the server. Others on that network can read and change what is sent."
+                    } else {
+                        "Not encrypted. Others on the network can read and change what is sent."
+                    },
+                );
+                return true;
             }
         };
         found.passed(CheckStepKind::Transport, message);
@@ -493,7 +507,7 @@ impl Service {
         found.begin(CheckStepKind::AgentAccess);
         Self::check_agent_access(session, found);
         if valid.server().is_some() {
-            found.learn(|progress| progress.account_creation = creation_of(session));
+            found.learn(|progress| progress.account_creation = creation_of(valid, session));
         }
     }
 

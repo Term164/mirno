@@ -446,6 +446,20 @@
             "kind"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "No encryption, to a server anywhere. Only a person chooses it, for a server that offers\nnone. Whoever is on the way can read and change what is sent.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unencrypted"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -1190,7 +1204,7 @@
           "minimum": 0
         },
         "endpoint": {
-          "description": "File name or host and port. Never includes a user name or secret.",
+          "description": "File name or host and port, led by \"Unencrypted:\" when others on the network can read\nalong. Never includes a user name or secret.",
           "type": "string"
         },
         "database": {

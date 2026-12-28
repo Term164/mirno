@@ -9,7 +9,7 @@ use rustls::{
 };
 use std::{fs, io::Read, path::Path, sync::Arc};
 
-/// The settings for the TLS handshake, or `None` when the policy is no encryption on this machine.
+/// The settings for the TLS handshake, or `None` when the policy is no encryption.
 ///
 /// The provider is `ring`, chosen here, so the result does not depend on what another crate
 /// installed as the process default.

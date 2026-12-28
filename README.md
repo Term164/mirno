@@ -79,7 +79,7 @@ Mirno puts tables that belong together into areas, from their foreign keys and n
 | --------------- | -------------------------------------------------------------------------------------------------------------- |
 | Read            | SQLite, PostgreSQL 14 or later, MySQL 8.0.16 or later. Tested on PostgreSQL 18 and MySQL 8.4                   |
 | Change and undo | SQLite, PostgreSQL 18, MySQL 8.4                                                                               |
-| Connect         | TLS with a checked certificate, or an SSH tunnel                                                               |
+| Connect         | TLS with a checked certificate, an SSH tunnel, or unencrypted when you choose it                               |
 | Agents          | Claude Code. Codex is built in, but has not answered a real question in Mirno yet                              |
 | Other programs  | Any that speak MCP and that you [pair](docs/programs.md). Results can appear [inside T3 Code](docs/t3-code.md) |
 | Platforms       | macOS and Windows. Linux is planned                                                                            |

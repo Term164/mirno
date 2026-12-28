@@ -299,6 +299,20 @@ async fn a_server_elsewhere_is_asked_about_once() {
 }
 
 #[tokio::test]
+async fn no_password_of_a_new_mysql_account_crosses_the_network_readable() {
+    let shop = shop().await;
+    let mut d = shop.draft(Environment::Local);
+    let mut far = server("db.test", 3306, "admin");
+    far.tls = DraftTls::Unencrypted;
+    d.endpoint = DraftEndpoint::Mysql { server: far };
+    let error = shop.add(d, password(SENTINEL)).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(error.message.contains("readable"), "{}", error.message);
+    assert!(shop.runs().is_empty());
+    assert!(shop.h.confirm.accounts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_reader_agents_could_not_use_is_taken_away_again() {
     let shop = shop().await;
     *shop.db.safe_reads.lock().unwrap() =

@@ -70,6 +70,14 @@ describe("drafts", () => {
     expect(sent({ engine: "mysql" })).toBe("writer");
   });
 
+  it("sends the chosen encryption and reads it back", () => {
+    for (const tls of ["verify", "loopbackOnly", "unencrypted"] as const) {
+      const draft = toDraft(server({ tls }));
+      expect(draft.endpoint.kind !== "sqlite" && draft.endpoint.server.tls.kind).toBe(tls);
+      expect(fromDraft(draft).tls).toBe(tls);
+    }
+  });
+
   it("sends the schema only for PostgreSQL", () => {
     const draft = toDraft(server({ engine: "mysql", schema: "x" }));
     expect(draft.endpoint.kind === "mysql" && draft.endpoint.server.schema).toBeNull();
@@ -99,8 +107,9 @@ describe("validation", () => {
       /system database/,
     );
     expect(validateValues(server({ tls: "loopbackOnly" }), limits, rules)["tls"]).toMatch(
-      /must be encrypted/,
+      /on another machine/,
     );
+    expect(validateValues(server({ tls: "unencrypted" }), limits, rules)["tls"]).toBeUndefined();
     expect(
       validateValues(server({ engine: "sqlite", sqlitePath: "data/x.db" }), limits, rules)[
         "sqlitePath"
@@ -231,6 +240,7 @@ describe("a save that lets agents read without asking", () => {
     expect(opensReading({ ...before, agentReads: "ask" }, before)).toBe(true);
     expect(opensReading(before, { ...before, database: "other" })).toBe(true);
     expect(opensReading(before, { ...before, restricted: [] })).toBe(true);
+    expect(opensReading(before, { ...before, tls: "unencrypted" })).toBe(true);
   });
 
   it("needs none when agents can read no more than before", () => {
@@ -241,6 +251,11 @@ describe("a save that lets agents read without asking", () => {
     ];
     expect(opensReading(before, same)).toBe(false);
     expect(opensReading(before, { ...before, agentReads: "never" })).toBe(false);
+    // The service asks about neither of these.
+    expect(opensReading(before, { ...before, user: "other" })).toBe(false);
+    expect(opensReading(before, { ...before, caFile: "/ca.pem" })).toBe(false);
+    const open = { ...before, tls: "unencrypted" as const };
+    expect(opensReading(open, { ...open, name: "Another name" })).toBe(false);
   });
 
   it("needs none for a database on this computer", () => {

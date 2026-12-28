@@ -50,7 +50,8 @@ pub(super) fn name_not_found(hop: Hop) -> DriverError {
 
 pub(super) fn not_on_this_machine(hop: Hop) -> DriverError {
     failed(format!(
-        "The {} name does not point to this machine, so the connection must be encrypted. Turn on TLS for it.",
+        "The {} name does not point to this machine, so Mirno does not connect. Enter the address of the {} instead.",
+        hop.noun(),
         hop.noun()
     ))
     .in_category(hop.category())
@@ -197,6 +198,33 @@ pub(super) fn server_name_invalid() -> DriverError {
 pub(super) fn route_unavailable() -> DriverError {
     ssh_failed(
         "This connection cannot be limited to Mirno on this computer, so the SSH tunnel is off for this driver.",
+    )
+}
+
+/// The server answered that it has no TLS. Someone on the way can answer that too, so Mirno never
+/// goes on without encryption by itself.
+pub(crate) fn tls_not_offered(tunnelled: bool) -> DriverError {
+    tls_failed(if tunnelled {
+        "This server does not offer encryption. When it runs on the SSH host itself, use localhost as the host and choose no encryption. Otherwise turn on TLS on the server, or choose to connect unencrypted."
+    } else {
+        "This server does not offer encryption. Turn on TLS on the server, use an SSH tunnel, or choose to connect unencrypted."
+    })
+}
+
+/// The MySQL server asked for the password itself on a connection that others can read.
+pub(super) fn password_exposed(tunnelled: bool) -> DriverError {
+    failed(if tunnelled {
+        "The server asked for the password in a way that is safe only with encryption, so Mirno did not send it. SSH encrypts only the way to its host. Turn on TLS on the server."
+    } else {
+        "The server asked for the password in a way that is safe only with encryption, so Mirno did not send it. Turn on TLS on the server, or use an SSH tunnel to it."
+    })
+    .in_category(FailureCategory::Login)
+}
+
+/// The same for a connection that needs a local route to keep the password safe.
+pub(super) fn guard_unavailable() -> DriverError {
+    failed(
+        "Mirno cannot keep the password safe without encryption on this computer, so it did not connect. Turn on TLS for the server.",
     )
 }
 

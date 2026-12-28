@@ -187,9 +187,9 @@ export function validateValues(
     );
     if (values.tls === "verify") {
       put("caFile", pathProblem("the certificate file", values.caFile, limits.pathMaxChars, false));
-    } else if (!isLoopbackHost(values.host)) {
+    } else if (values.tls === "loopbackOnly" && !isLoopbackHost(values.host)) {
       errors["tls"] =
-        "This server is on another machine, so the connection must be encrypted. Choose verified TLS.";
+        "This server is on another machine. Verify its certificate, or choose to connect unencrypted.";
     }
     if (values.ssh) {
       put("sshHost", hostProblem("the SSH host", values.sshHost, limits));

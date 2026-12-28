@@ -217,6 +217,17 @@
             },
             "required": ["kind"],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "unencrypted"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
           }
         ]
       },

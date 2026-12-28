@@ -151,6 +151,7 @@ fn account_binding(
             parts.push(ca_file.clone().unwrap_or_default());
         }
         DraftTls::LoopbackOnly => parts.push("loopback".to_owned()),
+        DraftTls::Unencrypted => parts.push("unencrypted".to_owned()),
     }
     Some(join(&parts))
 }

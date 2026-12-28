@@ -48,6 +48,14 @@ async fn three_updates_and_their_revert_leave_the_original_values_and_two_receip
     let prompt = b.h.confirm.changes.lock().unwrap()[0].clone();
     assert_eq!(prompt.environment, Environment::Production);
     assert_eq!((prompt.rows.len(), prompt.is_revert), (3, false));
+    // The dialog names the server as the review window does, with a warning when it has one.
+    let Response::Bootstrap { connections, .. } = b.h.req(Request::Bootstrap).await.unwrap() else {
+        panic!()
+    };
+    let shown = connections
+        .iter()
+        .find(|c| c.name == prompt.connection_name);
+    assert_eq!(prompt.endpoint_label, shown.unwrap().endpoint);
 
     let back = b.revert(&first.id).await.unwrap();
     // Asking twice does not make a second one.

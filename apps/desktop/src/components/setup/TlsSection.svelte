@@ -7,6 +7,8 @@
   const setup = useSetup();
   const loopback = $derived(isLoopbackHost(setup.values.host));
   const problem = $derived(setup.fields.of("tls"));
+
+  $effect.pre(() => setup.keepEncryptionToItsServer());
 </script>
 
 <section aria-labelledby="sec-tls">
@@ -24,10 +26,7 @@
         type="radio"
         name="tls"
         checked={setup.values.tls === "verify"}
-        onchange={() => {
-          setup.values.tls = "verify";
-          setup.fields.leave("tls");
-        }}
+        onchange={() => setup.chooseEncryption("verify")}
       />
       <span>
         Verify the server's certificate
@@ -43,15 +42,16 @@
         name="tls"
         checked={setup.values.tls === "loopbackOnly"}
         disabled={!loopback && setup.values.tls !== "loopbackOnly"}
-        onchange={() => {
-          setup.values.tls = "loopbackOnly";
-          setup.fields.leave("tls");
-        }}
+        onchange={() => setup.chooseEncryption("loopbackOnly")}
       />
       <span>
-        No encryption, for this computer only
+        {setup.values.ssh
+          ? "No encryption, for a database on the SSH host only"
+          : "No encryption, for this computer only"}
         <span class="note">
-          {#if loopback}
+          {#if loopback && setup.values.ssh}
+            SSH encrypts the way to its host, and the database is there.
+          {:else if loopback}
             Allowed because the host is on this computer.
           {:else}
             Only for localhost or a loopback address. Enter one as the host to use it.
@@ -59,7 +59,32 @@
         </span>
       </span>
     </label>
+    <label class={["s-choice", loopback && setup.values.tls !== "unencrypted" && "disabled"]}>
+      <input
+        type="radio"
+        name="tls"
+        checked={setup.values.tls === "unencrypted"}
+        disabled={loopback && setup.values.tls !== "unencrypted"}
+        onchange={() => setup.chooseEncryption("unencrypted")}
+      />
+      <span>
+        Unencrypted, over the network
+        <span class="note">
+          {#if loopback && setup.values.tls !== "unencrypted"}
+            Not needed for this host. Nothing sent to it crosses a network unencrypted.
+          {:else}
+            For a server that offers no encryption. Others on the network can read and change what
+            is sent, your data included. Use it only on a network you trust.
+          {/if}
+        </span>
+      </span>
+    </label>
   </div>
+  {#if setup.encryptionReset && setup.values.tls === "verify"}
+    <p class="s-note" role="status">
+      The server or the way to it changed, so Mirno verifies the certificate again.
+    </p>
+  {/if}
   {#if problem}
     <FieldError id="tls-error" message={problem} />
   {/if}

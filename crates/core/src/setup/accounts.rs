@@ -8,7 +8,7 @@
 use super::{
     denied,
     script::{AccountSql, NewAccount, Purpose, ScriptInput, account_sql},
-    validate::{ValidDraft, to_endpoint},
+    validate::{ValidDraft, is_exposed, to_endpoint},
 };
 use crate::{
     Service, changes::write_rights, engine::EngineRules, restricted::RestrictedColumns,
@@ -28,8 +28,20 @@ use std::{future::Future, time::Duration};
 const CANNOT_MAKE: &str = "This login cannot create accounts on the server.";
 const SILENT: &str = "The server did not answer in time.";
 
+/// MySQL takes the password of a new account as it is. PostgreSQL gets a verifier.
+const PASSWORDS_READABLE: &str = "The passwords of new MySQL accounts would cross the network readable. Run the script over a protected connection instead.";
+
+fn sends_readable_passwords(valid: &ValidDraft) -> bool {
+    matches!(valid.endpoint, DraftEndpoint::Mysql { .. }) && is_exposed(&valid.endpoint)
+}
+
 /// What a check says about it.
-pub(super) fn creation_of(session: &dyn Session) -> AccountCreation {
+pub(super) fn creation_of(valid: &ValidDraft, session: &dyn Session) -> AccountCreation {
+    if sends_readable_passwords(valid) {
+        return AccountCreation::Impossible {
+            reason: PASSWORDS_READABLE.to_owned(),
+        };
+    }
     match session.account_maker() {
         Some(_) => AccountCreation::Possible,
         None => AccountCreation::Impossible {
@@ -158,6 +170,9 @@ impl Service {
             return Err(invalid(
                 "Mirno creates no accounts in production. Give the script to your database administrator.",
             ));
+        }
+        if sends_readable_passwords(valid) {
+            return Err(invalid(PASSWORDS_READABLE));
         }
         if session_only {
             return Err(invalid(
