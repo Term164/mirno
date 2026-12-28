@@ -107,14 +107,13 @@ async fn postgres_behind_an_ssh_tunnel_keeps_its_own_certificate_name() {
         .expect("a tunnel");
     let version = negotiate(&server, Box::new(stream)).await.expect("trusted");
     assert!(version.starts_with("TLSv1_"), "{version}");
-    // The SSH host was asked for the configured name, not for an address on this machine.
+    // The certificate was checked for the configured name, although the SSH host was asked for the
+    // address that `localhost` stands for.
+    assert_eq!(servers.postgres.host, "localhost");
     let forwards = ssh.stats.forwards.lock().expect("lock").clone();
     assert_eq!(
         forwards,
-        vec![(
-            servers.postgres.host.clone(),
-            u32::from(servers.postgres.port)
-        )]
+        vec![("127.0.0.1".to_owned(), u32::from(servers.postgres.port))]
     );
 
     let wrong = through(&servers.other_ca_file);

@@ -47,11 +47,13 @@ use crate::{
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
+use futures_util::FutureExt;
 use mirno_contracts::{
     Capabilities, Capability, CatalogTable, DatabaseObjects, DefinedObject, ErrorCode,
 };
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
+    panic::AssertUnwindSafe,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
@@ -173,9 +175,12 @@ async fn sign_in(
     address: std::net::SocketAddr,
 ) -> Result<Conn, Unanswered> {
     let opts = build_opts(server, credentials, route, address);
-    let error = match Conn::new(opts).await {
-        Ok(conn) => return Ok(conn),
-        Err(error) => error,
+    // The library panics when a server asks for a login method of MariaDB that it was built
+    // without. A server, or anyone on an unencrypted way to it, can ask for that.
+    let error = match AssertUnwindSafe(Conn::new(opts)).catch_unwind().await {
+        Ok(Ok(conn)) => return Ok(conn),
+        Ok(Err(error)) => error,
+        Err(_) => return Err(Unanswered::Refused(errors::login_method_unsupported())),
     };
     let tunnelled = server.ssh.is_some();
     if let Some(refusal) = route.refusal(tunnelled) {
