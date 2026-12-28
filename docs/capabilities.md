@@ -54,16 +54,16 @@ Claude Code and Codex use a remote model. The only agent that stays on this comp
 
 ## Versions
 
-| Part        | Accepted             | Tested                          | Not tested                                                                            |
-| ----------- | -------------------- | ------------------------------- | ------------------------------------------------------------------------------------- |
-| SQLite      | The one inside Mirno | 3.55.0                          |                                                                                       |
-| PostgreSQL  | 14 or later          | 18                              | 14 to 17, and hosted services                                                         |
-| MySQL       | 8.0.16 or later      | 8.4                             | 8.0.16 to 8.3, 9, and hosted services. MariaDB is refused                             |
-| macOS       |                      | 27.3 on Apple silicon           | Older versions, and Intel                                                             |
-| Windows     |                      | Server 2025 on GitHub, by tests | The installed app was tried on one Windows computer. Which parts was not written down |
-| Linux       |                      | Rust tests only, some time ago  | The app has not been started there                                                    |
-| Claude Code | 2.1.248 or later     | 2.1.356                         | Everything else                                                                       |
-| Codex       | 0.180.0 or later     | 0.180.0, without a real answer  | A real answer. It needs an account with usage left                                    |
+| Part        | Accepted             | Tested                                                         | Not tested                                                   |
+| ----------- | -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| SQLite      | The one inside Mirno | 3.55.0                                                         |                                                              |
+| PostgreSQL  | 14 or later          | 18                                                             | 14 to 17, and hosted services                                |
+| MySQL       | 8.0.16 or later      | 8.4                                                            | 8.0.16 to 8.3, 9, and hosted services. MariaDB is refused    |
+| macOS       |                      | 27.3 on Apple silicon                                          | Older versions, and Intel                                    |
+| Windows     |                      | Server 2025 on GitHub, by tests. One Windows computer, by hand | Everything else. What was tried by hand was not written down |
+| Linux       |                      | Rust tests only, some time ago                                 | The app has not been started there                           |
+| Claude Code | 2.1.248 or later     | 2.1.356                                                        | Everything else                                              |
+| Codex       | 0.180.0 or later     | 0.180.0, without a real answer                                 | A real answer. It needs an account with usage left           |
 
 On Windows, only the ssh-agent of OpenSSH is used, not Pageant.
 
