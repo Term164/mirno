@@ -142,7 +142,7 @@ function connectionFor(draft: ConnectionDraft, id: string): Connection {
     dialect: draft.endpoint.kind,
     revision: (draft.baseRevision ?? 0) + 1,
     endpoint: server
-      ? `${server.host}:${server.port}`
+      ? `${server.tls.kind === "unencrypted" ? "Unencrypted: " : ""}${server.host}:${server.port}`
       : draft.endpoint.kind === "sqlite"
         ? draft.endpoint.path
         : "",

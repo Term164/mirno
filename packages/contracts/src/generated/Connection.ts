@@ -16,7 +16,8 @@ export type Connection = {
   dialect: Dialect;
   revision: number;
   /**
-   * File name or host and port. Never includes a user name or secret.
+   * File name or host and port, led by "Unencrypted:" when others on the network can read
+   * along. Never includes a user name or secret.
    */
   endpoint: string;
   database: string;

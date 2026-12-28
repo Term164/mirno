@@ -128,7 +128,8 @@ contract! {
         pub environment: Environment,
         pub dialect: Dialect,
         pub revision: u32,
-        /// File name or host and port. Never includes a user name or secret.
+        /// File name or host and port, led by "Unencrypted:" when others on the network can read
+        /// along. Never includes a user name or secret.
         pub endpoint: String,
         pub database: String,
         #[ts(optional)]

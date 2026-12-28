@@ -33,16 +33,6 @@ fn is_lowering(from: Environment, to: Environment) -> bool {
     EnvironmentRules::of(from).production_like && !EnvironmentRules::of(to).production_like
 }
 
-/// The server as a system dialog names it. The person has to see there that others can read
-/// along, also when the dialog cuts a long name at its end.
-fn label_to_confirm(valid: &ValidDraft) -> String {
-    if is_exposed(&valid.endpoint) {
-        format!("Unencrypted: {}", valid.label())
-    } else {
-        valid.label()
-    }
-}
-
 /// What a save does to the database Mirno expects at the address.
 ///
 /// The one it learned stays the expected one unless the connection now points at another server. A
@@ -312,7 +302,7 @@ impl Service {
         let prompt = ReadingPrompt {
             project_name: project.name.clone(),
             connection_name: valid.name.clone(),
-            endpoint_label: label_to_confirm(valid),
+            endpoint_label: valid.label(),
             database: valid.database(),
             hidden_columns: valid
                 .restricted
@@ -341,7 +331,7 @@ impl Service {
             project_name: project.name.clone(),
             connection_name: valid.name.clone(),
             environment: valid.environment,
-            endpoint_label: label_to_confirm(valid),
+            endpoint_label: valid.label(),
             database: valid.database(),
         };
         if self.confirm(Question::Accounts(prompt)).await {

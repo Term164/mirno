@@ -262,6 +262,8 @@ How it works is in [Changing data](changes.md).
   Why: Anyone on the way could make that request, or hand in a key, and would then have the password. The owner chose the refusal over a warning. (2026-12-28)
 - The choice to connect unencrypted belongs to one server and one way to it. The form takes it back when either changes or another SSH host key is accepted, and a connection that agents read without asking needs the system dialog again when it loses its encryption.
   Why: Trust in one network says nothing about another. (2026-12-28)
+- A server that is reached unencrypted is named "Unencrypted: host:port" in the review window and in every system dialog that names a server, in every environment. Production may use such a connection.
+  Why: Someone on the way can change what is written, and the person who approves a change is the one who has to know. (2026-12-28)
 
 ## What Mirno stores
 

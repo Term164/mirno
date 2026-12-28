@@ -52,7 +52,7 @@ impl ValidDraft {
         }
     }
 
-    /// File name or host and port. Never a user name.
+    /// See [`endpoint_label`].
     pub(crate) fn label(&self) -> String {
         endpoint_label(&self.endpoint)
     }
@@ -65,14 +65,22 @@ impl ValidDraft {
     }
 }
 
+/// File name or host and port, as the window and every dialog name it. Never a user name. A person
+/// has to see wherever they decide something that others can read and change what is sent, so that
+/// comes first, where a long name cannot push it out of sight.
 pub(crate) fn endpoint_label(endpoint: &DraftEndpoint) -> String {
-    match endpoint {
+    let place = match endpoint {
         DraftEndpoint::Sqlite { path } => Path::new(path)
             .file_name()
             .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned()),
         DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => {
             format!("{}:{}", server.host, server.port)
         }
+    };
+    if is_exposed(endpoint) {
+        format!("Unencrypted: {place}")
+    } else {
+        place
     }
 }
 

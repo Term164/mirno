@@ -214,7 +214,7 @@ impl Service {
             endpoint,
             credentials,
             change_login,
-            endpoint_label: record.endpoint_label,
+            endpoint_label: crate::setup::endpoint_label(&user.endpoint),
             database: record.database,
             schema: record.schema,
             snapshot_at: None,

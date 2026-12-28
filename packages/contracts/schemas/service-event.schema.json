@@ -1415,7 +1415,7 @@
           "minimum": 0
         },
         "endpoint": {
-          "description": "File name or host and port. Never includes a user name or secret.",
+          "description": "File name or host and port, led by \"Unencrypted:\" when others on the network can read\nalong. Never includes a user name or secret.",
           "type": "string"
         },
         "database": {

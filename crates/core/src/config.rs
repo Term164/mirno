@@ -40,7 +40,7 @@ pub struct ConnectionSeed {
     pub credentials: Credentials,
     /// On a server, changes need an account of their own. Without one this connection only reads.
     pub change_login: Option<ChangeLogin>,
-    /// File name or host and port, safe to show.
+    /// File name or host and port, with a warning when it is reached unencrypted. Safe to show.
     pub endpoint_label: String,
     pub database: String,
     pub schema: Option<String>,

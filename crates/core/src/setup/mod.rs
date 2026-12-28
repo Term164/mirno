@@ -24,7 +24,7 @@ pub use host::{
 };
 
 pub(crate) use secrets::logins;
-pub(crate) use validate::to_endpoint;
+pub(crate) use validate::{endpoint_label, to_endpoint};
 
 use crate::{Service, rules::Rules, state::Serial, util::invalid};
 use mirno_contracts::{
