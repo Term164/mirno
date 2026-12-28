@@ -80,9 +80,9 @@
       </span>
     </label>
   </div>
-  {#if setup.encryptionReset}
+  {#if setup.encryptionReset && setup.values.tls === "verify"}
     <p class="s-note" role="status">
-      The connection leads to another server now, so Mirno verifies its certificate again.
+      The server or the way to it changed, so Mirno verifies the certificate again.
     </p>
   {/if}
   {#if problem}

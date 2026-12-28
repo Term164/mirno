@@ -1,6 +1,6 @@
 //! The road to a server: which transports are allowed, TLS and SSH tunnels.
 //!
-//! A driver opens its streams with a [`Road`] (or asks for the [`local_address`] when its client
+//! A driver opens its streams with a [`Road`] (or asks for the [`ways`] when its client
 //! library can only connect to an address), then wraps the stream in TLS with [`tls_config`] and
 //! [`server_name`]. A failed handshake goes through [`tls_failure`] to be told in words.
 
@@ -29,7 +29,9 @@ pub use ssh::{HostKey, probe_host_key};
 
 pub(crate) use failure::{tls_error, tls_failure, tls_not_offered};
 pub(crate) use road::{Road, longest};
-pub(crate) use route::{LocalRoute, local_address};
+#[cfg(test)]
+pub(crate) use route::local_address;
+pub(crate) use route::{ExposedAddresses, LocalRoute, Ways, ways};
 pub(crate) use stream::BoxedStream;
 pub(crate) use tls::{server_name, tls_config};
 

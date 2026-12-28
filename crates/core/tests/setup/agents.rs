@@ -161,7 +161,7 @@ async fn the_yes_is_asked_for_again_when_the_connection_loses_its_encryption() {
     {
         let asked = h.confirm.readings.lock().unwrap();
         assert_eq!(asked.len(), 2);
-        assert_eq!(asked[1].endpoint_label, "db.test:5432 (unencrypted)");
+        assert_eq!(asked[1].endpoint_label, "Unencrypted: db.test:5432");
     }
     // Once it was agreed to, another name needs no question.
     let (mut d, _) = load(&h, &saved.id).await;

@@ -33,10 +33,11 @@ fn is_lowering(from: Environment, to: Environment) -> bool {
     EnvironmentRules::of(from).production_like && !EnvironmentRules::of(to).production_like
 }
 
-/// The server as a system dialog names it. The person has to see there that others can read along.
+/// The server as a system dialog names it. The person has to see there that others can read
+/// along, also when the dialog cuts a long name at its end.
 fn label_to_confirm(valid: &ValidDraft) -> String {
     if is_exposed(&valid.endpoint) {
-        format!("{} (unencrypted)", valid.label())
+        format!("Unencrypted: {}", valid.label())
     } else {
         valid.label()
     }

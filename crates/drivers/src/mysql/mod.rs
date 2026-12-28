@@ -18,6 +18,9 @@ mod change;
 mod declared;
 mod engine;
 mod errors;
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
+mod fake_server;
 mod grants;
 #[cfg(test)]
 mod live_tests;
@@ -35,7 +38,7 @@ pub(crate) use change::{check_writer, open_writer};
 pub(crate) use new_account::run as run_account_statements;
 
 use crate::limits;
-use crate::net::{LocalRoute, local_address, server_name, tls_config};
+use crate::net::{ExposedAddresses, LocalRoute, Ways, server_name, tls_config, ways};
 use crate::stop::closed;
 use crate::{
     AccountMaker, CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError,
@@ -81,8 +84,10 @@ async fn open(
     if tls_config(server)?.is_some() {
         server_name(server)?;
     }
-    let route = local_address(server, credentials).await?;
-    let mut conn = reach(server, credentials, &route).await?;
+    let (mut conn, route) = match ways(server, credentials).await? {
+        Ways::Route(route) => (reach(server, credentials, &route).await?, route),
+        Ways::Exposed(addresses) => reach_exposed(server, credentials, &addresses).await?,
+    };
     // The same fixed settings on every connection, so no list is cut by a default that an
     // administrator chose for the server.
     let settled = tokio::time::timeout(
@@ -108,36 +113,86 @@ async fn reach(
     credentials: &Credentials,
     route: &LocalRoute,
 ) -> Result<Conn, DriverError> {
-    let shares = u32::try_from(route.addresses.len())
-        .unwrap_or(u32::MAX)
-        .max(1);
-    let share = Duration::from_millis(limits::CONNECT_TIMEOUT_MS) / shares;
+    let share = share_of(route.addresses.len());
     let mut last = silent();
     for address in &route.addresses {
-        let opts = build_opts(server, credentials, route, *address);
-        match tokio::time::timeout(share, Conn::new(opts)).await {
+        let signing_in = sign_in(server, credentials, route, *address);
+        match tokio::time::timeout(share, signing_in).await {
             Ok(Ok(conn)) => return Ok(conn),
-            Ok(Err(error)) => {
-                if let Some(refusal) = route.refusal() {
-                    return Err(refusal);
-                }
-                let told = if matches!(
-                    error,
-                    mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer)
-                ) {
-                    crate::net::tls_not_offered(server.ssh.is_some())
-                } else {
-                    map(&error, Phase::Connect)
-                };
-                if !is_unreachable(&error) {
-                    return Err(told);
-                }
-                last = told;
-            }
+            Ok(Err(Unanswered::Refused(told))) => return Err(told),
+            Ok(Err(Unanswered::Unreachable(told))) => last = told,
             Err(_) => last = silent(),
         }
     }
     Err(last)
+}
+
+/// The same for a server that is reached unencrypted, with a guarded route for each address.
+async fn reach_exposed(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+    addresses: &ExposedAddresses,
+) -> Result<(Conn, LocalRoute), DriverError> {
+    let share = share_of(addresses.count());
+    let mut last = silent();
+    for index in 0..addresses.count() {
+        let signing_in = async {
+            let route = addresses
+                .route(index)
+                .await
+                .map_err(Unanswered::Unreachable)?;
+            let conn = sign_in(server, credentials, &route, route.addresses[0]).await?;
+            Ok((conn, route))
+        };
+        match tokio::time::timeout(share, signing_in).await {
+            Ok(Ok(reached)) => return Ok(reached),
+            Ok(Err(Unanswered::Refused(told))) => return Err(told),
+            Ok(Err(Unanswered::Unreachable(told))) => last = told,
+            Err(_) => last = silent(),
+        }
+    }
+    Err(last)
+}
+
+fn share_of(addresses: usize) -> Duration {
+    let shares = u32::try_from(addresses).unwrap_or(u32::MAX).max(1);
+    Duration::from_millis(limits::CONNECT_TIMEOUT_MS) / shares
+}
+
+/// Why nobody is signed in at an address.
+enum Unanswered {
+    /// The server answered, or Mirno ended the login itself. Another address changes nothing.
+    Refused(DriverError),
+    Unreachable(DriverError),
+}
+
+async fn sign_in(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+    route: &LocalRoute,
+    address: std::net::SocketAddr,
+) -> Result<Conn, Unanswered> {
+    let opts = build_opts(server, credentials, route, address);
+    let error = match Conn::new(opts).await {
+        Ok(conn) => return Ok(conn),
+        Err(error) => error,
+    };
+    let tunnelled = server.ssh.is_some();
+    if let Some(refusal) = route.refusal(tunnelled) {
+        return Err(Unanswered::Refused(refusal));
+    }
+    if matches!(
+        error,
+        mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer)
+    ) {
+        return Err(Unanswered::Refused(crate::net::tls_not_offered(tunnelled)));
+    }
+    let told = map(&error, Phase::Connect);
+    Err(if is_unreachable(&error) {
+        Unanswered::Unreachable(told)
+    } else {
+        Unanswered::Refused(told)
+    })
 }
 
 /// True when nothing that speaks for the server was heard.

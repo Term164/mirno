@@ -129,7 +129,7 @@ where
     }
 }
 
-async fn connect_address(address: SocketAddr) -> io::Result<TcpStream> {
+pub(super) async fn connect_address(address: SocketAddr) -> io::Result<TcpStream> {
     let socket = if address.is_ipv4() {
         TcpSocket::new_v4()?
     } else {

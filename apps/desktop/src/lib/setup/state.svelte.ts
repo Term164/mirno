@@ -278,7 +278,14 @@ export class SetupState {
     return this.projects.find((project) => project.id === this.values.projectId) ?? null;
   }
 
-  draft = $derived.by(() => toDraft({ ...this.values, sshHostKey: this.pins.key }));
+  /** What may be sent now, whether or not the form has already taken the choice back. */
+  draft = $derived.by(() =>
+    toDraft({
+      ...this.values,
+      tls: this.#isChoiceForElsewhere ? "verify" : this.values.tls,
+      sshHostKey: this.pins.key,
+    }),
+  );
 
   get lowering(): boolean {
     return this.original !== null && this.editing
@@ -292,7 +299,7 @@ export class SetupState {
   }
 
   /** The server and the way there that the choice to connect unencrypted was made for. */
-  #unencryptedRoute: string | null = null;
+  #unencryptedRoute = $state<string | null>(null);
   /** The choice was taken back because the form leads elsewhere now. */
   encryptionReset = $state(false);
 
@@ -303,10 +310,16 @@ export class SetupState {
     this.fields.leave("tls");
   }
 
+  get #isChoiceForElsewhere(): boolean {
+    return this.values.tls === "unencrypted" && routeOf(this.values) !== this.#unencryptedRoute;
+  }
+
   /** One server is no reason to send anything unencrypted to another one. */
   keepEncryptionToItsServer(): void {
-    if (this.values.tls !== "unencrypted" || routeOf(this.values) === this.#unencryptedRoute)
-      return;
+    if (this.#isChoiceForElsewhere) this.#takeUnencryptedBack();
+  }
+
+  #takeUnencryptedBack(): void {
     this.values.tls = "verify";
     this.#unencryptedRoute = null;
     this.encryptionReset = true;
@@ -319,7 +332,7 @@ export class SetupState {
 
   /** For a server on this computer. The person chose it, and the test says whether it works. */
   async testWithoutEncryption(): Promise<void> {
-    this.values.tls = "loopbackOnly";
+    this.chooseEncryption("loopbackOnly");
     await this.check();
   }
 
@@ -371,6 +384,7 @@ export class SetupState {
     }
     this.fields.clear("host");
     Object.assign(this.values, values);
+    this.encryptionReset = false;
     // What was typed before belongs to the server before. It must not go to this one.
     this.secrets.choose("password", "keep");
     this.secrets.choose("changePassword", "keep");
@@ -632,6 +646,9 @@ export class SetupState {
     const finding = this.freshReport?.hostKey;
     if (!finding || this.busy) return;
     if (this.pins.changedFrom(finding) !== null && !this.checkSession.keyChangeConfirmed) return;
+    // Another key can mean another machine, and the choice was made for the one before.
+    if (this.pins.changedFrom(finding) !== null && this.values.tls === "unencrypted")
+      this.#takeUnencryptedBack();
     this.pins.pin(finding.fingerprint);
     this.fields.leave("sshHost");
     await (this.guided && this.wizard.step === "connect" ? this.wizard.resume() : this.check());

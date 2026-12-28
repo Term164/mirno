@@ -2,8 +2,8 @@ use super::{Fixture, endpoint, quick};
 use crate::{
     Credentials,
     net::{
-        LocalRoute, local_address, peer, route::route_through, ssh::open_tunnel_with,
-        testkit::keys::Kind,
+        LocalRoute, Ways, local_address, peer, route::route_through, ssh::open_tunnel_with,
+        testkit::keys::Kind, ways,
     },
 };
 use mirno_contracts::ErrorCode;
@@ -127,6 +127,35 @@ async fn through_a_tunnel_the_route_is_a_loopback_port_that_serves_one_connectio
     drop(client);
     wait_for_close(&fixture).await;
     closed_but_still_held(address(&route)).await;
+}
+
+#[tokio::test]
+async fn an_unencrypted_way_beyond_the_ssh_host_is_guarded_too() {
+    let fixture = Fixture::start(&[Kind::Ed25519]).await;
+    let mut server = fixture.endpoint(&fixture.pin(0));
+    server.tls = crate::TlsPolicy::Unencrypted;
+    let Ok(Ways::Route(route)) = ways(&server, &Credentials::default()).await else {
+        panic!("no route");
+    };
+    let mut client = TcpStream::connect(address(&route)).await.expect("connects");
+    client
+        .write_all(&[2, 0, 0, 1, 7, 7])
+        .await
+        .expect("writable");
+    let mut back = [0u8; 6];
+    client.read_exact(&mut back).await.expect("echoed");
+    assert!(route.refusal(true).is_none());
+    // The question for the server's key.
+    client.write_all(&[1, 0, 0, 3, 2]).await.expect("writable");
+    let mut rest = Vec::new();
+    let _ = client.read_to_end(&mut rest).await;
+    assert!(rest.is_empty(), "the question came back from the server");
+    let refusal = route.refusal(true).expect("the reason");
+    assert!(
+        refusal.message.contains("SSH encrypts only"),
+        "{}",
+        refusal.message
+    );
 }
 
 #[tokio::test]

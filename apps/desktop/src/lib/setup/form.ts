@@ -268,8 +268,10 @@ export function isOnThisComputer(values: FormValues): boolean {
 /** Where the form leads to: the server and the way there, without the account and the encryption. */
 export function routeOf(values: FormValues): string {
   const name = (text: string) => text.trim().toLowerCase();
-  const ssh = values.ssh ? [name(values.sshHost), values.sshPort.trim()] : [];
-  return JSON.stringify([values.engine, name(values.host), values.port.trim(), ...ssh]);
+  // A half-typed port is not a number yet, and two of those are not the same.
+  const port = (text: string) => parsePort(text) || text.trim();
+  const ssh = values.ssh ? [name(values.sshHost), port(values.sshPort)] : [];
+  return JSON.stringify([values.engine, name(values.host), port(values.port), ...ssh]);
 }
 
 /** Whether the connection leads to another database, as the service decides it. */

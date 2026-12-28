@@ -201,10 +201,10 @@ describe("the setup form", () => {
     for (const change of changes) {
       await change();
       await expect.element(verified).toBeChecked();
-      await expect.element(page.getByText(/leads to another server now/)).toBeVisible();
+      await expect.element(page.getByText(/the way to it changed/)).toBeVisible();
       await unencrypted.click();
       await expect.element(unencrypted).toBeChecked();
-      expect(page.getByText(/leads to another server now/).elements()).toHaveLength(0);
+      expect(page.getByText(/the way to it changed/).elements()).toHaveLength(0);
     }
   });
 

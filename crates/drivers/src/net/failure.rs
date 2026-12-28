@@ -212,10 +212,12 @@ pub(crate) fn tls_not_offered(tunnelled: bool) -> DriverError {
 }
 
 /// The MySQL server asked for the password itself on a connection that others can read.
-pub(super) fn password_exposed() -> DriverError {
-    failed(
-        "The server asked for the password in a way that is safe only with encryption, so Mirno did not send it. Turn on TLS on the server, or use an SSH tunnel to it.",
-    )
+pub(super) fn password_exposed(tunnelled: bool) -> DriverError {
+    failed(if tunnelled {
+        "The server asked for the password in a way that is safe only with encryption, so Mirno did not send it. SSH encrypts only the way to its host. Turn on TLS on the server."
+    } else {
+        "The server asked for the password in a way that is safe only with encryption, so Mirno did not send it. Turn on TLS on the server, or use an SSH tunnel to it."
+    })
     .in_category(FailureCategory::Login)
 }
 

@@ -1,7 +1,7 @@
 //! An address on this machine for a driver that can only connect to an address.
 //!
-//! Without a tunnel it is the server itself, unless the connection is unencrypted and leaves this
-//! machine. With one it is a listener on `127.0.0.1` that
+//! Without a tunnel it is the server itself, unless the person chose to connect
+//! unencrypted. With one it is a listener on `127.0.0.1` that
 //! serves a single connection through the tunnel. A listener on a local port is reachable by
 //! every program on the machine, so it is kept as narrow as the platform allows:
 //!
@@ -58,10 +58,10 @@ pub(crate) struct LocalRoute {
 
 impl LocalRoute {
     /// Why the route ended the connection, when it did so to keep the password safe.
-    pub(crate) fn refusal(&self) -> Option<DriverError> {
+    pub(crate) fn refusal(&self, tunnelled: bool) -> Option<DriverError> {
         self.key_requested
             .load(Ordering::SeqCst)
-            .then(failure::password_exposed)
+            .then(|| failure::password_exposed(tunnelled))
     }
 }
 
@@ -74,9 +74,78 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// The address a driver should connect to for this server. An unencrypted connection to another
-/// machine goes through a local route too, because the client library alone would send the password
-/// to whoever asks for it.
+/// How a driver gets to the server.
+pub(crate) enum Ways {
+    Route(LocalRoute),
+    /// Unencrypted to another machine. The client library alone would send the password to whoever
+    /// asks for it, so each address is reached through a guarded route of its own.
+    Exposed(ExposedAddresses),
+}
+
+/// Never empty. The addresses themselves are not given out.
+pub(crate) struct ExposedAddresses {
+    addresses: Vec<SocketAddr>,
+    server_name: String,
+}
+
+impl ExposedAddresses {
+    pub(crate) fn count(&self) -> usize {
+        self.addresses.len()
+    }
+
+    /// Connects to one address, behind the guard.
+    pub(crate) async fn route(&self, index: usize) -> Result<LocalRoute, DriverError> {
+        let stream = tcp::connect_address(self.addresses[index])
+            .await
+            .map_err(|error| failure::io_failure(&error, failure::Hop::Server))?;
+        guarded(stream, &self.server_name)
+            .await
+            .map_err(|_| failure::guard_unavailable())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(addresses: Vec<SocketAddr>) -> Self {
+        Self {
+            addresses,
+            server_name: "db.example".to_owned(),
+        }
+    }
+}
+
+pub(crate) async fn ways(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+) -> Result<Ways, DriverError> {
+    if server.ssh.is_some() || server.tls != TlsPolicy::Unencrypted {
+        return Ok(Ways::Route(local_address(server, credentials).await?));
+    }
+    check(server)?;
+    if !peer::available() {
+        return Err(failure::guard_unavailable());
+    }
+    Ok(Ways::Exposed(ExposedAddresses {
+        addresses: direct_addresses(server).await?,
+        server_name: server.host.clone(),
+    }))
+}
+
+async fn direct_addresses(server: &ServerEndpoint) -> Result<Vec<SocketAddr>, DriverError> {
+    let mut addresses = tokio::time::timeout(
+        TCP_CONNECT_TIMEOUT,
+        tcp::resolve(
+            &server.host,
+            server.port,
+            failure::Hop::Server,
+            tcp::reach(server),
+        ),
+    )
+    .await
+    .map_err(|_| failure::timed_out(failure::Hop::Server))??;
+    addresses.truncate(ROUTE_ADDRESSES_MAX);
+    Ok(addresses)
+}
+
+/// The address a driver should connect to for this server, for every way but an exposed one.
 pub(crate) async fn local_address(
     server: &ServerEndpoint,
     credentials: &Credentials,
@@ -85,33 +154,11 @@ pub(crate) async fn local_address(
     let exposed = server.tls == TlsPolicy::Unencrypted;
     let Some(tunnel) = &server.ssh else {
         if exposed {
-            if !peer::available() {
-                return Err(failure::guard_unavailable());
-            }
-            let stream = tcp::connect(
-                &server.host,
-                server.port,
-                failure::Hop::Server,
-                TCP_CONNECT_TIMEOUT,
-                tcp::reach(server),
-            )
-            .await?;
-            return guarded(stream, &server.host).await;
+            // Its addresses are given out only behind the guard, by `ways`.
+            return Err(failure::guard_unavailable());
         }
-        let mut addresses = tokio::time::timeout(
-            TCP_CONNECT_TIMEOUT,
-            tcp::resolve(
-                &server.host,
-                server.port,
-                failure::Hop::Server,
-                tcp::reach(server),
-            ),
-        )
-        .await
-        .map_err(|_| failure::timed_out(failure::Hop::Server))??;
-        addresses.truncate(ROUTE_ADDRESSES_MAX);
         return Ok(LocalRoute {
-            addresses,
+            addresses: direct_addresses(server).await?,
             server_name: bare_host(&server.host).to_owned(),
             key_requested: Arc::default(),
             _task: None,

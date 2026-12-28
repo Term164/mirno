@@ -559,6 +559,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refusal_without_encryption_names_that_as_a_reason() {
+        let fields = b"SFATAL\0VFATAL\0C28000\0Mno entry\0\0";
+        let length = i32::try_from(fields.len() + 4)
+            .expect("short")
+            .to_be_bytes();
+        let (port, _server) = answering([&b"E"[..], &length, fields].concat()).await;
+        let error = refusal(port, TlsPolicy::Unencrypted).await;
+        assert_eq!(error.category, crate::FailureCategory::Login);
+        assert!(
+            error.message.contains("only encrypted connections"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[tokio::test]
     async fn a_login_mirno_cannot_make_is_told_as_that() {
         let ask = |kind: i32| [&b"R"[..], &8_i32.to_be_bytes(), &kind.to_be_bytes()].concat();
         // GSSAPI, which Mirno does not speak.
