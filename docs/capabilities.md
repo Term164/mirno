@@ -97,7 +97,8 @@ On Windows, only the ssh-agent of OpenSSH is used, not Pageant.
 
 ### The app
 
-- There is a download for macOS on Apple silicon only. It opens on macOS 14 or later and has been tried on 27.3. There is none for Windows, Linux or Macs with an Intel processor.
+- There are downloads for Macs with Apple silicon and for 64-bit Windows on Intel and AMD processors. The one for Macs opens on macOS 14 or later and has been tried on 27.3. There is none for Linux, Macs with an Intel processor or Windows on Arm.
+- The setup program for Windows is not signed. Windows warns about it, and can refuse it where an administrator says so.
 - Mirno does not update itself. It looks for a newer version when you ask, and leads to its page.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
 - The menu bar with its Help menu is there on macOS only. Elsewhere the same is in **Settings → Help**.

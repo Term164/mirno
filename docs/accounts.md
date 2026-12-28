@@ -130,14 +130,33 @@ On a Local connection Mirno also [adds and deletes rows](changes.md#adding-and-d
 
 ## When the check refuses the account
 
-| Mirno says                                                                     | What helps                                                                                                                                                                                                                                                                                                            |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| This account can change data.                                                  | It has a write right somewhere, perhaps for everybody through `PUBLIC`. Make a new account instead of taking rights from one that is in use. Before PostgreSQL 15 everybody may create objects in `public`: an administrator can run `REVOKE CREATE ON SCHEMA public FROM PUBLIC;`, after a look at who relies on it. |
-| A role this account belongs to can …                                           | The right comes through a role. Use an account without that role.                                                                                                                                                                                                                                                     |
-| This account can run functions that use another account's rights. (PostgreSQL) | A `SECURITY DEFINER` function is open to everybody. Revoke `EXECUTE` on it from `PUBLIC` and grant it to those who need it.                                                                                                                                                                                           |
-| This account can read the restricted column … (when a query runs)              | Take the right on the whole table away and grant the other columns, as in the scripts above.                                                                                                                                                                                                                          |
-| This account cannot read the lock list. (MySQL)                                | Run the grant on `performance_schema.metadata_locks`.                                                                                                                                                                                                                                                                 |
-| Agents cannot use this database. (PostgreSQL)                                  | The sentence before it names the reason, such as code of the database that runs on a plain read. People can still use the connection. [More](server-engines.md#functions-by-name).                                                                                                                                    |
+| Mirno says                                                                     | What helps                                                                                                                                                                         |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| This account can change data.                                                  | It has a write right of its own. Make a new account instead of taking rights from one that is in use.                                                                              |
+| Everybody can change data in this database. (PostgreSQL)                       | `PUBLIC` has a write right, so every account has it and a new one does not help. [Take it away from `PUBLIC`](#when-everybody-can-change-data).                                    |
+| A role this account belongs to can …                                           | The right comes through a role. Use an account without that role.                                                                                                                  |
+| This account can run functions that use another account's rights. (PostgreSQL) | A `SECURITY DEFINER` function is open to everybody. Revoke `EXECUTE` on it from `PUBLIC` and grant it to those who need it.                                                        |
+| This account can read the restricted column … (when a query runs)              | Take the right on the whole table away and grant the other columns, as in the scripts above.                                                                                       |
+| This account cannot read the lock list. (MySQL)                                | Run the grant on `performance_schema.metadata_locks`.                                                                                                                              |
+| Agents cannot use this database. (PostgreSQL)                                  | The sentence before it names the reason, such as code of the database that runs on a plain read. People can still use the connection. [More](server-engines.md#functions-by-name). |
+
+### When everybody can change data
+
+On PostgreSQL a right of `PUBLIC` belongs to every account. Mirno names up to three of the objects and counts the rest. An agent is told the reason without the names.
+
+An administrator can take the rights away, after a look at who relies on them. A program that signs in with an account that does not own the table needs a grant of its own first.
+
+```sql
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON "shop"."orders" FROM PUBLIC;
+```
+
+Before PostgreSQL 15 everybody may create objects in the schema `public`, and a database that was upgraded can keep that:
+
+```sql
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+```
+
+If a migration gave the rights, change it there too. Otherwise they come back with the next copy of the database. Until then you can add the connection without new accounts and run your own queries.
 
 ## Keeping the passwords
 

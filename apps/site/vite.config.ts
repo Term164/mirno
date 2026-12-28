@@ -24,6 +24,9 @@ const state = process.env["MIRNO_SITE_STATE"] ?? settled;
 if (!STATES.includes(state))
   throw new Error(`MIRNO_SITE_STATE is one of ${STATES.join(", ")}, not ${state}`);
 const version = released ?? own.version;
+/** The names that the build gives to what it makes. */
+const file = (kind: string) =>
+  `${repository.url}/releases/download/v${version}/${name}_${version}_${kind}`;
 const site = {
   address: settings.address,
   repository: { ...repository, public: state !== "private" },
@@ -31,8 +34,10 @@ const site = {
     state === "released"
       ? {
           version,
-          url: `${repository.url}/releases/download/v${version}/${name}_${version}_aarch64.dmg`,
-          system: `macOS ${parseInt(installer.bundle.macOS.minimumSystemVersion, 10)} or later`,
+          page: `${repository.url}/releases/tag/v${version}`,
+          mac: file("aarch64.dmg"),
+          windows: file("x64-setup.exe"),
+          macSystem: `macOS ${parseInt(installer.bundle.macOS.minimumSystemVersion, 10)} or later`,
         }
       : null,
 };

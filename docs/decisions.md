@@ -6,8 +6,10 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 
 - Source under MIT. Official signed binaries: free for personal use, paid for commercial use, with a perpetual fallback licence. No feature gates, accounts or AI credits.
   Why: Owner's choice, following Yaak. No licence check ships before owner and legal review. (2026-12-22)
-- The official build of 0.1.0 is under the MIT licence, for work as well. The providers' terms were not reviewed before it.
-  Why: The owner wants people to download Mirno and not build it, and decided so knowing both. Later versions can have other terms, this one keeps its own. The README and the changelog say so from the start, because a price that comes as a surprise costs trust. (2026-12-27)
+- The official builds up to 0.2.0 are under the MIT licence, for work as well. The providers' terms were not reviewed before them.
+  Why: The owner wants people to download Mirno and not build it, and decided so knowing both. Later versions can have other terms, these keep their own. The README and the changelog say so from the start, because a price that comes as a surprise costs trust. (2026-12-27)
+- The setup program for Windows is released without a certificate, and the site, the README and the release say so before anyone downloads it.
+  Why: Owner's choice for now. A new certificate would not end the warning of Windows until many people have installed Mirno. The one that is cheap for open source is withdrawn once software is sold, which is planned. (2026-12-28)
 - What ships from others is under a licence listed in `config/licenses.json`. A check asks Cargo and Vite what ships and writes the notices from it. See [`docs/licenses.md`](licenses.md).
   Why: An update can bring a new licence in unnoticed, and a list written by hand is wrong after the next one. A script of our own reads Rust and JavaScript together and needs no other tool. (2026-12-24)
 - The app names only the licence of the source code. It says nothing about official builds.
@@ -248,6 +250,8 @@ How it works is in [Changing data](changes.md).
   Why: A password that is kept for one session would leave an account behind that nobody can use. (2026-12-26)
 - Accounts that Mirno made are replaced when they are made again, and removed when the save fails. Accounts of other people are never changed. Removing a connection leaves its accounts on the server.
   Why: By then Mirno no longer has a login that could remove them. The names carry an ending of their own, so two connections never share one. (2026-12-26)
+- When `PUBLIC` may write on PostgreSQL, the refusal says so and names the first objects. An agent gets the reason without the names. Mirno does not take the rights away.
+  Why: Mirno had just made a reader and then said that this account can change data, and nobody could tell where to look. An agent must not learn of tables it was not given, and other programs may rely on the rights. (2026-12-28)
 - A database on this computer needs no system dialog, neither to let agents read without asking nor to create accounts. Another computer's server does, and so does everything behind an SSH tunnel.
   Why: The person has just answered the same question in the window, and the owner found the second one too much. An address that belongs to a tunnel does not say where the database is. (2026-12-26)
 - When the certificate of a server on this computer is not trusted, the test offers to connect without encryption. It is never chosen for the person.
@@ -638,7 +642,7 @@ How it works is in [Changing data](changes.md).
 - When the chosen agent is not ready and another one is, Mirno offers the other and does not switch by itself.
   Why: Questions and rows would go to another company without a word. (2026-12-25)
 - Mirno looks for a newer version when a person asks, or at the start once they turned that on. It installs nothing.
-  Why: Mirno is described as quiet, and GitHub sees the network address of whoever asks. A program that replaces itself needs signed builds, which do not exist yet. (2026-12-25)
+  Why: Mirno is described as quiet, and GitHub sees the network address of whoever asks. A program that replaces itself needs signed builds, which do not exist for Windows. (2026-12-25)
 - The update check asks for the head of the page of the newest release and reads the version from the address it leads to.
   Why: It is one short question without a library for the web, and nothing from the network is shown but a version that could be read as one. (2026-12-25)
 - The log file takes lines of Mirno's own code only, whatever `MIRNO_LOG` says, and of a panic only where it happened.

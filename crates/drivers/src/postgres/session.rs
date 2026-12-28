@@ -261,23 +261,23 @@ pub(crate) async fn connect(
     let verdict = account::verify(&main.client, version, &schema).await;
     let safe_reads = match verdict {
         account::Verdict::Verified => Capability::Available,
-        account::Verdict::AccountRefused(reason) | account::Verdict::DatabaseRefused(reason)
-            if role == SessionRole::AgentReader =>
-        {
+        account::Verdict::AccountRefused(refusal) if role == SessionRole::AgentReader => {
             return Err(DriverError::new(
                 ErrorCode::CapabilityDisabled,
                 format!(
-                    "{reason} {}",
-                    if matches!(verdict, account::Verdict::AccountRefused(_)) {
-                        "Agents need an account that can only read."
-                    } else {
-                        "Agents cannot use this database."
-                    }
+                    "{} Agents need an account that can only read.",
+                    refusal.reason
                 ),
             ));
         }
-        account::Verdict::AccountRefused(reason) | account::Verdict::DatabaseRefused(reason) => {
-            Capability::disabled(reason)
+        account::Verdict::DatabaseRefused(refusal) if role == SessionRole::AgentReader => {
+            return Err(DriverError::new(
+                ErrorCode::CapabilityDisabled,
+                format!("{} Agents cannot use this database.", refusal.reason),
+            ));
+        }
+        account::Verdict::AccountRefused(refusal) | account::Verdict::DatabaseRefused(refusal) => {
+            Capability::disabled(refusal.for_people())
         }
     };
     let maker = (role == SessionRole::Metadata && new_account::may_create(&main.client).await)
