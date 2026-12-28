@@ -1,9 +1,15 @@
 use mirno_contracts::defaults;
 use mirno_link::{Client, ConnectError, LinkServer};
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+    process::Command,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::windows::named_pipe::{ClientOptions, NamedPipeClient, ServerOptions},
+    net::windows::named_pipe::ServerOptions,
 };
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -122,20 +128,21 @@ async fn only_a_pipe_of_mirno_on_this_computer_is_opened() {
     }
 }
 
-/// Opens the pipe, says something that ends the visit, and reads nothing.
-async fn deaf(socket: &Path) -> NamedPipeClient {
+/// Opens the pipe, says something that ends the visit, and reads nothing. A pipe of Tokio would
+/// read ahead by itself.
+async fn deaf(socket: &Path) -> File {
     let door: serde_json::Value = serde_json::from_slice(&std::fs::read(socket).unwrap()).unwrap();
     let name = door["pipe"].as_str().unwrap();
     let opened = async {
         loop {
-            match ClientOptions::new().open(name) {
+            match File::options().read(true).write(true).open(name) {
                 Ok(pipe) => return pipe,
                 Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
             }
         }
     };
     let mut pipe = tokio::time::timeout(PATIENCE, opened).await.unwrap();
-    pipe.write_all(b"nonsense\n").await.unwrap();
+    pipe.write_all(b"nonsense\n").unwrap();
     pipe
 }
 
@@ -160,9 +167,12 @@ async fn a_caller_that_does_not_read_keeps_no_other_connection_open() {
     ended.expect("the connection of an ended key ends");
 
     // What was sent before the end can still be read after it.
-    let mut heard = Vec::new();
-    let read = tokio::time::timeout(PATIENCE, silent.read_to_end(&mut heard)).await;
-    read.expect("its pipe is closed too").unwrap();
+    let reading = tokio::task::spawn_blocking(move || {
+        let mut heard = Vec::new();
+        silent.read_to_end(&mut heard).map(|_| heard)
+    });
+    let heard = tokio::time::timeout(PATIENCE, reading).await;
+    let heard = heard.expect("its pipe is closed too").unwrap().unwrap();
     assert!(heard.starts_with(b"{\"proof\":"));
 }
 
