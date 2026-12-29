@@ -625,6 +625,23 @@ async function toAgents(options: MemorySetupOptions = {}): Promise<void> {
   await until(() => document.body.innerText.includes("What may agents do here?"));
 }
 
+const DUMPS = ["crm_dump", "shop_dump", "wiki_dump"];
+
+/** A server without a database typed, so the first step lists them. */
+async function toDatabases(): Promise<void> {
+  const draft = reachable();
+  if (draft.endpoint.kind === "postgres") draft.endpoint.server.database = "";
+  await openSetup({
+    draft,
+    reports: [
+      passedReport({ databases: DUMPS, server: null, tables: null, identity: "notChecked" }),
+      passedReport(),
+    ],
+  })();
+  await press("button", "Continue");
+  await until(() => document.body.innerText.includes("Which databases do you want?"));
+}
+
 export const SETUP_SCENES: Scenes = {
   "a new connection": openSetup({}),
   "a stored connection": openSetup({
@@ -670,6 +687,30 @@ export const SETUP_SCENES: Scenes = {
     await toAgents({ reports: [canWrite({ kind: "possible" })] });
     await press("button", "Add connection");
     await until(() => document.body.innerText.includes("Mirno created"));
+  },
+  "the databases of a server": async () => {
+    await toDatabases();
+    await press("checkbox", "crm_dump");
+  },
+  "databases that were added": async () => {
+    await toDatabases();
+    await press("button", "Choose all 3");
+    await press("button", "Continue");
+    await until(() => document.body.innerText.includes("What are these databases?"));
+    await press("radio", "Test copy");
+    await press("button", "Continue");
+    await until(() => document.body.innerText.includes("What may agents do here?"));
+    await press("button", "Add 3 databases");
+    await until(() => document.body.innerText.includes("Added 3"));
+  },
+  "the other databases of a stored connection": async () => {
+    await openSetup({
+      draft: existing(),
+      sameServer: ["crm_dump"],
+      reports: [passedReport({ databases: DUMPS })],
+    })();
+    await press("button", "List the databases");
+    await until(() => document.body.innerText.includes("shop_dump"));
   },
   "the columns to hide from agents": async () => {
     await toAgents();

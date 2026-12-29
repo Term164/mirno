@@ -70,6 +70,7 @@ fn connection(dialect: Dialect) -> Connection {
         name: "Production".to_owned(),
         environment: Environment::Production,
         dialect,
+        server: None,
         revision: 1,
         endpoint: "lumen.db".to_owned(),
         database: "lumen".to_owned(),

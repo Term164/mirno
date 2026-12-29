@@ -411,6 +411,8 @@ pub struct Setup {
     pub system_names: Vec<String>,
     /// PostgreSQL reserves this prefix for its own schemas.
     pub postgres_reserved_prefix: String,
+    /// Where Mirno signs in to list the databases when the person names none.
+    pub postgres_first_database: String,
     /// The account the script creates. Never the one that was checked, which exists already.
     pub script_user: String,
     /// The account for changes that the other script creates.

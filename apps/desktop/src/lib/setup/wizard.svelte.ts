@@ -2,6 +2,7 @@ import type { CheckReport, CheckStepKind, SetupLimits } from "@mirno/contracts";
 import { FocusSignal } from "../focus.svelte";
 import type { CheckSession } from "./check.svelte";
 import type { HiddenColumns } from "./columns.svelte";
+import type { DatabasePicker } from "./databases.svelte";
 import type { FieldProblems } from "./fields.svelte";
 import { suggestedName, usesChangePassword, type FormValues } from "./form";
 import type { ProjectEditor } from "./projects.svelte";
@@ -30,6 +31,7 @@ export interface WizardHost {
   readonly fields: FieldProblems;
   readonly checkSession: CheckSession;
   readonly columns: HiddenColumns;
+  readonly databases: DatabasePicker;
   readonly projectEditor: ProjectEditor;
   readonly pins: { readonly key: string };
   readonly formKey: string;
@@ -43,12 +45,19 @@ export interface WizardHost {
   save(): Promise<void>;
 }
 
-/** Whether a finished check has something to say about connecting that is worth stopping for. */
-function warns(report: CheckReport): boolean {
+/**
+ * Whether a finished check has something to say about connecting that is worth stopping for.
+ * `seen` is a check whose words the person has read already.
+ */
+function warns(report: CheckReport, seen: CheckReport | null = null): boolean {
   // What an account may do is asked for later, once it is known what the database is.
   const later: CheckStepKind[] = ["changeAccount", "agentAccess"];
   return report.steps.some(
-    ({ step, status }) => !later.includes(step) && status !== "passed" && status !== "skipped",
+    ({ step, status, message }) =>
+      !later.includes(step) &&
+      status !== "passed" &&
+      status !== "skipped" &&
+      !seen?.steps.some((s) => s.step === step && s.status === status && s.message === message),
   );
 }
 
@@ -66,6 +75,8 @@ export class SetupWizard {
   #suggested = "";
   /** Moves focus to the question of a step that just appeared. */
   readonly focusStep = new FocusSignal();
+  /** Moves focus to the list of databases. */
+  readonly focusPicker = new FocusSignal();
 
   constructor(host: WizardHost) {
     this.#host = host;
@@ -134,6 +145,12 @@ export class SetupWizard {
   skip(): void {
     if (!this.skipOffered) return;
     this.#suggestName();
+    if (this.#needsPick) {
+      this.#host.fields.fail("database", {
+        message: "Enter the name of the database to go on without connecting.",
+      });
+      return;
+    }
     if (this.#host.validate()) this.#goTo("purpose");
   }
 
@@ -146,11 +163,45 @@ export class SetupWizard {
     const host = this.#host;
     this.#suggestName();
     if (!host.validate()) return;
+    if (this.#needsPick && !(await this.#pickDatabase())) return;
+    this.#suggestName();
     if (host.connectionReport?.outcome !== "connected") {
+      // What was said about the way to the server when it was listed holds for each database.
+      const seen = host.databases.report;
       await host.check();
-      if (!this.connectedWell) return this.#hold();
+      const report = host.connectionReport;
+      if (report?.outcome !== "connected" || warns(report, seen)) return this.#hold();
     }
     this.#goTo("purpose");
+  }
+
+  /** A PostgreSQL server without the name of a database, which Mirno lists to choose from. */
+  get #needsPick(): boolean {
+    const { values } = this.#host;
+    return values.engine === "postgres" && values.database.trim() === "";
+  }
+
+  /** Lists the databases, or takes the ones that were picked. False while there is no pick. */
+  async #pickDatabase(): Promise<boolean> {
+    const host = this.#host;
+    const asked = host.databases.names !== null;
+    if (!asked) {
+      await host.check({ quietly: true });
+      if (host.databases.names === null) {
+        this.#hold();
+        if (host.connectionReport) host.focusResults.request();
+        return false;
+      }
+      // A server with one database leaves nothing to choose.
+      if (host.databases.names.length > 1) {
+        this.#hold();
+        this.focusPicker.request();
+        return false;
+      }
+    }
+    if (host.databases.use()) return true;
+    this.focusPicker.request();
+    return false;
   }
 
   async #decidePurpose(): Promise<void> {
@@ -188,7 +239,7 @@ export class SetupWizard {
   #suggestName(): void {
     const { values, limits } = this.#host;
     if (values.name.trim() !== "" && values.name !== this.#suggested) return;
-    this.#suggested = suggestedName(values, limits);
+    this.#suggested = suggestedName(values, limits, this.#host.databases.several);
     values.name = this.#suggested;
   }
 

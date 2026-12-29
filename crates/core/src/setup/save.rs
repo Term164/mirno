@@ -22,11 +22,14 @@ use crate::{
 use mirno_contracts::{
     Actor, AgentReads, ConnectionDraft, ConnectionId, CreatedAccounts, DraftEndpoint, DraftSecrets,
     Environment, ErrorCode, IdentityFinding, Project, ProjectId, SecretStates, ServiceError,
-    SetupResponse,
+    SetupResponse, SharedServer,
 };
 use mirno_policy::EnvironmentRules;
 use mirno_store::{ConnectionUpsert, UserConnectionRecord};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 /// Lowering means moving from a class that gets the strictest rules to one that does not.
 fn is_lowering(from: Environment, to: Environment) -> bool {
@@ -143,6 +146,8 @@ pub(super) struct SaveDraft {
     pub accept_database: Option<String>,
     pub keep_secrets_for_session_only: bool,
     pub create_accounts: bool,
+    /// Puts a new connection under this server. A stored one stays where it is.
+    pub server: Option<SharedServer>,
 }
 
 pub(super) struct Saved {
@@ -161,6 +166,7 @@ struct Agreed {
     project: Project,
     identity: IdentityChange,
     plan: SecretPlan,
+    server: Option<SharedServer>,
 }
 
 impl Service {
@@ -249,7 +255,7 @@ impl Service {
         Ok(project)
     }
 
-    fn ensure_room(&self) -> Result<(), ServiceError> {
+    pub(super) fn ensure_room(&self, wanted: usize) -> Result<(), ServiceError> {
         let most = self.setup.limits.connections_max;
         let own = self
             .connections
@@ -257,7 +263,7 @@ impl Service {
             .iter()
             .filter(|rt| rt.user.is_some())
             .count();
-        if own >= most {
+        if own + wanted > most {
             return Err(invalid(format!(
                 "Mirno holds at most {most} connections of your own. Remove one first."
             )));
@@ -347,13 +353,19 @@ impl Service {
         save: SaveDraft,
     ) -> Result<SetupResponse, ServiceError> {
         let serial = self.setup.serial().await;
+        let shared = self.shared_before(&save);
         let saved = self.save_draft_in(&serial, request_id, save).await?;
+        let same_server = match shared {
+            Some(shared) => self.pass_on(&serial, request_id, shared, &saved.rt).await,
+            None => None,
+        };
         Ok(SetupResponse::SaveDraft {
             connection: saved.rt.view(),
             secrets: saved.secrets,
             revision_changed: saved.revision_changed,
             identity: saved.identity,
             accounts: saved.accounts,
+            same_server,
         })
     }
 
@@ -374,7 +386,7 @@ impl Service {
         let project = self.home_project(&valid, existing.as_deref()).await?;
         self.ensure_name_free(&project.id, &valid.name, valid.connection_id.as_ref())?;
         if existing.is_none() {
-            self.ensure_room()?;
+            self.ensure_room(1)?;
         }
         let plan = resolve_secrets(
             existing.as_deref(),
@@ -416,6 +428,7 @@ impl Service {
                 self.confirm_accounts(&project, &valid).await?;
             }
         }
+        let server = existing.as_ref().map_or(save.server, |rt| rt.server());
         let agreed = Agreed {
             id,
             valid,
@@ -423,6 +436,7 @@ impl Service {
             project,
             identity,
             plan,
+            server,
         };
         if save.create_accounts {
             self.save_with_new_accounts(request_id, agreed, save.secrets)
@@ -496,6 +510,7 @@ impl Service {
             project,
             identity,
             mut plan,
+            server,
         } = agreed;
         let reloaded = self.reload_unloaded(&id, &mut plan).await;
         let old_epoch = existing
@@ -506,7 +521,15 @@ impl Service {
         let seed = seed_from(&valid, &id, &project.id, &plan);
         let set_default = existing.is_none() && project.default_connection_id.is_none();
         let upsert = self
-            .store_connection(&seed, &valid, epoch, &plan, &identity, set_default)
+            .store_connection(
+                &seed,
+                &valid,
+                epoch,
+                &plan,
+                &identity,
+                server.clone(),
+                set_default,
+            )
             .await?;
 
         let meta = UserMeta {
@@ -514,6 +537,7 @@ impl Service {
             epoch,
             secrets: plan.states(),
             homes: plan.homes(),
+            server: Arc::new(Mutex::new(server)),
         };
         let outcome = match (valid.connection_id.is_some(), upsert.revision_bumped) {
             (false, _) => Outcome::ConnectionCreated,
@@ -551,6 +575,10 @@ impl Service {
     }
 
     /// Writes the secrets and the connection. The secrets go back when the record cannot be saved.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each is another part of one record"
+    )]
     async fn store_connection(
         &self,
         seed: &ConnectionSeed,
@@ -558,6 +586,7 @@ impl Service {
         epoch: u32,
         plan: &SecretPlan,
         identity: &IdentityChange,
+        server: Option<SharedServer>,
         set_default: bool,
     ) -> Result<ConnectionUpsert, ServiceError> {
         let id = seed.connection_id.clone();
@@ -567,6 +596,7 @@ impl Service {
             endpoint: valid.endpoint.clone(),
             epoch,
             homes: plan.homes(),
+            server,
         };
         let (keep, accepted) = (identity.is_kept, identity.accepted.clone());
         let undo = self.write_secrets(&id, plan).await?;

@@ -32,6 +32,7 @@ impl Service {
         let projects = self.db(|db| db.list_projects()).await?;
         let secure_storage = self.secure_storage().await;
         let limits = limits_view(&self.setup.limits);
+        let mut same_server = Vec::new();
         let (draft, secrets) = match connection_id {
             Some(id) => {
                 let rt = self.runtime(&id)?;
@@ -40,6 +41,10 @@ impl Service {
                         "This connection comes with Mirno and cannot be edited.",
                     ));
                 };
+                if let Some(server) = rt.server() {
+                    let others = self.siblings(&server.id, &id);
+                    same_server = others.iter().map(|o| o.seed.database.clone()).collect();
+                }
                 // Read again, so a secret removed or a store locked since start shows as it is now.
                 let held = self.load_secrets(&id, &user.homes, &user.endpoint).await;
                 // A secret kept for this session is not in the store. The runtime knows it.
@@ -105,6 +110,7 @@ impl Service {
         Ok(SetupResponse::LoadDraft {
             draft,
             secrets,
+            same_server,
             projects,
             limits,
             secure_storage,

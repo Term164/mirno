@@ -25,7 +25,7 @@ use mirno_store::{
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
 use tokio::sync::watch;
@@ -231,6 +231,7 @@ impl Service {
             epoch: user.epoch,
             secrets: EachSecret::from_fn(|kind| held.get(kind).state),
             homes: user.homes,
+            server: Arc::new(Mutex::new(user.server)),
         };
         self.install_stored(seed, upsert, Some(meta), now).await
     }

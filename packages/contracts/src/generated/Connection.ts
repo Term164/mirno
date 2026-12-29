@@ -7,6 +7,7 @@ import type { Dialect } from "./Dialect";
 import type { Environment } from "./Environment";
 import type { Permission } from "./Permission";
 import type { ProjectId } from "./ProjectId";
+import type { SharedServer } from "./SharedServer";
 
 export type Connection = {
   id: ConnectionId;
@@ -26,6 +27,10 @@ export type Connection = {
    * For dumps: when the snapshot was taken, as an RFC 3339 timestamp.
    */
   snapshotAt?: string;
+  /**
+   * Set when the database was picked from a server together with others.
+   */
+  server?: SharedServer;
   permission: Permission;
   agentReads: AgentReads;
   /**

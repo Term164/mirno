@@ -5,9 +5,12 @@ import {
   type CheckStepKind,
   type Dialect,
   type IdentityFinding,
+  type SameServer,
   type SecretState,
   type StepStatus,
 } from "@mirno/contracts";
+import { counted } from "@mirno/views/plain";
+import type { AddedNotice } from "./state.svelte";
 import { secretName, type SecretKind } from "./secret-input";
 
 const STEP_LABELS: Record<CheckStepKind, string> = {
@@ -49,6 +52,25 @@ export function createdAccountsText({ reader, change, changeRefused }: CreatedAc
     ? `Mirno created ${reader} for reading and ${change} for changes.`
     : `Mirno created ${reader} for reading.`;
   return changeRefused ? `${made} It created no account for changes. ${changeRefused}` : made;
+}
+
+/** Which databases were added, and what is in the way of the rest. */
+export function addedText({ connections, failed }: AddedNotice): string {
+  const names = new Intl.ListFormat("en").format(connections.map(({ name }) => name));
+  if (!failed) return names;
+  return `${names}. ${failed.database} could not be added. ${failed.error.message} Add the rest with Edit connection.`;
+}
+
+/** What became of the other databases of the server after a save. */
+export function sameServerText({ changed, failed }: SameServer): string {
+  const names = (list: string[]) => new Intl.ListFormat("en").format(list);
+  const parts = [];
+  if (changed.length > 0) parts.push(`${names(changed)} got the same address and login.`);
+  if (failed.length > 0)
+    parts.push(
+      `${names(failed)} could not be changed and still ${failed.length === 1 ? "has" : "have"} the old ones. Edit ${failed.length === 1 ? "it" : "them"} to change that.`,
+    );
+  return parts.join(" ");
 }
 
 const STATUS_LABELS: Record<StepStatus, string> = {
@@ -113,6 +135,8 @@ export function checkSummary(report: CheckReport): string {
   switch (report.outcome) {
     case "connected": {
       const catalog = catalogStep(report);
+      if (!catalog && report.databases)
+        return `Connected. This login can open ${counted(report.databases.length, "database", "databases")}.`;
       return catalog ? `Connected. ${catalog.message}` : "Connected.";
     }
     case "needsHostKey":
@@ -132,7 +156,9 @@ export function checkSummary(report: CheckReport): string {
 export function checkTitle(report: CheckReport): string {
   switch (report.outcome) {
     case "connected":
-      return tablesRead(report) ? "Connected" : "Connected, but the tables were not read";
+      return tablesRead(report) || (report.databases && !catalogStep(report))
+        ? "Connected"
+        : "Connected, but the tables were not read";
     case "needsHostKey":
       return "Stopped before login";
     case "failed":

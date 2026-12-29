@@ -15,7 +15,8 @@ use crate::{
 };
 use mirno_contracts::{
     AgentReads, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
-    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, TableRef, Target,
+    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, SharedServer, TableRef,
+    Target,
 };
 use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use mirno_policy::EnvironmentRules;
@@ -45,6 +46,9 @@ pub(crate) struct UserMeta {
     pub epoch: u32,
     pub secrets: EachSecret<SecretState>,
     pub homes: EachSecret<SecretHome>,
+    /// The server it was picked from together with others. A connection can come under one later,
+    /// which changes nothing about how it works.
+    pub server: Arc<Mutex<Option<SharedServer>>>,
 }
 
 pub(crate) struct ConnRuntime {
@@ -160,6 +164,10 @@ impl ConnRuntime {
 
     pub(crate) fn rename(&self, name: &str) {
         *self.name.guard() = name.to_owned();
+    }
+
+    pub(crate) fn server(&self) -> Option<SharedServer> {
+        self.user.as_ref()?.server.guard().clone()
     }
 
     /// Ends this runtime's right to start work. Call it under the map lock, then stop what runs.
@@ -281,6 +289,7 @@ impl ConnRuntime {
                 Schemas::Several(_) | Schemas::Database => self.seed.schema.clone(),
             },
             snapshot_at: self.seed.snapshot_at.clone(),
+            server: self.server(),
             permission: self.rules().permission,
             agent_reads: self.seed.agent_reads,
             user_defined: self.user.is_some(),

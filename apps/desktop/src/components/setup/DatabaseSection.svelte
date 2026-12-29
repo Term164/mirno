@@ -68,7 +68,12 @@
     </div>
 
     <div class="pair even">
-      <Field id="setup-database" label="Database" error={setup.fields.of("database")}>
+      <Field
+        id="setup-database"
+        label="Database"
+        hint={postgres && setup.guided ? "Leave empty to choose from a list." : undefined}
+        error={setup.fields.of("database")}
+      >
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}

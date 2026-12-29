@@ -60,6 +60,8 @@ pub struct FakeDb {
     pub tag: String,
     pub safe_reads: Mutex<Capability>,
     pub writes: Mutex<Capability>,
+    /// What the server lists as its databases.
+    pub databases: Mutex<Option<Vec<String>>>,
 }
 
 impl FakeDb {
@@ -84,6 +86,7 @@ impl FakeDb {
             tag: tag.to_owned(),
             safe_reads: Mutex::new(Capability::Available),
             writes: Mutex::new(Capability::disabled("Not in this build.")),
+            databases: Mutex::default(),
         })
     }
     pub fn set_behavior(&self, f: impl Fn(&str) -> Behavior + Send + Sync + 'static) {
@@ -360,6 +363,9 @@ impl Session for FakeSession {
             Some(error) => Err(error),
             None => Ok(self.db.catalog.lock().unwrap().clone()),
         }
+    }
+    async fn databases(&mut self, _timeout: Duration) -> Result<Option<Vec<String>>, DriverError> {
+        Ok(self.db.databases.lock().unwrap().clone())
     }
     async fn objects(&mut self, _timeout: Duration) -> Result<DatabaseObjects, DriverError> {
         Ok(self.db.objects.lock().unwrap().clone())

@@ -14,7 +14,10 @@
   const label = $derived.by(() => {
     if (setup.checkSession.checking && !wizard.testing) return "Connecting";
     if (setup.saving) return "Adding";
-    return last ? "Add connection" : "Continue";
+    if (!last) return "Continue";
+    return setup.databases.several
+      ? `Add ${setup.databases.picked.length} databases`
+      : "Add connection";
   });
 </script>
 

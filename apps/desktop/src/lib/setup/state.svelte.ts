@@ -7,12 +7,15 @@ import {
   type Connection,
   type ConnectionId,
   type CreatedAccounts,
+  type DatabaseSource,
   type Dialect,
   type Environment,
   type FilePurpose,
   type FoundTable,
   type HostKeyFinding,
   type IdentityFinding,
+  type NotAdded,
+  type SameServer,
   type Project,
   type ProjectId,
   type SecretState,
@@ -30,6 +33,7 @@ import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
 import { CheckSession, type CheckKeys } from "./check.svelte";
 import { HiddenColumns } from "./columns.svelte";
+import { DatabasePicker } from "./databases.svelte";
 import { FieldProblems } from "./fields.svelte";
 import { HostKeyPins } from "./pins.svelte";
 import { ProjectEditor } from "./projects.svelte";
@@ -43,6 +47,7 @@ import {
   opensReading,
   portAfterEngineChange,
   routeOf,
+  serverKeyOf,
   toDraft,
   type FormValues,
   type TlsChoice,
@@ -77,6 +82,14 @@ export interface SavedNotice {
   identity: IdentityFinding;
   /** What Mirno created on the server with this save. */
   accounts: CreatedAccounts | null;
+  /** What became of the other databases of the server. */
+  sameServer: SameServer | null;
+}
+
+/** The databases that were picked and added. */
+export interface AddedNotice {
+  connections: Connection[];
+  failed: NotAdded | null;
 }
 
 /** Why the last save or removal did not happen. */
@@ -144,12 +157,16 @@ export class SetupState {
     ...validateValues(this.values, this.limits, {
       projectRequired: !this.editing,
       environmentRequired: this.guided,
+      databaseListed: this.guided,
     }),
     ...validateSecrets(this.values, this.secrets.inputs, this.limits),
   }));
   readonly fields = new FieldProblems(this);
   readonly projectEditor = new ProjectEditor(this);
   readonly columns = new HiddenColumns(this);
+  /** Databases of this server that other connections in Mirno are for. */
+  sameServer = $state.raw<string[]>([]);
+  readonly databases = new DatabasePicker(this);
   readonly wizard = new SetupWizard(this);
 
   saving = $state(false);
@@ -157,6 +174,7 @@ export class SetupState {
   wait = $state<NativeWait>("none");
   failed = $state.raw<FailedStep | null>(null);
   saved = $state.raw<SavedNotice | null>(null);
+  added = $state.raw<AddedNotice | null>(null);
   removed = $state.raw<{ name: string } | null>(null);
 
   closeAsk = $state(false);
@@ -203,6 +221,7 @@ export class SetupState {
     this.secureStorage = response.secureStorage;
     this.projects = response.projects;
     this.secrets.states = response.secrets;
+    this.sameServer = response.sameServer;
     const values = fromDraft(response.draft);
     if (values.connectionId === null && values.projectId === null) {
       const own = response.projects.filter((project) => !project.sampleData);
@@ -267,6 +286,7 @@ export class SetupState {
 
   /** The new connection is saved and nothing was typed since. */
   get finished(): boolean {
+    if (this.guided && this.added) return !this.unsaved;
     return this.saved?.created === true && !this.unsaved;
   }
 
@@ -357,6 +377,7 @@ export class SetupState {
   get createsAccounts(): boolean {
     return (
       this.wantsAccounts &&
+      !this.databases.several &&
       this.values.agentReads !== "never" &&
       this.connectionReport?.agentAccess.kind === "refused" &&
       this.accountWay === "create"
@@ -415,6 +436,11 @@ export class SetupState {
       endpoint: JSON.stringify(endpoint),
     };
   });
+
+  /** The server and the login that a list of databases belongs to. */
+  get serverKey(): string {
+    return serverKeyOf(this.values);
+  }
 
   get formKey(): string {
     return this.#keys.form;
@@ -617,6 +643,7 @@ export class SetupState {
     session.error = null;
     this.failed = null;
     const keys = this.#keys;
+    const { serverKey } = this;
     try {
       const sent = await this.send({
         kind: "checkDraft",
@@ -631,6 +658,7 @@ export class SetupState {
         return;
       }
       session.record(sent.response.report, keys);
+      this.databases.record(sent.response.report, serverKey);
       announcer.say(
         checkSummary(sent.response.report),
         sent.response.report.outcome === "failed" ? "assertive" : "polite",
@@ -665,9 +693,11 @@ export class SetupState {
     }
     this.fields.clear(...SECRET_KINDS);
     if (!this.#validateOrFocus(() => true)) return;
+    if (this.databases.several) return this.#addPicked();
     this.saving = true;
     this.failed = null;
     this.saved = null;
+    this.added = null;
     this.wait = this.#saveWait();
     const wasNew = !this.editing;
     const nameBefore = this.original?.name.trim();
@@ -720,6 +750,7 @@ export class SetupState {
         renamed: connection.name !== nameBefore,
         identity: response.identity,
         accounts: response.accounts,
+        sameServer: response.sameServer,
       };
       // The decision was made for this report and is carried out, or the connection signs in with
       // other accounts now. Another check says what holds from here on.
@@ -729,6 +760,70 @@ export class SetupState {
     } finally {
       this.saving = false;
       this.wait = "none";
+    }
+  }
+
+  /** Adds the picked databases of a new server, with what was typed for all of them. */
+  async #addPicked(): Promise<void> {
+    const sentSecrets = this.secrets.snapshot();
+    const added = await this.#addDatabases({
+      kind: "new",
+      draft: this.draft,
+      secrets: this.secrets.changes(this.values, sentSecrets),
+      keepSecretsForSessionOnly: this.#keepsNothing,
+    });
+    if (!added) return;
+    this.secrets.drop();
+    this.#markSaved(this.values, this.pins.snapshot());
+  }
+
+  /** Why the picked databases cannot be added to this stored connection's server, or null. */
+  get addBlocker(): string | null {
+    const step = this.#stepBlocker();
+    if (step) return step;
+    // They get the login that is stored, not the one being typed.
+    return this.unsaved ? "Save or undo your changes first." : null;
+  }
+
+  /** Adds the picked databases of the server of this stored connection. */
+  async addOthers(): Promise<void> {
+    const { connectionId } = this.values;
+    const { picked } = this.databases;
+    if (connectionId === null || picked.length === 0 || this.addBlocker) return;
+    if (!(await this.#addDatabases({ kind: "existing", connectionId }))) return;
+    this.sameServer = [
+      ...this.sameServer,
+      ...(this.added?.connections.map((connection) => connection.database) ?? []),
+    ];
+    this.databases.clear();
+  }
+
+  async #addDatabases(source: DatabaseSource): Promise<boolean> {
+    this.saving = true;
+    this.failed = null;
+    this.saved = null;
+    this.added = null;
+    try {
+      const sent = await this.send({
+        kind: "addDatabases",
+        source,
+        databases: [...this.databases.picked],
+      });
+      if (!sent.ok) {
+        this.#saveFailed(sent.error);
+        return false;
+      }
+      const { added, failed } = sent.response;
+      this.added = { connections: added, failed };
+      announcer.say(
+        failed
+          ? `Added ${counted(added.length, "database", "databases")}. ${failed.database} could not be added.`
+          : `Added ${counted(added.length, "database", "databases")}.`,
+        failed ? "assertive" : "polite",
+      );
+      return true;
+    } finally {
+      this.saving = false;
     }
   }
 

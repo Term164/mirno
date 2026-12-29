@@ -1,8 +1,10 @@
 <script lang="ts">
+  import type { Connection } from "@mirno/contracts";
   import { Check } from "@lucide/svelte";
-  import { TargetBadge } from "@mirno/views";
+  import { TargetBadge, inert } from "@mirno/views";
   import { DropdownMenu } from "bits-ui";
   import { useApp } from "../context";
+  import { groupByServer } from "../lib/servers";
 
   /** The connections of the project as choices in a menu, each with what it is. */
   interface Props {
@@ -12,10 +14,11 @@
 
   let { chosen, onChoose }: Props = $props();
   const app = useApp();
+  const groups = $derived(groupByServer(app.projectConnections));
 </script>
 
-<DropdownMenu.RadioGroup value={chosen ?? ""} onValueChange={onChoose}>
-  {#each app.projectConnections as connection (connection.id)}
+{#snippet choices(connections: Connection[])}
+  {#each connections as connection (connection.id)}
     <DropdownMenu.RadioItem class="mirno-menu-item" value={connection.id}>
       {#snippet children({ checked })}
         <span class="mirno-menu-check">
@@ -31,5 +34,20 @@
         </span>
       {/snippet}
     </DropdownMenu.RadioItem>
+  {/each}
+{/snippet}
+
+<DropdownMenu.RadioGroup value={chosen ?? ""} onValueChange={onChoose}>
+  {#each groups as group (group.id)}
+    {#if group.server !== null}
+      <DropdownMenu.Group>
+        <DropdownMenu.GroupHeading class="mirno-menu-heading">
+          {inert(group.server)}
+        </DropdownMenu.GroupHeading>
+        {@render choices(group.connections)}
+      </DropdownMenu.Group>
+    {:else}
+      {@render choices(group.connections)}
+    {/if}
   {/each}
 </DropdownMenu.RadioGroup>

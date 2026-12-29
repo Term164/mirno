@@ -1,12 +1,12 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
-  import { Mark, StateNotice } from "@mirno/views";
+  import { Mark, StateNotice, counted } from "@mirno/views";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { announcer } from "../../lib/announce.svelte";
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
-  import { createdAccountsText } from "../../lib/setup/text";
+  import { addedText, createdAccountsText, sameServerText } from "../../lib/setup/text";
   import { SETUP_STEPS, type SetupStep } from "../../lib/setup/wizard.svelte";
   import { asksToClose, goesOn } from "../../lib/shortcuts";
   import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
@@ -207,6 +207,19 @@
         <p class="hint">Close this window with its own close button.</p>
       {/if}
     </main>
+  {:else if setup.finished && setup.added}
+    <main class="center">
+      <StateNotice
+        tone={setup.added.failed ? "review" : "success"}
+        title="Added {counted(setup.added.connections.length, 'database', 'databases')}"
+        body={addedText(setup.added)}
+        live="status"
+        actions={[{ label: "Close", onclick: closeWindow }]}
+      />
+      {#if setup.closeHint}
+        <p class="hint">Close this window with its own close button.</p>
+      {/if}
+    </main>
   {:else if setup.finished && setup.saved}
     <main class="center">
       <StateNotice
@@ -265,6 +278,9 @@
             </p>
             {#if setup.saved.accounts}
               <p class="hint accounts">{createdAccountsText(setup.saved.accounts)}</p>
+            {/if}
+            {#if setup.saved.sameServer}
+              <p class="hint accounts">{sameServerText(setup.saved.sameServer)}</p>
             {/if}
             {#if setup.saved.identity === "willBeLearned" && !setup.saved.created}
               <p class="hint">

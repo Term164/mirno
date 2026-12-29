@@ -27,6 +27,7 @@ Mirno signs in once with your login, creates the accounts, and keeps only their 
 - Mirno stores the passwords in your system's credential store. Without it, or with **Keep for this session only**, it creates no accounts.
 - An existing connection gets its accounts the same way: open **Edit connection**, enter that login, choose **Test connection** and save. The accounts Mirno made before are replaced.
 - On MySQL, Mirno creates no accounts over a connection that you chose to leave unencrypted, because their passwords would cross the network readable. Run the script over a protected connection, for example on the server itself.
+- When you add several databases of a PostgreSQL server at once, Mirno creates no accounts. Create them for each database afterwards, under **Edit connection**.
 - Removing a connection leaves its accounts on the server. Drop them there when nobody uses them.
 - PostgreSQL: tables that the same login creates later are included. MySQL: later tables are included as long as no column is hidden. With hidden columns the rights are given column by column, so create the accounts again after adding tables.
 

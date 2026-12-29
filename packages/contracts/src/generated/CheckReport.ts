@@ -26,6 +26,11 @@ export type CheckReport = {
   agentAccess: AgentAccess;
   accountCreation: AccountCreation;
   /**
+   * The databases of this server that the login can open. `None` when the engine has no such
+   * list or it was not read. A PostgreSQL draft without a database is checked for this alone.
+   */
+  databases: Array<string> | null;
+  /**
    * What a person can hide from agents. `None` when the definitions were not read.
    */
   tables: Array<FoundTable> | null;

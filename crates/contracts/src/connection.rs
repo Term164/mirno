@@ -1,4 +1,4 @@
-use crate::{ConnectionId, ProjectId, ServiceError, contract};
+use crate::{ConnectionId, ProjectId, ServerId, ServiceError, contract};
 
 contract! {
     #[derive(Eq, Copy, Hash)]
@@ -120,6 +120,12 @@ contract! {
 }
 
 contract! {
+    /// The server that several connections were picked from. They share its address and login.
+    #[derive(Eq)]
+    pub struct SharedServer { pub id: ServerId, pub name: String }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct Connection {
         pub id: ConnectionId,
@@ -139,6 +145,10 @@ contract! {
         #[ts(optional)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub snapshot_at: Option<String>,
+        /// Set when the database was picked from a server together with others.
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub server: Option<SharedServer>,
         pub permission: Permission,
         #[serde(default)]
         pub agent_reads: AgentReads,

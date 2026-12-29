@@ -1434,6 +1434,17 @@
             "null"
           ]
         },
+        "server": {
+          "description": "Set when the database was picked from a server together with others.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedServer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "permission": {
           "$ref": "#/$defs/Permission"
         },
@@ -1486,6 +1497,27 @@
         "postgres",
         "mysql"
       ]
+    },
+    "SharedServer": {
+      "description": "The server that several connections were picked from. They share its address and login.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ServerId"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "ServerId": {
+      "description": "A database server that several connections share.",
+      "type": "string"
     },
     "Permission": {
       "description": "What the connection currently allows, shown separately from the environment name.",

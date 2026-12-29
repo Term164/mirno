@@ -27,6 +27,28 @@ fn table<'a>(tables: &'a [CatalogTable], name: &str) -> &'a CatalogTable {
 
 #[tokio::test]
 #[ignore = "needs a server"]
+async fn an_account_is_told_only_the_databases_it_can_open() {
+    let readers = &server().readers;
+    assert!(readers.len() > 1, "the fixtures have several databases");
+    for (own, login) in readers {
+        let mut session = open_as("postgres", None, login, SessionRole::Metadata)
+            .await
+            .expect("connect");
+        let found = session.databases(TIMEOUT).await.expect("a list");
+        let found = found.expect("PostgreSQL lists them");
+        assert!(found.contains(own), "{own}: {found:?}");
+        assert!(found.contains(&"postgres".to_owned()), "{found:?}");
+        assert!(found.is_sorted(), "{found:?}");
+        // The fixtures keep every account out of the databases of the others.
+        let others = readers.keys().filter(|name| *name != own);
+        for name in others.map(String::as_str).chain(["template0", "template1"]) {
+            assert!(!found.iter().any(|f| f == name), "{own} sees {name}");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
 async fn the_fixture_schema_is_described() {
     let login = server()
         .readers

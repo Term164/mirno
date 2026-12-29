@@ -76,7 +76,7 @@ fn new_name(prefix: &str, limits: &Setup) -> String {
 }
 
 /// Whether Mirno made the account of this name.
-fn is_made_here(name: &str, limits: &Setup) -> bool {
+pub(super) fn is_made_here(name: &str, limits: &Setup) -> bool {
     [&limits.script_user, &limits.script_change_user]
         .into_iter()
         .filter_map(|prefix| name.strip_prefix(prefix.as_str())?.strip_prefix('_'))

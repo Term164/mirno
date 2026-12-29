@@ -76,6 +76,13 @@
             "secrets": {
               "$ref": "#/$defs/SecretStates"
             },
+            "sameServer": {
+              "description": "The databases that other connections were picked for from the same server.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "projects": {
               "type": "array",
               "items": {
@@ -94,6 +101,7 @@
             "kind",
             "draft",
             "secrets",
+            "sameServer",
             "projects",
             "limits",
             "secureStorage"
@@ -147,6 +155,17 @@
                   "type": "null"
                 }
               ]
+            },
+            "sameServer": {
+              "description": "`None` when nothing the databases of one server share has changed.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SameServer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -156,6 +175,37 @@
             "secrets",
             "revisionChanged",
             "identity"
+          ]
+        },
+        {
+          "description": "Those before one that failed stay. Those after it were not tried.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "addDatabases"
+            },
+            "added": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Connection"
+              }
+            },
+            "failed": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NotAdded"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "added"
           ]
         },
         {
@@ -772,6 +822,16 @@
         "accountCreation": {
           "$ref": "#/$defs/AccountCreation"
         },
+        "databases": {
+          "description": "The databases of this server that the login can open. `None` when the engine has no such\nlist or it was not read. A PostgreSQL draft without a database is checked for this alone.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "tables": {
           "description": "What a person can hide from agents. `None` when the definitions were not read.",
           "type": [
@@ -1223,6 +1283,17 @@
             "null"
           ]
         },
+        "server": {
+          "description": "Set when the database was picked from a server together with others.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SharedServer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "permission": {
           "$ref": "#/$defs/Permission"
         },
@@ -1264,6 +1335,27 @@
         "postgres",
         "mysql"
       ]
+    },
+    "SharedServer": {
+      "description": "The server that several connections were picked from. They share its address and login.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ServerId"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "ServerId": {
+      "description": "A database server that several connections share.",
+      "type": "string"
     },
     "Permission": {
       "description": "What the connection currently allows, shown separately from the environment name.",
@@ -1561,6 +1653,46 @@
       "additionalProperties": false,
       "required": [
         "reader"
+      ]
+    },
+    "SameServer": {
+      "description": "The other databases of the server, by the names of their connections, after the address or\nthe login of one of them changed.",
+      "type": "object",
+      "properties": {
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "changed",
+        "failed"
+      ]
+    },
+    "NotAdded": {
+      "description": "A picked database that could not be saved.",
+      "type": "object",
+      "properties": {
+        "database": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/ServiceError"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "database",
+        "error"
       ]
     }
   }

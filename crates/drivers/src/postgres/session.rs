@@ -597,6 +597,17 @@ impl Session for PgSession {
         self.operate(job, run::catalog).await
     }
 
+    async fn databases(&mut self, timeout: Duration) -> Result<Option<Vec<String>>, DriverError> {
+        let scope = ReadScope::default();
+        let job = Job {
+            scope: &scope,
+            timeout,
+            sink: None,
+            kind: Kind::Own,
+        };
+        self.operate(job, run::databases).await.map(Some)
+    }
+
     async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError> {
         let scope = ReadScope::default();
         let job = Job {

@@ -268,6 +268,14 @@ How it works is in [Changing data](changes.md).
   Why: Trust in one network says nothing about another. (2026-12-28)
 - A server that is reached unencrypted is named "Unencrypted: host:port" in the review window and in every system dialog that names a server, in every environment. Production may use such a connection.
   Why: Someone on the way can change what is written, and the person who approves a change is the one who has to know. (2026-12-28)
+- A PostgreSQL connection can be added without naming a database. Mirno signs in through `postgres`, lists the databases that the login can open, and the person ticks the ones they want.
+  Why: A server of dumps has dozens of databases, and each one meant typing the address and the password again. (2026-12-29)
+- Each ticked database is a connection of its own, and the server is only a name they are listed under.
+  Why: History, access for agents and the identity that is compared before each query all belong to one database. A connection that moved between databases could run a query on the wrong one. (2026-12-29)
+- A new address or login on one database reaches the others of that server that used the same one before. Those with a login of their own keep it.
+  Why: A changed password would otherwise be typed once for each database. (2026-12-29)
+- Databases that are added together get no accounts made by Mirno and no reading without a question. Both are set for each one afterwards.
+  Why: One yes must not open many databases that the person did not look at one by one. (2026-12-29)
 
 ## What Mirno stores
 

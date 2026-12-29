@@ -251,6 +251,7 @@
       "template1"
     ],
     "postgresReservedPrefix": "pg_",
+    "postgresFirstDatabase": "postgres",
     "scriptUser": "mirno_reader",
     "scriptChangeUser": "mirno_writer",
     "accountSuffixChars": 8,
