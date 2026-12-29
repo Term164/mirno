@@ -33,7 +33,7 @@
     </button>
   {/if}
   <button type="button" class="m-btn" disabled={setup.saving || setup.removing} onclick={onClose}>
-    {setup.saved ? "Close" : "Cancel"}
+    {setup.saved || setup.added ? "Close" : "Cancel"}
   </button>
   <button
     type="button"

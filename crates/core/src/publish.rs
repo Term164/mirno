@@ -33,6 +33,14 @@ impl Service {
             .await;
     }
 
+    /// Asks the window to come forward with this connection.
+    pub(crate) async fn publish_connection_request(&self, rt: &ConnRuntime) {
+        let connection = rt.view();
+        self.hub
+            .broadcast(ServiceEvent::ConnectionRequested { connection })
+            .await;
+    }
+
     pub(crate) async fn publish_grant(&self, grant: &Grant) {
         let grant = grant.clone();
         self.hub.broadcast(ServiceEvent::Grant { grant }).await;

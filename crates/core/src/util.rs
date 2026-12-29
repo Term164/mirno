@@ -16,6 +16,15 @@ impl<T> Guard<T> for Mutex<T> {
     }
 }
 
+/// A number with the word that fits it.
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
 /// A database-derived string as one JSON string, so newlines, quotes and delimiters stay inert.
 pub(crate) fn quote(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned())

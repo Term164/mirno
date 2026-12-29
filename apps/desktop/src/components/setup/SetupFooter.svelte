@@ -27,6 +27,7 @@
   const reload = $derived(setup.reloadOffered);
   const failedTitle = $derived.by(() => {
     if (setup.failed?.step === "removal") return "The connection was not removed";
+    if (setup.failed?.step === "opening") return "The database was not opened";
     if (reload) return "The connection changed";
     return setup.failed?.error.code === "NAME_TAKEN" ? "The name is taken" : "It was not saved";
   });

@@ -39,6 +39,24 @@ async fn a_check_reports_version_identity_and_agent_access() {
 }
 
 #[tokio::test]
+async fn a_check_counts_the_tables_in_words_that_fit_the_number() {
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    for (count, said) in [
+        (0, "Read 0 tables and views."),
+        (1, "Read 1 table or view."),
+        (2, "Read 2 tables and views."),
+    ] {
+        let tables = default_catalog().into_iter().take(count).collect();
+        *db.catalog.lock().unwrap() = tables;
+        let report = check(&h, draft(&p, "A"), password(SENTINEL)).await;
+        let step = |one: &&CheckStep| one.step == CheckStepKind::Catalog;
+        assert_eq!(report.steps.iter().find(step).unwrap().message, said);
+    }
+}
+
+#[tokio::test]
 async fn a_failed_connection_is_told_apart_as_tls_login_or_connect() {
     let h = Harness::new().await;
     add_server(&h, "db.test:5432");

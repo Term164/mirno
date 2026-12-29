@@ -504,6 +504,9 @@ contract! {
         RenameProject { project_id: ProjectId, name: String },
         /// Opens a native file dialog. The window gets the chosen path and nothing else.
         ChooseFile { purpose: FilePurpose },
+        /// Asks the main window to come forward with this connection as the current one of its
+        /// project. Changes nothing itself.
+        ShowConnection { connection_id: ConnectionId },
     }
 }
 
@@ -542,6 +545,7 @@ contract! {
         RenameProject { project: Project },
         /// `None` when the person closed the dialog.
         ChooseFile { path: Option<String> },
+        ShowConnection { connection_id: ConnectionId },
     }
 }
 

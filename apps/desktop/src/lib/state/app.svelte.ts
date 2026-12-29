@@ -416,6 +416,9 @@ export class AppState implements StateHost {
       case "artifactRequested":
         this.#artifactRequested(event.artifact);
         break;
+      case "connectionRequested":
+        void this.#connectionRequested(event.connection);
+        break;
       case "thread":
         this.threads.list.changed(event.thread);
         break;
@@ -454,6 +457,15 @@ export class AppState implements StateHost {
     this.queries.openArtifact(this.workspace, artifact, true);
     this.#window?.showWork();
     announcer.say(`Another program opened ${artifact.title}.`);
+  }
+
+  /** The person chose in the setup window to go on with this connection. It becomes the current one. */
+  async #connectionRequested({ id, projectId }: Connection): Promise<void> {
+    await this.selectProject(projectId);
+    // They may have gone on to another project while this one was loading.
+    if (this.projectId !== projectId) return;
+    this.#window?.showWork();
+    await this.chooseConnection(id);
   }
 
   /** A connection was added, edited or reconnected. A new local one connects like the others do. */

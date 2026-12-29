@@ -320,6 +320,16 @@ pub async fn subscribe(
     Ok(())
 }
 
+/// Whether the main window has to come forward for this.
+fn wants_front(event: &ServiceEvent) -> bool {
+    matches!(
+        event,
+        ServiceEvent::ArtifactRequested { .. }
+            | ServiceEvent::ConnectionRequested { .. }
+            | ServiceEvent::Menu { .. }
+    )
+}
+
 /// Ends when the window goes away (a failed send) or the service stops.
 async fn forward(
     window: Window,
@@ -327,10 +337,7 @@ async fn forward(
     channel: Channel<ServiceEvent>,
 ) {
     while let Some(event) = events.recv().await {
-        let wanted_in_front = matches!(
-            event,
-            ServiceEvent::ArtifactRequested { .. } | ServiceEvent::Menu { .. }
-        );
+        let wanted_in_front = wants_front(&event);
         // Each window has its own events. One of them tells the person.
         let notice = (window.label() == MAIN_WINDOW)
             .then(|| notice_of(&event))
@@ -383,6 +390,38 @@ mod tests {
             include_str!("../capabilities/review.json"),
         ),
     ];
+
+    #[test]
+    fn the_main_window_comes_forward_for_what_the_person_asked_to_see_there() {
+        let available = serde_json::json!({ "kind": "available" });
+        let connection = serde_json::json!({
+            "id": "connection",
+            "projectId": "project",
+            "name": "Shop",
+            "environment": "local",
+            "dialect": "sqlite",
+            "revision": 1,
+            "endpoint": "shop.sqlite",
+            "database": "shop",
+            "permission": "readOnly",
+            "status": { "kind": "disconnected" },
+            "capabilities": {
+                "introspection": available,
+                "cancellation": available,
+                "safeReads": available,
+                "explain": available,
+                "transactionalWrites": available,
+                "recovery": available,
+            },
+        });
+        let event = |kind: &str| -> ServiceEvent {
+            serde_json::from_value(serde_json::json!({ "kind": kind, "connection": connection }))
+                .expect("an event")
+        };
+        assert!(wants_front(&event("connectionRequested")));
+        // A connection that only changed must not take the screen.
+        assert!(!wants_front(&event("connection")));
+    }
 
     #[test]
     fn each_window_may_call_only_its_own_commands() {

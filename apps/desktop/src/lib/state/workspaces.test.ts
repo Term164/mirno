@@ -99,6 +99,25 @@ describe("tabs and projects", () => {
     expect(app.tabs.active?.id).toBe(artifact.id);
   });
 
+  it("goes on with a connection that was asked for in the setup window, in its own project", async () => {
+    const { app, transport } = await open("fresh");
+    const front = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    const other = app.projectConnections.find((c) => c.id !== app.defaultConnection?.id)!;
+    app.handle({ kind: "connectionRequested", connection: other });
+    await until(() => app.defaultConnection?.id === other.id);
+    expect(app.promptConnection?.id).toBe(other.id);
+    // The open tab keeps its own.
+    expect(app.tabs.active?.id).toBe(front.id);
+    expect(front.artifact.target.connectionId).not.toBe(other.id);
+
+    const second = secondProject(app, transport);
+    const added = { ...app.connection("con_other")!, id: "con_added", name: "Added" };
+    transport.service.connections = [...transport.service.connections, added];
+    app.handle({ kind: "connection", connection: added });
+    app.handle({ kind: "connectionRequested", connection: added });
+    await until(() => app.projectId === second.id && app.defaultConnection?.id === "con_added");
+  });
+
   it("does not bring a deleted thread back with a list that was asked for before", async () => {
     const { app, transport } = await open("fresh");
     const thread = (await app.threads.list.create())!;

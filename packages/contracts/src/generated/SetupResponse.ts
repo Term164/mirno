@@ -56,4 +56,5 @@ export type SetupResponse =
   | { kind: "removeConnection"; connectionId: ConnectionId }
   | { kind: "createProject"; project: Project }
   | { kind: "renameProject"; project: Project }
-  | { kind: "chooseFile"; path: string | null };
+  | { kind: "chooseFile"; path: string | null }
+  | { kind: "showConnection"; connectionId: ConnectionId };

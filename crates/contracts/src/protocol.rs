@@ -268,6 +268,9 @@ contract! {
         Artifact { artifact: Artifact },
         /// A paired program asked to see this tab in Mirno. The window comes forward with it.
         ArtifactRequested { artifact: Artifact },
+        /// The person asked in the setup window to go on with this connection. The window comes
+        /// forward with it.
+        ConnectionRequested { connection: Connection },
         Thread { thread: ThreadSummary },
         Grant { grant: Grant },
         /// A program was paired, or connected or left.

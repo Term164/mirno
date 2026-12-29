@@ -1,12 +1,12 @@
 //! Table definitions, reduced to what the grants of the caller show.
 
-use super::{Done, plural};
+use super::Done;
 use crate::{
     Service,
     access::Authorization,
     rows::points_at,
     runtime::ConnRuntime,
-    util::{quote, same_ignoring_case, untrusted},
+    util::{plural, quote, same_ignoring_case, untrusted},
 };
 use mirno_contracts::{
     Actor, Catalog, CatalogTable, ConnectionId, ErrorCode, GrantAction, RelationKind, ServiceError,

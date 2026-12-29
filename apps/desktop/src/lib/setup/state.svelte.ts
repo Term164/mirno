@@ -96,7 +96,7 @@ export interface AddedNotice {
 
 /** Why the last save or removal did not happen. */
 export interface FailedStep {
-  step: "save" | "removal";
+  step: "save" | "removal" | "opening";
   error: ServiceError;
 }
 
@@ -173,6 +173,7 @@ export class SetupState {
 
   saving = $state(false);
   removing = $state(false);
+  opening = $state(false);
   wait = $state<NativeWait>("none");
   failed = $state.raw<FailedStep | null>(null);
   saved = $state.raw<SavedNotice | null>(null);
@@ -290,6 +291,12 @@ export class SetupState {
   get finished(): boolean {
     if (this.guided && this.added) return !this.unsaved;
     return this.saved?.created === true && !this.unsaved;
+  }
+
+  /** What was added last and can be opened now: the first one of several. */
+  get toOpen(): Connection | null {
+    if (this.added) return this.added.connections[0] ?? null;
+    return this.saved?.created ? this.saved.connection : null;
   }
 
   get userProjects(): Project[] {
@@ -877,6 +884,22 @@ export class SetupState {
     } finally {
       this.removing = false;
       this.wait = "none";
+    }
+  }
+
+  /** Lets the main window go on with a connection. Returns whether it was asked to. */
+  async open({ id }: Connection): Promise<boolean> {
+    if (this.opening) return false;
+    this.opening = true;
+    this.failed = null;
+    try {
+      const sent = await this.send({ kind: "showConnection", connectionId: id });
+      if (sent.ok) return true;
+      this.failed = { step: "opening", error: sent.error };
+      announcer.say(sent.error.message, "assertive");
+      return false;
+    } finally {
+      this.opening = false;
     }
   }
 

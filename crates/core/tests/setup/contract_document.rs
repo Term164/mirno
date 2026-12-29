@@ -226,6 +226,17 @@ async fn the_contract_document_shows_what_the_service_really_answers() {
     exchange(
         &h,
         &mut x,
+        "showConnection",
+        "The main window comes forward, and this connection becomes the current one of its project.",
+        SetupRequest::ShowConnection {
+            connection_id: connection.id.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    exchange(
+        &h,
+        &mut x,
         "removeConnection",
         "Needs a native confirmation, which the window cannot give.",
         SetupRequest::RemoveConnection {

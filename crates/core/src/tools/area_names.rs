@@ -1,11 +1,11 @@
 //! Names an agent suggests for areas of the map. They only stand in its message. A person takes
 //! them over, or does not.
 
-use super::{Done, plural};
+use super::Done;
 use crate::{
     Service,
     state::TurnCtx,
-    util::{invalid, is_unsafe_char},
+    util::{invalid, is_unsafe_char, plural},
 };
 use mirno_contracts::{
     Actor, AreaName, CatalogTable, ConnectionId, ErrorCode, MessagePart, ServiceError, TableRef,

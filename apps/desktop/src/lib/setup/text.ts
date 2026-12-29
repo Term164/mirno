@@ -2,6 +2,7 @@ import {
   defaults,
   unknownKind,
   type CheckReport,
+  type Connection,
   type CreatedAccounts,
   type CheckStepKind,
   type Dialect,
@@ -70,6 +71,11 @@ export function addedText({ connections, failed }: AddedNotice): string {
   const names = namesText(connections.map(({ name }) => name));
   if (!failed) return names;
   return `${names}. ${failed.database} could not be added. ${failed.error.message} Add the rest with Edit connection.`;
+}
+
+/** What the button says that goes on with a connection in the main window. */
+export function openLabel({ name }: Connection): string {
+  return `Open ${inert(name)}`;
 }
 
 /** What became of the other databases of the server after a save. */

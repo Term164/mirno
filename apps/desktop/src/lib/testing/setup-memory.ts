@@ -38,6 +38,8 @@ export interface MemorySetupOptions {
   /** The answer to every check that could not run at all. */
   checkError?: ServiceError;
   loadError?: ServiceError;
+  /** The answer to every wish to go on with a connection in the main window. */
+  showError?: ServiceError;
   /**
    * Secrets the service would refuse to keep for the values in the form, as it does when the host
    * or user changed. A check or save that keeps one is answered with the refusal.
@@ -286,6 +288,9 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
         if (options.confirmMs) await sleep(options.confirmMs);
         if (options.removeError) return fail(options.removeError);
         return ok({ kind: "removeConnection", connectionId: request.connectionId });
+      case "showConnection":
+        if (options.showError) return fail(options.showError);
+        return ok({ kind: "showConnection", connectionId: request.connectionId });
       case "createProject": {
         if (projects.some((p) => p.name === request.name)) {
           return fail({ code: "NAME_TAKEN", message: "A project with this name exists." });

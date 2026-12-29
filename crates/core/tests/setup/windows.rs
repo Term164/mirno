@@ -78,3 +78,37 @@ async fn an_incompatible_protocol_is_refused_before_anything_is_read() {
     };
     assert_eq!(error.code, ErrorCode::UnsupportedProtocol);
 }
+
+#[tokio::test]
+async fn a_connection_can_be_shown_in_the_main_window_and_nothing_else_changes() {
+    let mut h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (first, ..) = save(&h, draft(&p, "First"), password(SENTINEL))
+        .await
+        .unwrap();
+    let (second, ..) = save(&h, draft(&p, "Second"), password(SENTINEL))
+        .await
+        .unwrap();
+    while h.rx.try_recv().is_ok() {}
+    let show = |connection_id: ConnectionId| SetupRequest::ShowConnection { connection_id };
+    call(&h, show(second.id.clone())).await.unwrap();
+    let mut asked = Vec::new();
+    while let Ok(event) = h.rx.try_recv() {
+        match event {
+            ServiceEvent::ConnectionRequested { connection } => asked.push(connection.id),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(asked, [second.id]);
+    // Which one is current stays a choice that only the main window makes.
+    let Response::Bootstrap { projects, .. } = h.req(Request::Bootstrap).await.unwrap() else {
+        panic!()
+    };
+    let mine = projects.iter().find(|one| one.id == p).unwrap();
+    assert_eq!(mine.default_connection_id, Some(first.id));
+
+    let error = call(&h, show("con_unknown".into())).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert!(h.rx.try_recv().is_err());
+}

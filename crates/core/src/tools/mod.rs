@@ -8,7 +8,12 @@ mod relationships;
 mod schema;
 mod views;
 
-use crate::{Service, runtime::ConnRuntime, state::TurnCtx, util::not_found};
+use crate::{
+    Service,
+    runtime::ConnRuntime,
+    state::TurnCtx,
+    util::{not_found, plural},
+};
 use async_trait::async_trait;
 use mirno_agents::ToolHost;
 use mirno_contracts::{
@@ -89,14 +94,6 @@ fn failed_activity(verb: &str, error: &ServiceError) -> (ToolState, String) {
             format!("Stopped before it could {verb}"),
         ),
         _ => (ToolState::Failed, format!("Could not {verb}")),
-    }
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
     }
 }
 

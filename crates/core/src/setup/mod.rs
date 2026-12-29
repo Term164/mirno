@@ -197,6 +197,11 @@ impl Service {
                 };
                 Ok(SetupResponse::ChooseFile { path })
             }
+            SetupRequest::ShowConnection { connection_id } => {
+                let rt = self.runtime(&connection_id)?;
+                self.publish_connection_request(&rt).await;
+                Ok(SetupResponse::ShowConnection { connection_id })
+            }
         }
     }
 
