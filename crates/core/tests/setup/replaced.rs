@@ -199,6 +199,63 @@ async fn access_ends_with_the_copy_it_was_given_for() {
     again.await.unwrap().unwrap();
 }
 
+/// An agent asked for access, then a person's own query found a new copy.
+async fn asked_for_the_old_copy(on_screen: bool) {
+    let mut dump = dump(|_| {}).await;
+    let request = Request::CreateThread {
+        project_id: dump.project.clone(),
+        title: None,
+    };
+    let Response::CreateThread { thread } = dump.h.req(request).await.unwrap() else {
+        panic!()
+    };
+    let host = dump.h.service.tool_host(dump.h.agent_actor(&thread.id));
+    let call = || run_call(dump.connection.id.as_str(), "select id from accounts");
+    let waiting = spawn_call(&host, call());
+    let asked = next_access_request(&mut dump.h.rx).await;
+    let confirm = Arc::clone(&dump.h.confirm);
+    confirm.gated.store(on_screen, Ordering::SeqCst);
+    let answered = {
+        let answer = resolve(&dump.h, &asked, true);
+        let replace = async {
+            if on_screen {
+                confirm.entered.notified().await;
+            }
+            becomes(&dump.db, SECOND);
+            assert_eq!(dump.query().await, None);
+            assert!(dump.now().await.replaced_at.is_some());
+            confirm.release.notify_one();
+        };
+        if on_screen {
+            tokio::join!(answer, replace).0
+        } else {
+            replace.await;
+            answer.await
+        }
+    };
+    assert!(answered.is_err());
+    assert!(waiting.await.unwrap().is_err());
+    confirm.gated.store(false, Ordering::SeqCst);
+
+    // The yes was for the old copy, so the next read asks again.
+    let before = dump.db.executed().len();
+    let again = spawn_call(&host, call());
+    let asked = next_access_request(&mut dump.h.rx).await;
+    assert_eq!(dump.db.executed().len(), before);
+    resolve(&dump.h, &asked, true).await.unwrap();
+    again.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_question_about_the_old_copy_ends_with_it() {
+    asked_for_the_old_copy(false).await;
+}
+
+#[tokio::test]
+async fn a_yes_in_a_dialog_about_the_old_copy_gives_no_access_to_the_new_one() {
+    asked_for_the_old_copy(true).await;
+}
+
 #[tokio::test]
 async fn an_agent_that_never_asks_does_not_read_a_copy_its_statement_was_not_checked_on() {
     let dump = dump(|d| {

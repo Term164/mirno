@@ -9,7 +9,8 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use mirno_contracts::{
-    AccessRequest, Actor, ErrorCode, Grant, GrantAction, GrantId, ServiceError, TableRef,
+    AccessRequest, Actor, ErrorCode, Grant, GrantAction, GrantId, NextAction, ServiceError,
+    TableRef,
 };
 use std::{slice, sync::Arc, time::Duration};
 
@@ -301,10 +302,13 @@ impl Service {
         Duration::from_secs(u64::try_from(seconds).unwrap_or(0))
     }
 
+    /// `known` is the database the access was asked for. Access to one that was replaced since
+    /// then is not stored, because it would count for the new one.
     pub(super) async fn create_grant(
         &self,
         request: &AccessRequest,
         rt: &ConnRuntime,
+        known: Option<String>,
         denied_columns: Vec<String>,
         allowed_by: AllowedBy,
     ) -> Result<Grant, ServiceError> {
@@ -325,7 +329,20 @@ impl Service {
         };
         self.grant_deadlines.start(&grant.id, lasts);
         let stored = grant.clone();
-        self.db(move |db| db.insert_grant(&stored)).await?;
+        let stored = self
+            .db(move |db| db.insert_grant(&stored, known.as_deref()))
+            .await?;
+        if !stored {
+            self.grant_deadlines.end(&grant.id);
+            return Err(ServiceError::new(
+                ErrorCode::TargetChanged,
+                format!(
+                    "{} changed after access was asked for. Nothing was granted. Try again.",
+                    rt.name()
+                ),
+            )
+            .with_action(NextAction::Retry));
+        }
         self.record(Audit {
             kind: AuditKind::Grant,
             actor: &request.actor,

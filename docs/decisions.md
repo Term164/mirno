@@ -280,6 +280,8 @@ How it works is in [Changing data](changes.md).
   Why: A dump that is made anew each day gets another OID, so Mirno stopped every day. On MySQL the name already decides, so this makes the two alike where a person wants it. (2026-12-29)
 - With a new copy the access that a person gave when asked ends, in the same step that makes the copy the known one. The table definitions are read again and the results of the older one say so. The revision stays, so open tabs go on.
   Why: Access was given for what the person knew. The tabs still mean the same database to them, and copying each one every morning would teach people to click without reading. (2026-12-29)
+- A question about access that is open when a new copy is found ends. Access is stored only while the connection still reaches the database that was known when it was asked for, in one step.
+  Why: The yes would come after the access to the old copy had ended, and count for the new one. (2026-12-29)
 - What a person has seen of a server's databases adds up over all its logins, and names that Mirno refuses are never counted as new.
   Why: A login that sees fewer databases made the others look new again, and a name like `pg_archive` stayed news for good because nobody can find it in the list. (2026-12-29)
 - Mirno keeps no idle session on such a connection.

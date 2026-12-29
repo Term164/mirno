@@ -263,6 +263,23 @@ fn a_bad_record_does_not_keep_a_person_from_the_rest() {
                 default_connection_id: None,
                 sample_data: false,
             })?;
+            db.upsert_connection(&ConnectionRecord {
+                id: target.connection_id.clone(),
+                project_id: target.project_id.clone(),
+                name: "Local".into(),
+                environment: Environment::Local,
+                dialect: Dialect::Sqlite,
+                revision: 0,
+                policy_version: 1,
+                identity_fingerprint: None,
+                config_fingerprint: "sqlite".into(),
+                endpoint_label: "a.db".into(),
+                database: target.database.clone(),
+                schema: None,
+                snapshot_at: None,
+                restricted_columns: vec![],
+                agent_reads: AgentReads::Ask,
+            })?;
             let thread = ThreadSummary {
                 id: "thr_a".into(),
                 project_id: target.project_id.clone(),
@@ -272,7 +289,7 @@ fn a_bad_record_does_not_keep_a_person_from_the_rest() {
             };
             db.insert_thread(&thread, &thread.updated_at)?;
             for id in ["bad", "good"] {
-                db.insert_grant(&grant(id))?;
+                assert!(db.insert_grant(&grant(id), None)?);
                 db.insert_message(&message(id))?;
                 db.insert_saved_query(&query(id))?;
             }

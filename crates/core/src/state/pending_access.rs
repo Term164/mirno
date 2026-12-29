@@ -1,5 +1,5 @@
 use crate::util::{Guard, not_found};
-use mirno_contracts::{AccessRequest, AccessRequestId, ErrorCode, ServiceError};
+use mirno_contracts::{AccessRequest, AccessRequestId, ConnectionId, ErrorCode, ServiceError};
 use std::{collections::HashMap, sync::Mutex};
 use tokio::sync::oneshot;
 
@@ -13,6 +13,8 @@ pub(crate) enum AccessAnswer {
 
 struct Entry {
     request: AccessRequest,
+    /// The database that was known when it was asked for.
+    known: Option<String>,
     answer: oneshot::Sender<AccessAnswer>,
     /// The trusted confirmation is on screen.
     prompting: bool,
@@ -23,6 +25,7 @@ struct Entry {
 pub(crate) struct Prompt<'a> {
     table: &'a PendingAccess,
     pub request: AccessRequest,
+    pub known: Option<String>,
 }
 
 impl Prompt<'_> {
@@ -45,12 +48,17 @@ pub(crate) struct PendingAccess {
 }
 
 impl PendingAccess {
-    pub(crate) fn open(&self, request: AccessRequest) -> oneshot::Receiver<AccessAnswer> {
+    pub(crate) fn open(
+        &self,
+        request: AccessRequest,
+        known: Option<String>,
+    ) -> oneshot::Receiver<AccessAnswer> {
         let (answer, waiting) = oneshot::channel();
         self.map.guard().insert(
             request.id.clone(),
             Entry {
                 request,
+                known,
                 answer,
                 prompting: false,
             },
@@ -92,6 +100,7 @@ impl PendingAccess {
                 Ok(Prompt {
                     table: self,
                     request: entry.request.clone(),
+                    known: entry.known.clone(),
                 })
             }
         }
@@ -125,7 +134,24 @@ impl PendingAccess {
     }
 
     pub(crate) fn deny_all(&self, reason: &str) {
-        let open: Vec<_> = self.map.guard().keys().cloned().collect();
+        self.deny_where(reason, |_| true);
+    }
+
+    /// Denies what is asked about one connection.
+    pub(crate) fn deny_on(&self, connection: &ConnectionId, reason: &str) {
+        self.deny_where(reason, |request| {
+            request.target.connection_id == *connection
+        });
+    }
+
+    fn deny_where(&self, reason: &str, ends: impl Fn(&AccessRequest) -> bool) {
+        let open: Vec<_> = self
+            .map
+            .guard()
+            .values()
+            .filter(|entry| ends(&entry.request))
+            .map(|entry| entry.request.id.clone())
+            .collect();
         for id in open {
             self.deny(&id, reason);
         }
