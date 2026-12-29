@@ -232,6 +232,11 @@ pub trait Session: Send {
         sink: mpsc::Sender<DriverEvent>,
     ) -> Result<QueryStats, DriverError>;
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError>;
+    /// Names the databases of the server that this account can open. `None` for an engine that
+    /// Mirno does not list them for.
+    async fn databases(&mut self, _timeout: Duration) -> Result<Option<Vec<String>>, DriverError> {
+        Ok(None)
+    }
     /// Lists what the database defines besides tables and views.
     async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError>;
     /// The code of a view, a routine or a trigger as the engine gives it. `None` when it gives none

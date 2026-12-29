@@ -82,6 +82,7 @@ impl Service {
             accept_database: None,
             keep_secrets_for_session_only: false,
             create_accounts: false,
+            server: None,
         };
         match self.save_draft_in(&serial, request_id, save).await {
             Ok(saved) => Ok(saved.rt.view()),

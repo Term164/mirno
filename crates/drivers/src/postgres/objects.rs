@@ -142,6 +142,19 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<DatabaseObjects, Failed
     })
 }
 
+/// The databases this account may open, without the templates new ones are copied from.
+const DATABASES: &str = "SELECT d.datname::text FROM pg_catalog.pg_database d
+         WHERE d.datallowconn AND NOT d.datistemplate
+           AND pg_catalog.has_database_privilege(d.oid, 'CONNECT')
+         ORDER BY d.datname
+         LIMIT $1";
+
+pub(super) async fn databases(tx: &Transaction<'_>) -> Result<Vec<String>, Failed> {
+    let limit = i64::try_from(limits::MAX_DATABASES).unwrap_or(i64::MAX);
+    let rows = tx.query(DATABASES, &[&limit]).await?;
+    rows.iter().map(|row| get(row, 0)).collect()
+}
+
 /// The code of one object as the server writes it. `None` when it is gone or has none: an
 /// aggregate is put together from other functions.
 pub(super) async fn definition(

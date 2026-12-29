@@ -550,6 +550,14 @@ pub(super) async fn catalog(
     env.sup.run(catalog::load(&tx)).await
 }
 
+pub(super) async fn databases(
+    env: &Env<'_>,
+    client: &mut Client,
+) -> Result<Vec<String>, DriverError> {
+    let tx = env.open(client, Reads::Snapshot).await?;
+    env.sup.run(objects::databases(&tx)).await
+}
+
 pub(super) async fn objects(
     env: &Env<'_>,
     client: &mut Client,

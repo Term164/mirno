@@ -5,7 +5,9 @@ import type { ConnectionDraft } from "./ConnectionDraft";
 import type { ConnectionId } from "./ConnectionId";
 import type { CreatedAccounts } from "./CreatedAccounts";
 import type { IdentityFinding } from "./IdentityFinding";
+import type { NotAdded } from "./NotAdded";
 import type { Project } from "./Project";
+import type { SameServer } from "./SameServer";
 import type { SecretStates } from "./SecretStates";
 import type { SecureStorage } from "./SecureStorage";
 import type { SetupLimits } from "./SetupLimits";
@@ -18,6 +20,10 @@ export type SetupResponse =
       kind: "loadDraft";
       draft: ConnectionDraft;
       secrets: SecretStates;
+      /**
+       * The databases that other connections were picked for from the same server.
+       */
+      sameServer: Array<string>;
       projects: Array<Project>;
       limits: SetupLimits;
       secureStorage: SecureStorage;
@@ -41,7 +47,12 @@ export type SetupResponse =
        * `None` when none were asked for.
        */
       accounts: CreatedAccounts | null;
+      /**
+       * `None` when nothing the databases of one server share has changed.
+       */
+      sameServer: SameServer | null;
     }
+  | { kind: "addDatabases"; added: Array<Connection>; failed: NotAdded | null }
   | { kind: "removeConnection"; connectionId: ConnectionId }
   | { kind: "createProject"; project: Project }
   | { kind: "renameProject"; project: Project }

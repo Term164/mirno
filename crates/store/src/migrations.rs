@@ -203,6 +203,10 @@ CREATE TABLE area_names (
     json TEXT NOT NULL
 );
 "#,
+    // The server that several connections were picked from.
+    r#"
+ALTER TABLE user_connections ADD COLUMN server_json TEXT;
+"#,
 ];
 
 /// The newest schema this build understands.

@@ -407,6 +407,9 @@ contract! {
         pub identity_token: Option<String>,
         pub agent_access: AgentAccess,
         pub account_creation: AccountCreation,
+        /// The databases of this server that the login can open. `None` when the engine has no such
+        /// list or it was not read. A PostgreSQL draft without a database is checked for this alone.
+        pub databases: Option<Vec<String>>,
         /// What a person can hide from agents. `None` when the definitions were not read.
         pub tables: Option<Vec<FoundTable>>,
         /// Creates an account that can only read.
@@ -414,6 +417,37 @@ contract! {
         /// Creates an account for changes.
         pub change_script: AccessScript,
     }
+}
+
+contract! {
+    /// Where the address and the login of picked databases come from.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum DatabaseSource {
+        /// A server typed in the setup window. The draft's name is the name of the server, and its
+        /// own database is ignored.
+        New {
+            draft: ConnectionDraft,
+            secrets: DraftSecrets,
+            keep_secrets_for_session_only: bool,
+        },
+        /// The server and login of a stored connection. What agents may do there and the hidden
+        /// columns are taken over too, except reading without asking.
+        Existing { connection_id: ConnectionId },
+    }
+}
+
+contract! {
+    /// A picked database that could not be saved.
+    #[derive(Eq)]
+    pub struct NotAdded { pub database: String, pub error: ServiceError }
+}
+
+contract! {
+    /// The other databases of the server, by the names of their connections, after the address or
+    /// the login of one of them changed.
+    #[derive(Eq, Default)]
+    pub struct SameServer { pub changed: Vec<String>, pub failed: Vec<String> }
 }
 
 contract! {
@@ -445,6 +479,9 @@ contract! {
             #[serde(default)]
             create_accounts: bool,
         },
+        /// Adds one connection for each picked PostgreSQL database, grouped under their server. Asks
+        /// nothing outside the window, so it lets no agent read without asking and makes no accounts.
+        AddDatabases { source: DatabaseSource, databases: Vec<String> },
         /// Asks for a native confirmation, then removes the connection. Threads and artifacts
         /// stay readable as history, but nothing can run on them.
         RemoveConnection { connection_id: ConnectionId },
@@ -462,6 +499,8 @@ contract! {
         LoadDraft {
             draft: ConnectionDraft,
             secrets: SecretStates,
+            /// The databases that other connections were picked for from the same server.
+            same_server: Vec<String>,
             projects: Vec<Project>,
             limits: SetupLimits,
             secure_storage: SecureStorage,
@@ -478,7 +517,11 @@ contract! {
             identity: IdentityFinding,
             /// `None` when none were asked for.
             accounts: Option<CreatedAccounts>,
+            /// `None` when nothing the databases of one server share has changed.
+            same_server: Option<SameServer>,
         },
+        /// Those before one that failed stay. Those after it were not tried.
+        AddDatabases { added: Vec<Connection>, failed: Option<NotAdded> },
         RemoveConnection { connection_id: ConnectionId },
         CreateProject { project: Project },
         RenameProject { project: Project },

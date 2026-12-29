@@ -4,7 +4,7 @@ use super::{Db, json, label, unjson, unlabel};
 use crate::{
     ConnectionRecord, ConnectionUpsert, EachSecret, SecretHome, StoreError, UserConnectionRecord,
 };
-use mirno_contracts::{ConnectionId, ProjectId};
+use mirno_contracts::{ConnectionId, ProjectId, SharedServer};
 use rusqlite::{OptionalExtension, Row, named_params, params};
 use std::sync::LazyLock;
 
@@ -117,11 +117,11 @@ impl Db<'_> {
     /// `connections` row must exist.
     pub fn put_user_connection(&self, record: &UserConnectionRecord) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO user_connections (id, endpoint_json, epoch, password_home, change_password_home, passphrase_home)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO user_connections (id, endpoint_json, epoch, password_home, change_password_home, passphrase_home, server_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(id) DO UPDATE SET endpoint_json = excluded.endpoint_json, epoch = excluded.epoch,
                 password_home = excluded.password_home, change_password_home = excluded.change_password_home,
-                passphrase_home = excluded.passphrase_home",
+                passphrase_home = excluded.passphrase_home, server_json = excluded.server_json",
             params![
                 record.id.as_str(),
                 json(&record.endpoint)?,
@@ -129,9 +129,27 @@ impl Db<'_> {
                 home_label(record.homes.password),
                 home_label(record.homes.change_password),
                 home_label(record.homes.ssh_passphrase),
+                record.server.as_ref().map(json).transpose()?,
             ],
         )?;
         Ok(())
+    }
+
+    /// Puts a connection people added under a server, without touching anything else about it.
+    pub fn set_shared_server(
+        &self,
+        id: &ConnectionId,
+        server: &SharedServer,
+    ) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE user_connections SET server_json = ?2 WHERE id = ?1",
+            params![id.as_str(), json(server)?],
+        )?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(StoreError::NotFound)
+        }
     }
 
     pub fn get_user_connection(
@@ -276,7 +294,7 @@ fn home_from(text: &str) -> Result<SecretHome, StoreError> {
 }
 
 const USER_SELECT: &str = "SELECT user_connections.id AS id, endpoint_json, epoch, password_home,
-    change_password_home, passphrase_home FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
+    change_password_home, passphrase_home, server_json FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
 
 fn user_connection(r: &Row<'_>) -> Result<UserConnectionRecord, StoreError> {
     Ok(UserConnectionRecord {
@@ -288,5 +306,9 @@ fn user_connection(r: &Row<'_>) -> Result<UserConnectionRecord, StoreError> {
             change_password: home_from(&r.get::<_, String>("change_password_home")?)?,
             ssh_passphrase: home_from(&r.get::<_, String>("passphrase_home")?)?,
         },
+        server: r
+            .get::<_, Option<String>>("server_json")?
+            .map(|text| unjson(&text))
+            .transpose()?,
     })
 }

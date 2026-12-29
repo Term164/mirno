@@ -148,6 +148,7 @@ Outcome:
       "changePassword": "notSet",
       "sshPassphrase": "notSet"
     },
+    "sameServer": [],
     "projects": [
       {
         "id": "prj_other",
@@ -357,6 +358,7 @@ Outcome:
         "kind": "impossible",
         "reason": "This login cannot create accounts on the server."
       },
+      "databases": null,
       "tables": [
         {
           "name": "accounts",
@@ -524,6 +526,7 @@ Outcome:
       "accountCreation": {
         "kind": "notChecked"
       },
+      "databases": null,
       "tables": null,
       "accessScript": {
         "kind": "unavailable",
@@ -633,6 +636,7 @@ Outcome:
       "accountCreation": {
         "kind": "notChecked"
       },
+      "databases": null,
       "tables": null,
       "accessScript": {
         "kind": "unavailable",
@@ -764,7 +768,8 @@ Outcome:
     },
     "revisionChanged": false,
     "identity": "willBeLearned",
-    "accounts": null
+    "accounts": null,
+    "sameServer": null
   }
 }
 ```
@@ -829,6 +834,7 @@ Outcome:
       "changePassword": "notSet",
       "sshPassphrase": "notSet"
     },
+    "sameServer": [],
     "projects": [
       {
         "id": "prj_other",
@@ -964,6 +970,129 @@ Outcome:
   "response": {
     "kind": "removeConnection",
     "connectionId": "con_example"
+  }
+}
+```
+
+### addDatabases
+
+One connection for each picked database. `server` groups them. `failed` names one that could not be saved after others were.
+
+Request:
+
+<!-- request: addDatabases -->
+
+```json
+{
+  "kind": "addDatabases",
+  "source": {
+    "kind": "new",
+    "draft": {
+      "connectionId": null,
+      "projectId": "prj_example",
+      "baseRevision": null,
+      "name": "Dumps",
+      "environment": "production",
+      "endpoint": {
+        "kind": "postgres",
+        "server": {
+          "host": "db.test",
+          "port": 5432,
+          "database": "app",
+          "schema": null,
+          "user": "reader",
+          "changeUser": null,
+          "tls": {
+            "kind": "verify",
+            "caFile": null
+          },
+          "ssh": null
+        }
+      },
+      "agentReads": "ask",
+      "restrictedColumns": [
+        {
+          "table": "accounts",
+          "column": "recovery_code"
+        }
+      ]
+    },
+    "secrets": {
+      "password": {
+        "kind": "set",
+        "value": "a-password-typed-in-the-window"
+      },
+      "changePassword": {
+        "kind": "keep"
+      },
+      "sshPassphrase": {
+        "kind": "keep"
+      }
+    },
+    "keepSecretsForSessionOnly": false
+  },
+  "databases": ["crm_dump"]
+}
+```
+
+Outcome:
+
+<!-- outcome: addDatabases -->
+
+```json
+{
+  "kind": "ok",
+  "response": {
+    "kind": "addDatabases",
+    "added": [
+      {
+        "id": "con_picked",
+        "projectId": "prj_example",
+        "name": "crm_dump",
+        "environment": "production",
+        "dialect": "postgres",
+        "revision": 1,
+        "endpoint": "db.test:5432",
+        "database": "crm_dump",
+        "server": {
+          "id": "srv_example",
+          "name": "Dumps"
+        },
+        "permission": "readOnly",
+        "agentReads": "ask",
+        "userDefined": true,
+        "status": {
+          "kind": "disconnected"
+        },
+        "capabilities": {
+          "introspection": {
+            "kind": "disabled",
+            "reason": "Connect to the database first."
+          },
+          "cancellation": {
+            "kind": "disabled",
+            "reason": "Connect to the database first."
+          },
+          "safeReads": {
+            "kind": "disabled",
+            "reason": "Connect to the database first."
+          },
+          "explain": {
+            "kind": "disabled",
+            "reason": "Connect to the database first."
+          },
+          "transactionalWrites": {
+            "kind": "disabled",
+            "reason": "Connect to the database first."
+          },
+          "recovery": {
+            "kind": "disabled",
+            "reason": "Connect to the database first."
+          }
+        }
+      }
+    ],
+    "failed": null
   }
 }
 ```

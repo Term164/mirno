@@ -1,6 +1,7 @@
 use crate::EachSecret;
 use mirno_contracts::{
     Actor, AgentReads, ClientId, ConnectionId, Dialect, DraftEndpoint, Environment, ProjectId,
+    SharedServer,
 };
 
 /// Everything known about a connection except its credentials.
@@ -78,4 +79,6 @@ pub struct UserConnectionRecord {
     /// configuration fingerprint, so any move starts a new revision.
     pub epoch: u32,
     pub homes: EachSecret<SecretHome>,
+    /// The server it was picked from together with others.
+    pub server: Option<SharedServer>,
 }

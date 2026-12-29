@@ -89,7 +89,8 @@ describe("drafts", () => {
     expect(named({ engine: "sqlite", sqlitePath: "C:\\data\\shop.db" })).toBe("shop");
     expect(named({ database: " billing " })).toBe("billing");
     expect(named({ database: "x".repeat(30) })).toBe("x".repeat(20));
-    expect(named({ database: "" })).toBe("");
+    // One that is not chosen yet is named after its server.
+    expect(named({ database: "" })).toBe("db.example.test");
   });
 });
 

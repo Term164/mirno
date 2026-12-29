@@ -40,6 +40,7 @@ struct Progress {
     identity_token: Option<String>,
     agent_access: AgentAccess,
     account_creation: AccountCreation,
+    databases: Option<Vec<String>>,
     catalog: Option<Vec<CatalogTable>>,
     outcome: CheckOutcome,
 }
@@ -55,6 +56,7 @@ impl Progress {
             identity_token: None,
             agent_access: AgentAccess::NotChecked,
             account_creation: AccountCreation::NotChecked,
+            databases: None,
             catalog: None,
             outcome: CheckOutcome::Failed,
         }
@@ -129,6 +131,20 @@ fn saved_host_key(existing: Option<&ConnRuntime>, host: &str, port: u16) -> Opti
         .flatten()
 }
 
+/// Whether the draft names no PostgreSQL database, so the check is there to list them. It then gets
+/// one to sign in to. A schema belongs to a database that is not chosen yet.
+fn lists_databases(draft: &mut ConnectionDraft, first: &str) -> bool {
+    let DraftEndpoint::Postgres { server } = &mut draft.endpoint else {
+        return false;
+    };
+    if !server.database.trim().is_empty() {
+        return false;
+    }
+    first.clone_into(&mut server.database);
+    server.schema = None;
+    true
+}
+
 impl Service {
     pub(crate) fn permit_endpoint(&self, valid: &ValidDraft) -> Result<(), ServiceError> {
         let endpoint = to_endpoint(&valid.endpoint);
@@ -164,6 +180,8 @@ impl Service {
         secrets: DraftSecrets,
     ) -> Result<CheckReport, ServiceError> {
         let limits = &self.setup.limits;
+        let mut draft = draft;
+        let lists = lists_databases(&mut draft, &limits.postgres_first_database);
         let valid = validate_draft(&draft, limits, &self.setup.data_dir)?;
         self.permit_endpoint(&valid)?;
         let existing = self.editable_runtime(&valid)?;
@@ -193,7 +211,7 @@ impl Service {
             read: credentials,
             change: change_login,
         };
-        let run = self.run_check(&valid, &logins, existing.as_deref(), &found);
+        let run = self.run_check(&valid, &logins, existing.as_deref(), lists, &found);
         if tokio::time::timeout(deadline, run).await.is_err() {
             let current = found.0.guard().current;
             found.failed(
@@ -244,6 +262,7 @@ impl Service {
             identity_token: progress.identity_token,
             agent_access: progress.agent_access,
             account_creation: progress.account_creation,
+            databases: progress.databases,
             tables: progress
                 .catalog
                 .as_deref()
@@ -258,6 +277,7 @@ impl Service {
         valid: &ValidDraft,
         logins: &Logins,
         existing: Option<&ConnRuntime>,
+        lists: bool,
         found: &Findings,
     ) {
         let endpoint = to_endpoint(&valid.endpoint);
@@ -288,7 +308,16 @@ impl Service {
         let mut session = match connected {
             Ok(Ok(session)) => session,
             Ok(Err(error)) => {
-                found.failed(classify_connect_failure(&error), error.message);
+                let step = classify_connect_failure(&error);
+                let message = if lists && step == CheckStepKind::Database {
+                    format!(
+                        "{} Mirno signs in to {} to list the databases. Enter the name of a database that this login can open instead.",
+                        error.message, self.setup.limits.postgres_first_database
+                    )
+                } else {
+                    error.message
+                };
+                found.failed(step, message);
                 return;
             }
             Err(_) => {
@@ -296,6 +325,9 @@ impl Service {
                 return;
             }
         };
+        if lists {
+            return self.only_list(valid, session.as_mut(), found).await;
+        }
         self.after_connect(valid, existing, session.as_mut(), found)
             .await;
         if let Some(login) = &logins.change {
@@ -473,14 +505,7 @@ impl Service {
         }
     }
 
-    async fn after_connect(
-        &self,
-        valid: &ValidDraft,
-        existing: Option<&ConnRuntime>,
-        session: &mut dyn Session,
-        found: &Findings,
-    ) {
-        let identity = session.identity().clone();
+    fn signed_in(valid: &ValidDraft, found: &Findings) {
         match valid.server() {
             Some(server) => {
                 if matches!(server.tls, DraftTls::Verify { .. }) {
@@ -493,6 +518,65 @@ impl Service {
             }
             None => found.passed(CheckStepKind::Connect, "Opened the file read-only."),
         }
+    }
+
+    /// The databases that a connection can be made for. Names it would refuse are left out.
+    async fn read_databases(
+        &self,
+        valid: &ValidDraft,
+        session: &mut dyn Session,
+    ) -> Result<Option<Vec<String>>, String> {
+        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let rules = self.setup.rules();
+        match tokio::time::timeout(timeout, session.databases(timeout)).await {
+            Ok(Ok(found)) => Ok(found.map(|names| {
+                names
+                    .into_iter()
+                    .filter(|name| {
+                        rules
+                            .namespace("database", name, valid.dialect())
+                            .is_ok_and(|usable| usable == *name)
+                    })
+                    .collect()
+            })),
+            Ok(Err(error)) => Err(error.message),
+            Err(_) => Err("The server did not answer in time.".to_owned()),
+        }
+    }
+
+    /// Signed in without a database of the person's: says which ones there are, and nothing about
+    /// the one that was only a way in.
+    async fn only_list(&self, valid: &ValidDraft, session: &mut dyn Session, found: &Findings) {
+        Self::signed_in(valid, found);
+        found.begin(CheckStepKind::Database);
+        match self.read_databases(valid, session).await {
+            Ok(Some(names)) if !names.is_empty() => {
+                found.passed(CheckStepKind::Database, "Choose the databases you want.");
+                found.learn(|progress| {
+                    progress.databases = Some(names);
+                    progress.outcome = CheckOutcome::Connected;
+                });
+            }
+            Ok(_) => found.failed(
+                CheckStepKind::Database,
+                "This login cannot open any database on the server.",
+            ),
+            Err(reason) => found.failed(
+                CheckStepKind::Database,
+                format!("The databases could not be listed. {reason} Enter the name of one."),
+            ),
+        }
+    }
+
+    async fn after_connect(
+        &self,
+        valid: &ValidDraft,
+        existing: Option<&ConnRuntime>,
+        session: &mut dyn Session,
+        found: &Findings,
+    ) {
+        let identity = session.identity().clone();
+        Self::signed_in(valid, found);
         found.learn(|progress| {
             progress.outcome = CheckOutcome::Connected;
             progress.identity_token = Some(identity.fingerprint.clone());
@@ -508,6 +592,10 @@ impl Service {
         Self::check_agent_access(session, found);
         if valid.server().is_some() {
             found.learn(|progress| progress.account_creation = creation_of(valid, session));
+            // Only an offer to add more, so a server that does not say is no problem.
+            if let Ok(names) = self.read_databases(valid, session).await {
+                found.learn(|progress| progress.databases = names);
+            }
         }
     }
 

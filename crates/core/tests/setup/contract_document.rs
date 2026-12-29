@@ -235,7 +235,12 @@ async fn the_contract_document_shows_what_the_service_really_answers() {
     .await
     .unwrap();
 
+    let SetupResponse::AddDatabases { added, .. } = exchange(&h, &mut x, "addDatabases", "One connection for each picked database. `server` groups them. `failed` names one that could not be saved after others were.", SetupRequest::AddDatabases { source: DatabaseSource::New { draft: ConnectionDraft { name: "Dumps".into(), ..d.clone() }, secrets: password("a-password-typed-in-the-window"), keep_secrets_for_session_only: false }, databases: vec!["crm_dump".into()] }).await.unwrap() else { panic!() };
+    let server = added[0].server.clone().unwrap();
+
     let ids = [
+        (server.id.as_str(), "srv_example"),
+        (added[0].id.as_str(), "con_picked"),
         (project.id.as_str(), "prj_example"),
         (connection.id.as_str(), "con_example"),
     ];

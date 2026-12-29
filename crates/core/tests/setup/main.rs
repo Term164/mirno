@@ -12,6 +12,7 @@ mod check;
 mod common;
 mod contract_document;
 mod created_accounts;
+mod databases;
 mod identity;
 mod refusals;
 mod removal;

@@ -38,6 +38,8 @@ pub(super) const ROUTE_ACCEPT_RETRY: Duration = Duration::from_millis(100);
 /// Connections from other programs a route turns away before it gives its tunnel up.
 pub(super) const ROUTE_REJECTED_PEERS_MAX: usize = 4;
 /// Asking the system which program owns a connection.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) const PEER_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// The largest answer read from the program that lists connections.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) const PEER_LOOKUP_MAX_BYTES: usize = 8 * 1024 * 1024;

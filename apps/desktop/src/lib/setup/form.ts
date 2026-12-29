@@ -61,12 +61,16 @@ export function engineLabel(engine: Dialect): string {
   }
 }
 
-/** A name to start from: the file without its extension, or the database. */
-export function suggestedName(values: FormValues, limits: SetupLimits): string {
+/**
+ * A name to start from: the file without its extension, or the database. Several databases, or one
+ * that is not chosen yet, are named after their server.
+ */
+export function suggestedName(values: FormValues, limits: SetupLimits, several = false): string {
+  const database = several ? "" : values.database.trim();
   const name =
     values.engine === "sqlite"
       ? (values.sqlitePath.trim().split(/[\\/]/).at(-1) ?? "").replace(/(?<=.)\.[^.]*$/, "")
-      : values.database.trim();
+      : database || values.host.trim();
   return [...name].slice(0, limits.nameMaxChars).join("").trim();
 }
 
@@ -272,6 +276,11 @@ export function routeOf(values: FormValues): string {
   const port = (text: string) => parsePort(text) || text.trim();
   const ssh = values.ssh ? [name(values.sshHost), port(values.sshPort)] : [];
   return JSON.stringify([values.engine, name(values.host), port(values.port), ...ssh]);
+}
+
+/** The server and the login, without what belongs to one database of it. */
+export function serverKeyOf(values: FormValues): string {
+  return JSON.stringify(endpointOf({ ...values, database: "", schema: "", changeUser: "" }));
 }
 
 /** Whether the connection leads to another database, as the service decides it. */

@@ -392,7 +392,34 @@ fn user_record(id: &str) -> UserConnectionRecord {
             change_password: SecretHome::Session,
             ssh_passphrase: SecretHome::None,
         },
+        server: None,
     }
+}
+
+#[test]
+fn the_server_of_a_connection_is_kept_and_can_come_later() {
+    let store = Store::open_in_memory().unwrap();
+    let shop = SharedServer {
+        id: "srv_1".into(),
+        name: "Dumps".into(),
+    };
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    let id: ConnectionId = "con_a".into();
+    let early = store.with(|db| db.set_shared_server(&id, &shop));
+    assert!(matches!(early, Err(StoreError::NotFound)));
+    store
+        .with(|db| db.upsert_connection(&record(vec![])))
+        .unwrap();
+    store
+        .with(|db| db.put_user_connection(&user_record("con_a")))
+        .unwrap();
+    store.with(|db| db.set_shared_server(&id, &shop)).unwrap();
+    let expected = UserConnectionRecord {
+        server: Some(shop),
+        ..user_record("con_a")
+    };
+    let kept = store.with(|db| db.get_user_connection(&id)).unwrap();
+    assert_eq!(kept, Some(expected));
 }
 
 #[test]
@@ -558,7 +585,7 @@ fn an_older_answer_is_given_to_the_agent_that_its_name_meant() {
             .unwrap();
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch("ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 6;")
+    raw.execute_batch("ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE user_connections DROP COLUMN server_json; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 6;")
         .unwrap();
     drop(raw);
     let store = Store::open(&path, &secrets).unwrap();
@@ -629,6 +656,7 @@ const READABLE: &[&str] = &[
     "user_connections.password_home",
     "user_connections.change_password_home",
     "user_connections.passphrase_home",
+    "user_connections.server_json",
     "clients.name",
     "clients.key_digest",
     "agent_programs.path",

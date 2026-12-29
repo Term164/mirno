@@ -113,6 +113,31 @@
           ]
         },
         {
+          "description": "Adds one connection for each picked PostgreSQL database, grouped under their server. Asks\nnothing outside the window, so it lets no agent read without asking and makes no accounts.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "addDatabases"
+            },
+            "source": {
+              "$ref": "#/$defs/DatabaseSource"
+            },
+            "databases": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "source",
+            "databases"
+          ]
+        },
+        {
           "description": "Asks for a native confirmation, then removes the connection. Threads and artifacts\nstay readable as history, but nothing can run on them.",
           "type": "object",
           "properties": {
@@ -599,6 +624,55 @@
     "SecretText": {
       "description": "Text that is never printed. `Debug` shows a placeholder and there is no `Display`.\n\nIt exists in this contract only to carry a typed password or passphrase into the service. It\nappears in no response and no event.",
       "type": "string"
+    },
+    "DatabaseSource": {
+      "description": "Where the address and the login of picked databases come from.",
+      "oneOf": [
+        {
+          "description": "A server typed in the setup window. The draft's name is the name of the server, and its\nown database is ignored.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "new"
+            },
+            "draft": {
+              "$ref": "#/$defs/ConnectionDraft"
+            },
+            "secrets": {
+              "$ref": "#/$defs/DraftSecrets"
+            },
+            "keepSecretsForSessionOnly": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "draft",
+            "secrets",
+            "keepSecretsForSessionOnly"
+          ]
+        },
+        {
+          "description": "The server and login of a stored connection. What agents may do there and the hidden\ncolumns are taken over too, except reading without asking.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "existing"
+            },
+            "connectionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId"
+          ]
+        }
+      ]
     },
     "FilePurpose": {
       "type": "string",

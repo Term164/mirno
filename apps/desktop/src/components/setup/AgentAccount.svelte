@@ -17,7 +17,7 @@
   const way = $derived(setup.accountWay);
 </script>
 
-{#if way === "create" && setup.values.agentReads !== "never"}
+{#if way === "create" && !setup.databases.several && setup.values.agentReads !== "never"}
   <StateNotice compact title="Mirno can create the accounts it needs here">
     <p>
       {#if setup.values.changeUser.trim() === ""}
@@ -42,7 +42,12 @@
       {#each reasons as reason (reason)}<li>{reason}</li>{/each}
     </ul>
     <p>You can use the connection yourself. Agents need an account that can only read.</p>
-    {#if way === "signIn"}
+    {#if setup.databases.several}
+      <p>
+        Mirno makes accounts for one database at a time. Add these first, then open one with Edit
+        connection.
+      </p>
+    {:else if way === "signIn"}
       <p>{signInText(setup.values.engine)}</p>
     {:else if setup.exposesNewAccounts}
       <p>
@@ -53,7 +58,7 @@
       <p>Mirno creates one only when it can store the password in your system.</p>
     {/if}
   </StateNotice>
-  {@render script(way === "script" || way === "store")}
+  {#if !setup.databases.several}{@render script(way === "script" || way === "store")}{/if}
 {/if}
 
 <style>

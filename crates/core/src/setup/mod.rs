@@ -7,6 +7,7 @@
 
 mod accounts;
 mod check;
+mod databases;
 mod found;
 mod host;
 mod load;
@@ -164,8 +165,12 @@ impl Service {
                     accept_database,
                     keep_secrets_for_session_only,
                     create_accounts,
+                    server: None,
                 };
                 self.save_draft(request_id, save).await
+            }
+            SetupRequest::AddDatabases { source, databases } => {
+                self.add_databases(request_id, source, databases).await
             }
             SetupRequest::RemoveConnection { connection_id } => {
                 self.remove_connection(request_id, connection_id).await

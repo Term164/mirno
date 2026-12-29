@@ -154,7 +154,7 @@ function namespaceProblem(
 export function validateValues(
   values: FormValues,
   limits: SetupLimits,
-  options: { projectRequired: boolean; environmentRequired: boolean },
+  options: { projectRequired: boolean; environmentRequired: boolean; databaseListed?: boolean },
 ): FieldErrors {
   const errors: FieldErrors = {};
   const put = (field: string, message: string | null) => {
@@ -173,7 +173,12 @@ export function validateValues(
   } else {
     put("host", hostProblem("the host", values.host, limits));
     put("port", portProblem("the port", values.port));
-    put("database", namespaceProblem("the database", values.database, values.engine, limits, true));
+    // Without one, Mirno lists the databases of a PostgreSQL server to choose from.
+    const required = !(options.databaseListed && values.engine === "postgres");
+    put(
+      "database",
+      namespaceProblem("the database", values.database, values.engine, limits, required),
+    );
     if (values.engine === "postgres") {
       put("schema", namespaceProblem("the schema", values.schema, values.engine, limits, false));
     }

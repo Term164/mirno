@@ -27,6 +27,8 @@ export interface MemorySetupOptions {
   /** What is held. A secret that is left out is not set. */
   secrets?: Partial<SecretStates>;
   projects?: Project[];
+  /** Databases that other connections were picked for from the same server. */
+  sameServer?: string[];
   secureStorage?: SecureStorage;
   /** Answers for `checkDraft`, one per call. The last one answers every later call. */
   reports?: CheckReport[];
@@ -124,6 +126,7 @@ export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport 
     accountCreation: { kind: "impossible", reason: "This login cannot create accounts." },
     accessScript: { kind: "notNeeded" },
     changeScript: { kind: "notNeeded" },
+    databases: null,
     tables: FOUND_TABLES,
     ...overrides,
   };
@@ -161,6 +164,9 @@ function connectionFor(draft: ConnectionDraft, id: string): Connection {
     },
   } as Connection;
 }
+
+const sharedWith = (names: string[] | undefined) =>
+  names && names.length > 0 ? { changed: names, failed: [] } : null;
 
 export function createMemorySetupTransport(options: MemorySetupOptions = {}): MemorySetup {
   const requests: SetupRequest[] = [];
@@ -206,6 +212,7 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
           kind: "loadDraft",
           draft,
           secrets: held(),
+          sameServer: options.sameServer ?? [],
           projects: [...projects],
           limits: limitsFromDefaults(),
           secureStorage: options.secureStorage ?? { available: true, reason: null },
@@ -248,6 +255,27 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
                 changeRefused: null,
               }
             : null,
+          sameServer:
+            request.draft.connectionId !== null && request.secrets.password.kind === "set"
+              ? sharedWith(options.sameServer)
+              : null,
+        });
+      }
+      case "addDatabases": {
+        const error = saveErrors.shift();
+        if (error) return fail(error);
+        const { source } = request;
+        const draft = source.kind === "new" ? source.draft : (options.draft ?? newDraft());
+        const server = { id: "srv_new", name: draft.name };
+        return ok({
+          kind: "addDatabases",
+          added: request.databases.map((database) => ({
+            ...connectionFor(draft, `con_${database}`),
+            name: database,
+            database,
+            server,
+          })),
+          failed: null,
         });
       }
       case "removeConnection":

@@ -73,6 +73,59 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+describe("several databases of one server", () => {
+  const databases = ["crm_dump", "shop_dump", "wiki_dump"];
+  const listed = passedReport({
+    steps: [
+      { step: "transport", status: "warning", message: "Not encrypted. Others can read along." },
+      { step: "login", status: "passed", message: "Signed in." },
+      { step: "database", status: "passed", message: "Choose the databases you want." },
+    ],
+    server: null,
+    tables: null,
+    databases,
+  });
+
+  it("are picked from a list and added together", async () => {
+    const { transport } = await mountSetup({
+      draft: newDraft("prj_mine"),
+      reports: [listed, passedReport({ databases })],
+    });
+    await page.getByLabelText("Host").fill("db.example.test");
+    await page.getByLabelText("User name", { exact: true }).fill("reader");
+    await button("Continue").click();
+    const crm = page.getByRole("checkbox", { name: "crm_dump" });
+    await expect.element(page.getByLabelText("Search databases")).toHaveFocus();
+    await crm.click();
+    await page.getByRole("checkbox", { name: "wiki_dump" }).click();
+    await expect.element(page.getByText("2 of 3 databases chosen")).toBeVisible();
+    await button("Continue").click();
+    await expect.element(question("What are these databases?")).toBeVisible();
+    await page.getByRole("radio", { name: "Test copy" }).click();
+    await page.getByLabelText("Name of the server").fill("Dumps");
+    await button("Continue").click();
+    await button("Add 2 databases").click();
+    await expect.element(page.getByText("Added 2 databases")).toBeVisible();
+    await expect.element(page.getByText("crm_dump and wiki_dump")).toBeVisible();
+    expect(transport.requests.at(-1)?.kind).toBe("addDatabases");
+  });
+
+  it("can be added to a stored connection", async () => {
+    await mountSetup({
+      draft: saved(),
+      sameServer: ["crm_dump"],
+      reports: [passedReport({ databases: ["billing", ...databases] })],
+    });
+    await button("List the databases").click();
+    const others = page.getByRole("region", { name: "Other databases on this server" });
+    await others.getByRole("checkbox", { name: "shop_dump" }).click();
+    // The label decides which rules hold there, so it is said before anything is added.
+    await expect.element(others.getByText(/added as Local, like this connection/)).toBeVisible();
+    await others.getByRole("button", { name: "Add 1 database" }).click();
+    await expect.element(others.getByText("Added 1 database")).toBeVisible();
+  });
+});
+
 describe("the setup form", () => {
   it("fills in the form from a pasted URL, and keeps the password out of the host", async () => {
     await mountSetup({ draft: newDraft("prj_mine") });

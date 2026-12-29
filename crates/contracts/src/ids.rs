@@ -30,6 +30,8 @@ macro_rules! ids {
 ids! {
     ProjectId => "prj",
     ConnectionId => "con",
+    /// A database server that several connections share.
+    ServerId => "srv",
     ThreadId => "thr",
     MessageId => "msg",
     TurnId => "trn",
