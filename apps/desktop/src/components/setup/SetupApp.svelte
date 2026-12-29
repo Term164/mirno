@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { defaults } from "@mirno/contracts";
+  import { defaults, type Connection } from "@mirno/contracts";
   import { Mark, StateNotice, counted } from "@mirno/views";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { announcer } from "../../lib/announce.svelte";
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
-  import { addedText, createdAccountsText, sameServerText } from "../../lib/setup/text";
+  import { addedText, createdAccountsText, openLabel, sameServerText } from "../../lib/setup/text";
   import { SETUP_STEPS, type SetupStep } from "../../lib/setup/wizard.svelte";
   import { asksToClose, goesOn } from "../../lib/shortcuts";
   import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
@@ -102,12 +102,25 @@
     if (setup.requestClose()) closeWindow();
   }
 
-  /** Enter presses the main button of a step, and Close once the connection is added. */
+  /** Goes on in the main window with what was added. This window has done its work then. */
+  async function openAdded(connection: Connection): Promise<void> {
+    if (await setup?.open(connection)) onClose();
+  }
+
+  /** What can be done once everything is added. Enter does the first of them. */
+  const last = $derived.by(() => {
+    const connection = setup?.toOpen;
+    const close = { label: "Close", onclick: closeWindow };
+    if (!connection) return [close];
+    return [{ label: openLabel(connection), onclick: () => void openAdded(connection) }, close];
+  });
+
+  /** Enter presses the main button of a step, and the first one once the connection is added. */
   function onEnter(event: KeyboardEvent): void {
     if (!setup || setup.phase !== "ready" || setup.closeAsk) return;
     if (setup.finished) {
       event.preventDefault();
-      closeWindow();
+      last[0]?.onclick();
     } else if (setup.guided) {
       event.preventDefault();
       void setup.wizard.next();
@@ -154,6 +167,12 @@
   onpointerup={onReleased}
   onpointercancel={onReleased}
 />
+
+{#snippet notOpened()}
+  {#if setup?.failed?.step === "opening"}
+    <p class="hint">It was not opened. {setup.failed.error.message}</p>
+  {/if}
+{/snippet}
 
 <div class="mirno-view setup" style:--form-max="{defaults.setupWindow.formMaxPx}px">
   <header class="top" style:height="{defaults.layout.topBarPx}px">
@@ -215,8 +234,9 @@
         title="Added {counted(setup.added.connections.length, 'database', 'databases')}"
         body={addedText(setup.added)}
         live="status"
-        actions={[{ label: "Close", onclick: closeWindow }]}
+        actions={last}
       />
+      {@render notOpened()}
       {#if setup.closeHint}
         <p class="hint">Close this window with its own close button.</p>
       {/if}
@@ -229,12 +249,13 @@
         body="It is in {setup.project?.name ??
           'the project'} now. You can change your answers with Edit connection."
         live="status"
-        actions={[{ label: "Close", onclick: closeWindow }]}
+        actions={last}
       >
         {#if setup.saved.accounts}
           <p class="hint accounts">{createdAccountsText(setup.saved.accounts)}</p>
         {/if}
       </StateNotice>
+      {@render notOpened()}
       {#if setup.closeHint}
         <p class="hint">Close this window with its own close button.</p>
       {/if}
@@ -300,7 +321,7 @@
             {const Step = $derived(STEPS[setup.wizard.step])}
             <Step />
           {:else}
-            <EditForm />
+            <EditForm onOpen={(connection) => void openAdded(connection)} />
           {/if}
         </div>
       </main>

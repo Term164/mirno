@@ -767,6 +767,20 @@ describe("the list of open tabs", () => {
   });
 });
 
+describe("the command palette", () => {
+  it("starts at the first command each time it opens", async () => {
+    const screen = await mountWindow();
+    const first = screen.getByRole("listbox", { name: "Commands" }).getByRole("option").first();
+    await userEvent.keyboard(`{${mod}>}k{/${mod}}`);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(first).toHaveAttribute("aria-selected", "false");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(first).not.toBeInTheDocument();
+    await userEvent.keyboard(`{${mod}>}k{/${mod}}`);
+    await expect.element(first).toHaveAttribute("aria-selected", "true");
+  });
+});
+
 describe("a table from the Explorer", () => {
   async function openAccounts() {
     const screen = await mountWindow();

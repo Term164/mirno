@@ -218,6 +218,24 @@
             "kind",
             "purpose"
           ]
+        },
+        {
+          "description": "Asks the main window to come forward with this connection as the current one of its\nproject. Changes nothing itself.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "showConnection"
+            },
+            "connectionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId"
+          ]
         }
       ]
     },

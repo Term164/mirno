@@ -290,6 +290,10 @@ How it works is in [Changing data](changes.md).
   Why: What is in Mirno is what a person picked. A database that is gone for an hour while it is made again must not lose its history. (2026-12-29)
 - Databases added from a stored connection get its label, such as Local or Production, and the window names that label before they are added.
   Why: The label decides which rules hold. A live database added beside a local one would get the loose ones without anybody noticing. (2026-12-29)
+- After a database was added, the setup window offers to open it, or the first of several. Enter does that, and **Close** leaves the current database as it is.
+  Why: The main window stayed on the old database, and the person had to look for the new one. It is not opened by itself, because someone who adds ten databases may be in the middle of something else. (2026-12-29)
+- The setup window only asks for that. The service tells the main window, which comes forward and makes the choice like one from the picker.
+  Why: The current database is chosen in one place, and the window that takes passwords gets no say over tabs and questions. (2026-12-29)
 
 ## What Mirno stores
 
@@ -535,6 +539,8 @@ How it works is in [Changing data](changes.md).
   Why: The same words on 25 rows hid the names. A database with another label must stand out. (2026-12-29)
 - The button at the top of the project pane says the name and the environment. What is allowed there stands in the picker, under the message field and above each tab.
   Why: All three together take more than the width of the pane, and broke into three lines. (2026-12-29)
+- The picker keeps its height while a person searches in it.
+  Why: Under the message field it opens upwards. With a shorter list the search field moved down below the fingers, or the picker went to the other side of the button. (2026-12-29)
 - A search field is part of the picker only from a certain number of databases on. The number is in the defaults.
   Why: With three of them it is one more thing to look at. The arrow keys work either way. (2026-12-29)
 - Enter in the search for databases of the setup window picks the one that is left. With several left it goes to them and picks none.

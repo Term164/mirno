@@ -43,7 +43,9 @@
   });
 
   $effect(() => {
-    if (ui.paletteOpen) query = "";
+    if (!ui.paletteOpen) return;
+    query = "";
+    active = 0;
   });
 
   async function execute(command: Entry | undefined): Promise<void> {

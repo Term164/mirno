@@ -1,10 +1,13 @@
 <script lang="ts">
+  import type { Connection } from "@mirno/contracts";
   import { StateNotice, counted, environmentLabel } from "@mirno/views";
   import { useSetup } from "../../lib/setup/context";
-  import { addedText, namesText } from "../../lib/setup/text";
+  import { addedText, namesText, openLabel } from "../../lib/setup/text";
   import DatabaseList from "./DatabaseList.svelte";
 
   /** More databases of the server of a stored connection. */
+  let { onOpen }: { onOpen: (connection: Connection) => void } = $props();
+
   const setup = useSetup();
   const { databases } = setup;
   const blocker = $derived(setup.addBlocker);
@@ -12,6 +15,7 @@
   /** Only a stored connection can be added to, so what counts is what is stored. */
   const stored = $derived(setup.original ?? setup.values);
   const label = $derived(environmentLabel(stored.environment));
+  const toOpen = $derived(setup.added ? setup.toOpen : null);
   const others = $derived(namesText(setup.sameServer));
 </script>
 
@@ -29,6 +33,7 @@
       compact
       title="Added {counted(setup.added.connections.length, 'database', 'databases')}"
       body={addedText(setup.added)}
+      actions={toOpen ? [{ label: openLabel(toOpen), onclick: () => onOpen(toOpen) }] : []}
     />
   {/if}
   {#if databases.names === null}

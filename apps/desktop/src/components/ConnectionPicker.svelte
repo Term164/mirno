@@ -4,7 +4,7 @@
   import { TargetBadge, counted, inert, isComposing, nextIndex } from "@mirno/views";
   import { repeatsEnvironment } from "@mirno/views/plain";
   import { Popover } from "bits-ui";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { findConnections, groupByServer } from "../lib/servers";
@@ -42,6 +42,16 @@
   let activeId = $state<string | null>(null);
   let field = $state<HTMLInputElement | undefined>();
   let list = $state<HTMLElement | undefined>();
+  let panel = $state<HTMLElement | null>(null);
+  /**
+   * How high the picker was before the search. It stays that high, because a shorter one would
+   * move, or fit on the other side of the button, while the person types.
+   */
+  let heightPx = $state<number | null>(null);
+  // Measured before the list is drawn with the first letters.
+  $effect.pre(() => {
+    if (text !== "") untrack(() => (heightPx ??= panel?.offsetHeight ?? null));
+  });
 
   const all = $derived(app.projectConnections);
   const searchable = $derived(all.length >= defaults.connectionPicker.searchFrom);
@@ -61,6 +71,7 @@
   function onOpen(event: Event): void {
     event.preventDefault();
     text = "";
+    heightPx = null;
     (field ?? list)?.focus();
     void show(connection?.id ?? null, "center");
   }
@@ -147,7 +158,7 @@
         {before}
       />
     {:else}
-      <span class="empty">No database</span>
+      <span class="no-database">No database</span>
     {/if}
     <!-- After what is seen, so the spoken name holds all of that. -->
     <span class="mirno-sr-only">. {purpose}</span>
@@ -156,6 +167,8 @@
   <Popover.Portal>
     <Popover.Content
       class="mirno-menu connection-picker"
+      bind:ref={panel}
+      style={heightPx === null ? undefined : `--held-height: ${heightPx}px`}
       {side}
       align="start"
       sideOffset={4}
@@ -183,7 +196,7 @@
       {/if}
       <div
         id="{uid}-list"
-        class="list"
+        class={["list", rows.length === 0 && "empty"]}
         role="listbox"
         aria-label="Databases"
         tabindex={searchable ? -1 : 0}
@@ -277,7 +290,7 @@
     cursor: not-allowed;
   }
   :global(.connection-pick > svg),
-  .empty {
+  .no-database {
     flex: none;
   }
   :global(.mirno-menu.connection-picker) {
@@ -285,6 +298,7 @@
     flex-direction: column;
     box-sizing: border-box;
     width: min(360px, var(--bits-popover-content-available-width));
+    min-height: min(var(--held-height, 0px), var(--bits-popover-content-available-height));
     max-height: var(--bits-popover-content-available-height);
     overflow: hidden;
   }
@@ -293,6 +307,7 @@
     margin: 4px 4px 8px;
   }
   .list {
+    flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
@@ -348,7 +363,11 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
+  .list.empty {
+    flex: none;
+  }
   .none {
+    flex: 1;
     margin: 0;
     padding: 4px 8px;
     color: var(--mirno-muted);

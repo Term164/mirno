@@ -90,6 +90,27 @@ describe("the picker of databases", () => {
     await expect.element(inSidebar).toHaveFocus();
   });
 
+  it.each([
+    ["beside a tab", false],
+    ["in the middle of the window", true],
+  ])("stays where it opened while the list gets shorter, %s", async (_, alone) => {
+    await open();
+    if (alone) await page.getByRole("button", { name: "Show only the conversation" }).click();
+    await underChat.click();
+    await expect.element(search).toHaveFocus();
+    const top = () => Math.round(search.element().getBoundingClientRect().top);
+    const opened = top();
+    await search.fill("dump 24");
+    await expect.poll(() => list.getByRole("option").elements().length).toBe(1);
+    // The place is worked out after the list was drawn.
+    await new Promise((done) => setTimeout(done, 100));
+    expect(top()).toBe(opened);
+    await search.fill("");
+    await expect.poll(() => list.getByRole("option").elements().length).toBeGreaterThan(COUNT);
+    await new Promise((done) => setTimeout(done, 100));
+    expect(top()).toBe(opened);
+  });
+
   it("says so when no database fits the search", async () => {
     await open();
     await inSidebar.click();

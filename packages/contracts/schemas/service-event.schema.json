@@ -90,6 +90,24 @@
       ]
     },
     {
+      "description": "The person asked in the setup window to go on with this connection. The window comes\nforward with it.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "connectionRequested"
+        },
+        "connection": {
+          "$ref": "#/$defs/Connection"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "connection"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "kind": {

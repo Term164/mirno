@@ -1,13 +1,13 @@
 //! How tables connect through their foreign keys. It is worked out from the definitions, and only
 //! from those the caller may see. No row is read.
 
-use super::{Done, plural, schema::redact};
+use super::{Done, schema::redact};
 use crate::rows::points_at;
 use crate::{
     Service,
     runtime::ConnRuntime,
     state::TurnCtx,
-    util::{quote, untrusted},
+    util::{plural, quote, untrusted},
 };
 use mirno_contracts::{
     Actor, CatalogTable, ConnectionId, ErrorCode, GrantAction, MessagePart, ServiceError, TableRef,

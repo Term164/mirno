@@ -46,4 +46,5 @@ export type SetupRequest =
   | { kind: "removeConnection"; connectionId: ConnectionId }
   | { kind: "createProject"; name: string }
   | { kind: "renameProject"; projectId: ProjectId; name: string }
-  | { kind: "chooseFile"; purpose: FilePurpose };
+  | { kind: "chooseFile"; purpose: FilePurpose }
+  | { kind: "showConnection"; connectionId: ConnectionId };

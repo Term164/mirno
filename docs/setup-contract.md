@@ -957,6 +957,35 @@ Outcome:
 }
 ```
 
+### showConnection
+
+The main window comes forward, and this connection becomes the current one of its project.
+
+Request:
+
+<!-- request: showConnection -->
+
+```json
+{
+  "kind": "showConnection",
+  "connectionId": "con_example"
+}
+```
+
+Outcome:
+
+<!-- outcome: showConnection -->
+
+```json
+{
+  "kind": "ok",
+  "response": {
+    "kind": "showConnection",
+    "connectionId": "con_example"
+  }
+}
+```
+
 ### removeConnection
 
 Needs a native confirmation, which the window cannot give.

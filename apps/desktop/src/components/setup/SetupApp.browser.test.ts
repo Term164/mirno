@@ -121,6 +121,12 @@ describe("several databases of one server", () => {
       source: { draft: { followsReplaced: true } },
       listed: databases,
     });
+    // One of them can be the current one, so it is named.
+    await button("Open crm_dump").click();
+    expect(transport.requests.at(-1)).toEqual({
+      kind: "showConnection",
+      connectionId: "con_crm_dump",
+    });
   });
 
   /** The first step with the list of databases on it, after `press`. */
@@ -199,7 +205,7 @@ describe("several databases of one server", () => {
   });
 
   it("can be added to a stored connection", async () => {
-    await mountSetup({
+    const { transport } = await mountSetup({
       draft: saved(),
       sameServer: ["crm_dump"],
       reports: [passedReport({ databases: ["billing", ...databases] })],
@@ -211,6 +217,14 @@ describe("several databases of one server", () => {
     await expect.element(others.getByText(/added as Local, like this connection/)).toBeVisible();
     await others.getByRole("button", { name: "Add 1 database" }).click();
     await expect.element(others.getByText("Added 1 database")).toBeVisible();
+    // Nothing is undone by leaving now, so the button does not sound like it.
+    await expect.element(button("Close")).toBeVisible();
+    expect(button("Cancel").elements()).toHaveLength(0);
+    await others.getByRole("button", { name: "Open shop_dump" }).click();
+    expect(transport.requests.at(-1)).toEqual({
+      kind: "showConnection",
+      connectionId: "con_shop_dump",
+    });
   });
 });
 
@@ -901,8 +915,35 @@ describe("a new connection", () => {
     const save = transport.requests.find((r) => r.kind === "saveDraft");
     expect(save?.kind === "saveDraft" && save.draft.agentReads).toBe("ask");
     await userEvent.keyboard("{Enter}");
+    await expect.poll(() => transport.requests.at(-1)?.kind).toBe("showConnection");
     // This page is no window of its own, so it says how to close it.
     await expect.element(page.getByText(/with its own close button/)).toBeVisible();
+  });
+
+  it("goes on in the main window with what was added, or only closes", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    const { transport } = await mountSetup();
+    await toAgents();
+    await button("Add connection").click();
+    await expect.element(button("Close")).toBeVisible();
+    await button("Close").click();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(transport.requests.at(-1)?.kind).toBe("saveDraft");
+    await button("Open Billing").click();
+    await expect.poll(() => close.mock.calls.length).toBe(2);
+    expect(transport.requests.at(-1)).toEqual({ kind: "showConnection", connectionId: "con_new" });
+    close.mockRestore();
+  });
+
+  it("stays and says why when the main window cannot show it", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    await mountSetup({ showError: { code: "NOT_FOUND", message: "It is not there any more." } });
+    await toAgents();
+    await button("Add connection").click();
+    await button("Open Billing").click();
+    await expect.element(page.getByText("It is not there any more.")).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+    close.mockRestore();
   });
 
   it("goes on with Enter after a click beside the fields", async () => {

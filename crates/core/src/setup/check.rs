@@ -14,7 +14,7 @@ use crate::{
         secrets::resolve_secrets,
         validate::{ValidDraft, endpoint_changed, to_endpoint, transport_problem, validate_draft},
     },
-    util::{Guard, invalid},
+    util::{Guard, invalid, plural},
 };
 use mirno_contracts::{
     AccountCreation, AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep,
@@ -630,7 +630,10 @@ impl Service {
             Ok(Ok(tables)) => {
                 found.passed(
                     CheckStepKind::Catalog,
-                    format!("Read {} tables and views.", tables.len()),
+                    format!(
+                        "Read {}.",
+                        plural(tables.len(), "table or view", "tables and views")
+                    ),
                 );
                 found.learn(|progress| progress.catalog = Some(tables));
             }
