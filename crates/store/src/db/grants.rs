@@ -6,9 +6,14 @@ use mirno_contracts::{Actor, ConnectionId, Grant, GrantId, ProjectId};
 use rusqlite::{OptionalExtension, Params, params};
 
 impl Db<'_> {
-    pub fn insert_grant(&self, grant: &Grant) -> Result<(), StoreError> {
-        self.conn.execute(
-            "INSERT INTO grants (id, project_id, connection_id, revision, expires_at, revoked_at, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    /// Stores access to the database that was `known` when it was asked for. False when the
+    /// connection has moved on, or reaches another database by now. `None` is a connection that
+    /// had not reached one yet.
+    pub fn insert_grant(&self, grant: &Grant, known: Option<&str>) -> Result<bool, StoreError> {
+        let stored = self.conn.execute(
+            "INSERT INTO grants (id, project_id, connection_id, revision, expires_at, revoked_at, json)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 FROM connections
+             WHERE id = ?3 AND revision = ?4 AND (?8 IS NULL OR identity_fingerprint = ?8)",
             params![
                 grant.id.as_str(),
                 grant.project_id.as_str(),
@@ -16,10 +21,11 @@ impl Db<'_> {
                 grant.revision,
                 grant.expires_at,
                 grant.revoked_at,
-                json(grant)?
+                json(grant)?,
+                known
             ],
         )?;
-        Ok(())
+        Ok(stored == 1)
     }
 
     pub fn get_grant(&self, id: &GrantId) -> Result<Option<Grant>, StoreError> {

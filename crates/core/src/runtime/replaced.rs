@@ -52,7 +52,8 @@ impl ConnRuntime {
 impl Service {
     /// Puts a new copy in the place of the known database. False when something else was faster.
     ///
-    /// Access ends, because a person gave it for the old copy. A change that was looked at on the
+    /// Access ends, because a person gave it for the old copy, and so do open questions about it.
+    /// A change that was looked at on the
     /// old one, and its way back, name that one and are refused on the new one.
     pub(super) async fn use_new_copy(
         &self,
@@ -89,6 +90,9 @@ impl Service {
             state.missing = false;
         }
         *rt.expected_identity.guard() = Some(now.to_owned());
+        // A yes to a question about the old copy would be taken for one about the new copy.
+        self.pending_access
+            .deny_on(rt.id(), &rt.replaced_error().message);
         self.stop_ended(ended).await;
         self.record_connection("new-copy", rt, Outcome::DatabaseReplaced)
             .await;

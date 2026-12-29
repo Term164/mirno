@@ -6,7 +6,7 @@ use crate::{
     audit::AllowedBy,
     runtime::ConnRuntime,
     state::{AccessAnswer, Asked, Question, Refused, TurnCtx},
-    util::{broken_off, invalid, not_found},
+    util::{Guard, broken_off, invalid, not_found},
 };
 use mirno_contracts::{
     AccessDecision, AccessRequest, AccessRequestId, Actor, AgentEvent, ErrorCode, Grant,
@@ -207,6 +207,7 @@ impl Service {
         let Wanted {
             actor, rt, tables, ..
         } = wanted;
+        let known = rt.expected_identity.guard().clone();
         self.project_scope_allows(actor, rt).await?;
         // The dialog names every table. A list too long to show cannot be agreed to.
         if tables.len() > self.grants.tables_per_request_max {
@@ -231,13 +232,19 @@ impl Service {
             leaves_device,
         };
         if matches!(actor, Actor::Agent { .. }) && rt.reads_without_asking() {
-            self.create_grant(&request, rt, Vec::new(), AllowedBy::ConnectionSetting)
-                .await?;
+            self.create_grant(
+                &request,
+                rt,
+                known,
+                Vec::new(),
+                AllowedBy::ConnectionSetting,
+            )
+            .await?;
             return Ok(Answer::Yes);
         }
         if rt.rules().grants_local_agents && !leaves_device {
             let grant = self
-                .create_grant(&request, rt, Vec::new(), AllowedBy::LocalRule)
+                .create_grant(&request, rt, known, Vec::new(), AllowedBy::LocalRule)
                 .await?;
             if let Some(turn) = turn {
                 self.push_part(
@@ -257,7 +264,7 @@ impl Service {
         if let Some(error) = self.clients.refusal(&request, self.clock.now()) {
             return Err(error);
         }
-        let mut rx = self.pending_access.open(request.clone());
+        let mut rx = self.pending_access.open(request.clone(), known);
         if let Some(turn) = turn {
             self.push_part(
                 turn,
@@ -405,7 +412,7 @@ impl Service {
         }
         let denied = self.validate_denied_columns(denied_columns)?;
         let prompt = self.pending_access.begin_prompt(id)?;
-        let request = prompt.request.clone();
+        let (request, known) = (prompt.request.clone(), prompt.known.clone());
         let project_name = {
             let project = request.target.project_id.clone();
             self.db(move |db| db.get_project(&project))
@@ -463,7 +470,7 @@ impl Service {
             }
         };
         match self
-            .create_grant(&request, &rt, denied, AllowedBy::Dialog)
+            .create_grant(&request, &rt, known, denied, AllowedBy::Dialog)
             .await
         {
             Ok(grant) => {
@@ -479,9 +486,12 @@ impl Service {
                 Ok(Some(grant))
             }
             Err(error) => {
-                let _ = answer.send(AccessAnswer::Denied(
-                    "The grant could not be saved.".to_owned(),
-                ));
+                let reason = if error.code == ErrorCode::TargetChanged {
+                    error.message.clone()
+                } else {
+                    "The grant could not be saved.".to_owned()
+                };
+                let _ = answer.send(AccessAnswer::Denied(reason));
                 Err(error)
             }
         }

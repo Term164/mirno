@@ -270,7 +270,7 @@ fn a_revoked_grant_is_revoked_in_the_columns_and_in_the_record() {
         expires_at: "2026-01-02T00:00:00Z".to_owned(),
         revoked_at: None,
     };
-    store.with(|db| db.insert_grant(&grant)).unwrap();
+    assert!(store.with(|db| db.insert_grant(&grant, None)).unwrap());
     let open = store
         .with(|db| db.unrevoked_grants(&connection.id))
         .unwrap();
@@ -444,6 +444,41 @@ fn a_new_copy_takes_only_the_place_of_the_database_that_was_known() {
     assert!(!replace(revision, "other", "two"));
     assert!(replace(revision, "one", "two"));
     assert!(!replace(revision, "one", "three"));
+}
+
+#[test]
+fn access_is_stored_only_for_the_database_it_was_asked_for() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    let kept = store
+        .with(|db| db.upsert_connection(&record(vec![])))
+        .unwrap()
+        .record;
+    store
+        .with(|db| db.learn_identity(&kept.id, kept.revision, "two"))
+        .unwrap();
+    let access = |id: &str, revision| Grant {
+        id: GrantId::from(id),
+        actor: Actor::Person,
+        project_id: kept.project_id.clone(),
+        connection_id: kept.id.clone(),
+        revision,
+        actions: vec![GrantAction::RunQuery],
+        tables: vec![],
+        denied_columns: vec![],
+        created_at: "2026-01-01T00:00:00Z".to_owned(),
+        expires_at: "2026-01-02T00:00:00Z".to_owned(),
+        revoked_at: None,
+    };
+    let stored = |grant: Grant, known: Option<&str>| {
+        store.with(|db| db.insert_grant(&grant, known)).unwrap()
+    };
+    assert!(!stored(access("grt_1", kept.revision), Some("one")));
+    assert!(!stored(access("grt_2", kept.revision + 1), Some("two")));
+    assert!(stored(access("grt_3", kept.revision), Some("two")));
+    let open = store.with(|db| db.unrevoked_grants(&kept.id)).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].id, GrantId::from("grt_3"));
 }
 
 #[test]
