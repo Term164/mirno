@@ -2,7 +2,7 @@
 
 use super::{config_fingerprint, record_for};
 use crate::{ConnectionSeed, Service, query::CancelReason, runtime::ConnRuntime, util::stamp};
-use mirno_contracts::{ConnectionId, ServiceError};
+use mirno_contracts::{ConnectionId, Grant, ServiceError};
 use std::sync::Arc;
 
 impl Service {
@@ -71,10 +71,15 @@ impl Service {
         let revoked = self
             .db(move |db| db.revoke_stale_grants(&connection_id, current, &at))
             .await?;
-        for grant in revoked {
+        self.stop_ended(revoked).await;
+        Ok(())
+    }
+
+    /// Stops what still runs under grants that were just stored as ended, and says that they are.
+    pub(crate) async fn stop_ended(&self, grants: Vec<Grant>) {
+        for grant in grants {
             self.queries.stop_under(&grant.id);
             self.publish_grant(&grant).await;
         }
-        Ok(())
     }
 }

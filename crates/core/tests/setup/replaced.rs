@@ -227,3 +227,58 @@ async fn an_agent_that_never_asks_does_not_read_a_copy_its_statement_was_not_che
     assert_eq!(dump.db.executed().len(), before);
     host.call(call()).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_new_copy_is_not_used_while_the_access_to_the_old_one_cannot_be_ended() {
+    let mut dump = dump(|_| {}).await;
+    let request = Request::CreateThread {
+        project_id: dump.project.clone(),
+        title: None,
+    };
+    let Response::CreateThread { thread } = dump.h.req(request).await.unwrap() else {
+        panic!()
+    };
+    let host = dump.h.service.tool_host(dump.h.agent_actor(&thread.id));
+    let call = || run_call(dump.connection.id.as_str(), "select id from accounts");
+    let first = spawn_call(&host, call());
+    let asked = next_access_request(&mut dump.h.rx).await;
+    resolve(&dump.h, &asked, true).await.unwrap();
+    first.await.unwrap().unwrap();
+
+    let raw = rusqlite::Connection::open(dump.h.dir.join("mirno.sqlite3")).unwrap();
+    raw.execute_batch(
+        "CREATE TRIGGER no_end BEFORE UPDATE ON grants BEGIN SELECT RAISE(FAIL, 'no'); END;",
+    )
+    .unwrap();
+    becomes(&dump.db, SECOND);
+    let before = dump.db.executed().len();
+    for _ in 0..2 {
+        assert!(host.call(call()).await.is_err());
+    }
+    assert_eq!(dump.db.executed().len(), before);
+    assert_eq!(dump.now().await.replaced_at, None);
+
+    // Once it can be written down, the copy is used and a person is asked again.
+    raw.execute_batch("DROP TRIGGER no_end").unwrap();
+    assert!(host.call(call()).await.is_err());
+    assert!(dump.now().await.replaced_at.is_some());
+    let again = spawn_call(&host, call());
+    let asked = next_access_request(&mut dump.h.rx).await;
+    resolve(&dump.h, &asked, true).await.unwrap();
+    again.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn the_question_about_reading_says_that_new_copies_are_read_too() {
+    for follows in [true, false] {
+        let dump = dump(|d| {
+            d.environment = Environment::Local;
+            d.agent_reads = AgentReads::WithoutAsking;
+            d.follows_replaced = follows;
+        })
+        .await;
+        let asked = dump.h.confirm.readings.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].follows_replaced, follows);
+    }
+}

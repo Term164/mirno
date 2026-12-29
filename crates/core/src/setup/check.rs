@@ -5,7 +5,7 @@ use crate::{
     changes::write_rights,
     engine::EngineRules,
     restricted::RestrictedColumns,
-    runtime::{ConnRuntime, is_new_copy},
+    runtime::{ConnRuntime, ServerDatabases, is_new_copy},
     setup::{
         accounts::creation_of,
         databases::has_login_of,
@@ -524,25 +524,16 @@ impl Service {
         }
     }
 
-    /// The databases that a connection can be made for. Names it would refuse are left out.
+    /// The databases that a connection can be made for, or why they could not be read.
     async fn read_databases(
         &self,
         valid: &ValidDraft,
         session: &mut dyn Session,
-    ) -> Result<Option<Vec<String>>, String> {
+    ) -> Result<Option<ServerDatabases>, String> {
         let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
-        let rules = self.setup.rules();
-        match tokio::time::timeout(timeout, session.databases(timeout)).await {
-            Ok(Ok(found)) => Ok(found.map(|names| {
-                names
-                    .into_iter()
-                    .filter(|name| {
-                        rules
-                            .namespace("database", name, valid.dialect())
-                            .is_ok_and(|usable| usable == *name)
-                    })
-                    .collect()
-            })),
+        let asked = self.list_databases(valid.dialect(), session, timeout);
+        match tokio::time::timeout(timeout, asked).await {
+            Ok(Ok(found)) => Ok(found),
             Ok(Err(error)) => Err(error.message),
             Err(_) => Err("The server did not answer in time.".to_owned()),
         }
@@ -554,7 +545,7 @@ impl Service {
         Self::signed_in(valid, found);
         found.begin(CheckStepKind::Database);
         match self.read_databases(valid, session).await {
-            Ok(Some(names)) if !names.is_empty() => {
+            Ok(Some(ServerDatabases { names, .. })) if !names.is_empty() => {
                 found.passed(CheckStepKind::Database, "Choose the databases you want.");
                 found.learn(|progress| {
                     progress.databases = Some(names);
@@ -597,13 +588,13 @@ impl Service {
         if valid.server().is_some() {
             found.learn(|progress| progress.account_creation = creation_of(valid, session));
             // Only an offer to add more, so a server that does not say is no problem.
-            if let Ok(names) = self.read_databases(valid, session).await {
-                let new = match (existing, &names) {
-                    (Some(rt), Some(names)) => self.show_databases(rt, valid, names).await,
+            if let Ok(list) = self.read_databases(valid, session).await {
+                let new = match (existing, &list) {
+                    (Some(rt), Some(list)) => self.show_databases(rt, valid, list).await,
                     _ => Vec::new(),
                 };
                 found.learn(|progress| {
-                    progress.databases = names;
+                    progress.databases = list.map(|list| list.names);
                     progress.new_databases = new;
                 });
             }
@@ -616,14 +607,14 @@ impl Service {
         &self,
         rt: &ConnRuntime,
         valid: &ValidDraft,
-        names: &[String],
+        list: &ServerDatabases,
     ) -> Vec<String> {
         if !has_login_of(rt, &valid.endpoint) {
             return Vec::new();
         }
         let shown = async {
-            let new = self.note_databases(rt, names).await?;
-            self.saw_databases(rt, names).await?;
+            let new = self.note_databases(rt, list).await?;
+            self.saw_databases(rt, &list.names).await?;
             Ok::<_, ServiceError>(new)
         };
         shown.await.unwrap_or_else(|error| {

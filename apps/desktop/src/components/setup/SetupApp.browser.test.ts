@@ -117,6 +117,15 @@ describe("several databases of one server", () => {
     });
   });
 
+  it("says what a new copy means for agents that read without asking", async () => {
+    await mountSetup({ draft: saved() });
+    const goesOn = page.getByText(/may read without asking go on with the new copy/);
+    await expect.element(goesOn).toBeVisible();
+    await page.getByRole("radio", { name: "Test copy" }).click();
+    await expect.element(goesOn).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Access you gave when asked ends each time/)).toBeVisible();
+  });
+
   it("can be added to a stored connection", async () => {
     await mountSetup({
       draft: saved(),

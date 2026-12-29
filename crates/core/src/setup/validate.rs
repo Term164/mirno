@@ -163,7 +163,7 @@ impl Rules<'_> {
     }
 
     /// A database or schema name. System databases cannot be the default.
-    pub(super) fn namespace(
+    pub(crate) fn namespace(
         &self,
         field: &str,
         value: &str,

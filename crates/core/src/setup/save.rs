@@ -317,6 +317,7 @@ impl Service {
                 .map(|(table, column)| format!("{table}.{column}"))
                 .collect(),
             makes_accounts,
+            follows_replaced: valid.follows_replaced,
         };
         if self.confirm(Question::Reading(prompt)).await {
             Ok(())

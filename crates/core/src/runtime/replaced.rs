@@ -63,13 +63,24 @@ impl Service {
         let (id, revision) = (rt.id().clone(), rt.revision());
         let (old, new) = (known.to_owned(), now.to_owned());
         let at = stamp(self.clock.now());
-        let stored = self
-            .db(move |db| db.replace_identity(&id, revision, &old, &new))
+        let ended_at = at.clone();
+        // Both or neither: a copy that is known while access to the old one is still open would be
+        // read with that access.
+        let ended = self
+            .db(move |db| {
+                db.transaction(|db| {
+                    if !db.replace_identity(&id, revision, &old, &new)? {
+                        return Ok(None);
+                    }
+                    // No grant matches this number, so all of them end.
+                    db.revoke_stale_grants(&id, u32::MAX, &ended_at).map(Some)
+                })
+            })
             .await?;
-        if !stored {
+        let Some(ended) = ended else {
             // Another session may have found the same copy a moment earlier.
             return Ok(rt.expected_identity.guard().as_deref() == Some(now));
-        }
+        };
         {
             let mut state = rt.state.guard();
             state.copies += 1;
@@ -78,8 +89,7 @@ impl Service {
             state.missing = false;
         }
         *rt.expected_identity.guard() = Some(now.to_owned());
-        // No grant matches this number, so all of them end.
-        self.revoke_stale(rt.id(), u32::MAX, &at).await?;
+        self.stop_ended(ended).await;
         self.record_connection("new-copy", rt, Outcome::DatabaseReplaced)
             .await;
         self.publish_connection(rt).await;

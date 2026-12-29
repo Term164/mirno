@@ -7,6 +7,7 @@ mod sessions;
 
 pub(crate) use catalog::Lookup;
 pub(crate) use replaced::{is_new_copy, may_follow};
+pub(crate) use server_list::ServerDatabases;
 use sessions::{Held, Pinned};
 pub(crate) use sessions::{Lease, Pin};
 

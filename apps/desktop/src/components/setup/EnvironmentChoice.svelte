@@ -76,7 +76,8 @@
       {several ? "New copies replace these databases" : "New copies replace this database"}
       <span class="note">
         For a dump that is made again under the same name. Mirno goes on with the new copy when the
-        server is the same. Access you gave to agents ends each time.
+        server is the same. Access you gave when asked ends each time.{#if environment === "local"}
+          {" "}Agents that may read without asking go on with the new copy.{/if}
       </span>
     </span>
   </label>

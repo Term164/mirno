@@ -147,6 +147,8 @@ pub struct ReadingPrompt {
     pub hidden_columns: Vec<String>,
     /// Mirno makes its own accounts on that server too.
     pub makes_accounts: bool,
+    /// Agents go on with each new copy that takes the place of this database.
+    pub follows_replaced: bool,
 }
 
 /// What the person is asked before Mirno makes accounts on a server elsewhere.
