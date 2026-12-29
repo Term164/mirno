@@ -149,6 +149,17 @@ contract! {
         #[ts(optional)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub server: Option<SharedServer>,
+        /// When Mirno noticed that a new copy had taken the place of this database, as an RFC 3339
+        /// timestamp. Rows and definitions from before it belong to the old copy. Until Mirno quits.
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub replaced_at: Option<String>,
+        /// The server did not list this database when it was asked last.
+        #[serde(default)]
+        pub missing: bool,
+        /// How many databases of its server appeared since a person last saw the list.
+        #[serde(default)]
+        pub new_on_server: u32,
         pub permission: Permission,
         #[serde(default)]
         pub agent_reads: AgentReads,

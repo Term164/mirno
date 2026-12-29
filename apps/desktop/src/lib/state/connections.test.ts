@@ -59,6 +59,22 @@ describe("catalog loading", () => {
     expect(state.catalogOf(one.id)).toBeNull();
   });
 
+  it("reads again when a new copy took the place of the database, where it was read before", async () => {
+    const { state, asked } = held();
+    const one = connection();
+    const copy = { ...one, replacedAt: "2026-12-29T06:00:00Z" };
+    state.changed(one);
+    state.changed(copy);
+    expect(asked).toHaveLength(0);
+    state.ensureCatalog(one.id);
+    asked[0]!.answer(catalogOf("old copy"));
+    await expect.poll(() => state.catalogs.get(one.id)?.status).toBe("ready");
+    state.changed({ ...copy });
+    expect(asked).toHaveLength(1);
+    state.changed({ ...copy, replacedAt: "2026-12-30T06:00:00Z" });
+    expect(asked).toHaveLength(2);
+  });
+
   it("keeps the newest answer when an older one arrives last", async () => {
     const { state, asked } = held();
     const { id } = connection();

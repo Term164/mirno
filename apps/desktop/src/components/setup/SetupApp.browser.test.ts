@@ -101,13 +101,20 @@ describe("several databases of one server", () => {
     await expect.element(page.getByText("2 of 3 databases chosen")).toBeVisible();
     await button("Continue").click();
     await expect.element(question("What are these databases?")).toBeVisible();
+    const copies = page.getByRole("checkbox", { name: /^New copies replace these databases/ });
+    await expect.element(copies).not.toBeInTheDocument();
     await page.getByRole("radio", { name: "Test copy" }).click();
+    await copies.click();
     await page.getByLabelText("Name of the server").fill("Dumps");
     await button("Continue").click();
     await button("Add 2 databases").click();
     await expect.element(page.getByText("Added 2 databases")).toBeVisible();
     await expect.element(page.getByText("crm_dump and wiki_dump")).toBeVisible();
-    expect(transport.requests.at(-1)?.kind).toBe("addDatabases");
+    expect(transport.requests.at(-1)).toMatchObject({
+      kind: "addDatabases",
+      source: { draft: { followsReplaced: true } },
+      listed: databases,
+    });
   });
 
   it("can be added to a stored connection", async () => {

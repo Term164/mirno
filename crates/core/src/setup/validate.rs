@@ -3,6 +3,7 @@
 use crate::{
     engine::{EngineRules, Schemas},
     rules::Rules,
+    runtime::may_follow,
     util::invalid,
 };
 use mirno_contracts::{
@@ -25,6 +26,7 @@ pub(crate) struct ValidDraft {
     /// Without duplicates, in the order given.
     pub restricted: Vec<(String, String)>,
     pub agent_reads: AgentReads,
+    pub follows_replaced: bool,
 }
 
 impl ValidDraft {
@@ -277,6 +279,13 @@ pub(crate) fn validate_draft(
             "Only a connection marked Local can let agents read without asking. Choose another answer for this one.",
         ));
     }
+    if draft.follows_replaced
+        && !may_follow(endpoint.dialect(), &EnvironmentRules::of(draft.environment))
+    {
+        return Err(invalid(
+            "New copies can take the place of a PostgreSQL database only, and not on Production.",
+        ));
+    }
     Ok(ValidDraft {
         connection_id: draft.connection_id.clone(),
         project_id: draft.project_id.clone(),
@@ -286,6 +295,7 @@ pub(crate) fn validate_draft(
         endpoint,
         restricted,
         agent_reads: draft.agent_reads,
+        follows_replaced: draft.follows_replaced,
     })
 }
 
@@ -520,6 +530,7 @@ mod tests {
                 path: full_path("shop.db"),
             },
             restricted_columns: Vec::new(),
+            follows_replaced: false,
             agent_reads: AgentReads::Ask,
         };
         let value = case.value.clone();

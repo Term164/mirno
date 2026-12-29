@@ -31,6 +31,10 @@ export type CheckReport = {
    */
   databases: Array<string> | null;
   /**
+   * Those of `databases` that appeared since a person last saw the list of this server.
+   */
+  newDatabases: Array<string>;
+  /**
    * What a person can hide from agents. `None` when the definitions were not read.
    */
   tables: Array<FoundTable> | null;

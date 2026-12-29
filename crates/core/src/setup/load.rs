@@ -70,6 +70,7 @@ impl Service {
                             column: column.clone(),
                         })
                         .collect(),
+                    follows_replaced: user.follows_replaced,
                 };
                 (draft, secrets)
             }
@@ -102,6 +103,7 @@ impl Service {
                     },
                     agent_reads: AgentReads::Ask,
                     restricted_columns: Vec::new(),
+                    follows_replaced: false,
                 };
                 let secrets = states_view(&EachSecret::from_fn(|_| SecretState::NotSet));
                 (draft, secrets)

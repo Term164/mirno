@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Connection } from "@mirno/contracts";
   import { Check } from "@lucide/svelte";
-  import { TargetBadge, inert } from "@mirno/views";
+  import { TargetBadge, counted, inert } from "@mirno/views";
   import { DropdownMenu } from "bits-ui";
   import { useApp } from "../context";
   import { groupByServer } from "../lib/servers";
@@ -26,6 +26,7 @@
         </span>
         {connection.name}
         <span class="mirno-menu-meta">
+          {#if connection.missing}Not on the server{/if}
           <TargetBadge
             environment={connection.environment}
             permission={connection.permission}
@@ -42,7 +43,8 @@
     {#if group.server !== null}
       <DropdownMenu.Group>
         <DropdownMenu.GroupHeading class="mirno-menu-heading">
-          {inert(group.server)}
+          {inert(group.server)}{#if group.news > 0}
+            · {counted(group.news, "new database", "new databases")}{/if}
         </DropdownMenu.GroupHeading>
         {@render choices(group.connections)}
       </DropdownMenu.Group>

@@ -276,6 +276,14 @@ How it works is in [Changing data](changes.md).
   Why: A changed password would otherwise be typed once for each database. (2026-12-29)
 - Databases that are added together get no accounts made by Mirno and no reading without a question. Both are set for each one afterwards.
   Why: One yes must not open many databases that the person did not look at one by one. (2026-12-29)
+- A person can choose for a PostgreSQL connection that new copies replace the database. A copy counts when the system identifier, the role of the server and the name are the same. It is off at first, and refused on production and unclassified connections.
+  Why: A dump that is made anew each day gets another OID, so Mirno stopped every day. On MySQL the name already decides, so this makes the two alike where a person wants it. (2026-12-29)
+- With a new copy the access of agents ends, the table definitions are read again and the results of the older one say so. The revision stays, so open tabs go on.
+  Why: Access was given for what the person knew. The tabs still mean the same database to them, and copying each one every morning would teach people to click without reading. (2026-12-29)
+- Mirno keeps no idle session on such a connection.
+  Why: PostgreSQL refuses to drop or rename a database while a session is open, so Mirno would have broken the job that makes the copy. Each query pays for a new connection instead. (2026-12-29)
+- Mirno asks a server for its databases while it reads table definitions, and shows how many are new and which are gone. It adds and removes none by itself, and leaves out the names of new ones in the main window.
+  Why: What is in Mirno is what a person picked. A database that is gone for an hour while it is made again must not lose its history. (2026-12-29)
 
 ## What Mirno stores
 

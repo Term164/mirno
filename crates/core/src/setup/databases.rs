@@ -16,7 +16,7 @@ use mirno_contracts::{
     DraftSecrets, DraftServer, NotAdded, ProjectId, RestrictedColumn, SameServer, SecretChange,
     SecretText, ServerId, ServiceError, SetupResponse, SharedServer,
 };
-use mirno_drivers::Secret;
+use mirno_drivers::{DATABASES_MAX, Secret};
 use mirno_store::SecretHome;
 use std::{collections::HashSet, sync::Arc};
 
@@ -45,6 +45,22 @@ fn postgres(endpoint: &DraftEndpoint) -> Option<&DraftServer> {
     match endpoint {
         DraftEndpoint::Postgres { server } => Some(server),
         _ => None,
+    }
+}
+
+/// Whether two connections sign in to one server in the same way, so they see the same databases.
+pub(crate) fn same_login(one: &ConnRuntime, other: &ConnRuntime) -> bool {
+    one.user
+        .as_ref()
+        .is_some_and(|user| has_login_of(other, &user.endpoint))
+}
+
+/// Whether a form signs in to the server in the way the connection is stored with.
+pub(super) fn has_login_of(rt: &ConnRuntime, endpoint: &DraftEndpoint) -> bool {
+    let stored = rt.user.as_ref().and_then(|user| postgres(&user.endpoint));
+    match (stored, postgres(endpoint)) {
+        (Some(stored), Some(typed)) => login_of(stored) == login_of(typed),
+        _ => false,
     }
 }
 
@@ -173,6 +189,7 @@ impl Service {
                         column: column.clone(),
                     })
                     .collect(),
+                follows_replaced: user.follows_replaced,
             },
             secrets: DraftSecrets {
                 password: again(rt.seed.credentials.password.as_ref()),
@@ -221,7 +238,11 @@ impl Service {
         request_id: &str,
         source: DatabaseSource,
         databases: Vec<String>,
+        listed: Vec<String>,
     ) -> Result<SetupResponse, ServiceError> {
+        if listed.len() > DATABASES_MAX {
+            return Err(invalid("The list of databases is too long."));
+        }
         let serial = self.setup.serial().await;
         let common = match source {
             DatabaseSource::New {
@@ -256,6 +277,9 @@ impl Service {
                 && let Some(rt) = &common.joins
             {
                 self.join(rt, &common.server).await?;
+            }
+            if added.is_empty() && !listed.is_empty() {
+                self.saw_databases(&saved.rt, &listed).await?;
             }
             added.push(saved.rt.view());
         }
@@ -389,6 +413,7 @@ impl Service {
                             column: column.clone(),
                         })
                         .collect(),
+                    follows_replaced: rt.user.as_ref().is_some_and(|user| user.follows_replaced),
                 },
                 secrets: DraftSecrets {
                     change_password: SecretChange::Keep,

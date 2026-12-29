@@ -145,6 +145,7 @@ impl Rig {
             },
             agent_reads: AgentReads::Ask,
             restricted_columns: vec![],
+            follows_replaced: false,
         }
     }
 
@@ -1444,4 +1445,113 @@ async fn postgres_accounts_mirno_makes_work_at_once() {
 #[ignore = "needs a server"]
 async fn mysql_accounts_mirno_makes_work_at_once() {
     made_accounts(Dialect::Mysql).await;
+}
+
+// ---------- a dump that is made again ----------
+
+/// The daily job of somebody else: it drops the database and makes it again. A plain `DROP` fails
+/// while anybody is connected, so this also shows that Mirno keeps no session open.
+async fn make_again(admin: &mut Admin, name: &str, rows: u32) {
+    let mut last = String::new();
+    for _ in 0..40 {
+        match admin
+            .execute(&format!("DROP DATABASE IF EXISTS {name}"))
+            .await
+        {
+            Ok(()) => {
+                last.clear();
+                break;
+            }
+            Err(error) => last = error,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(last, "");
+    admin
+        .execute(&format!("CREATE DATABASE {name}"))
+        .await
+        .unwrap();
+    let Admin::Postgres(_) = admin else { panic!() };
+    let servers = Servers::from_env().unwrap();
+    let server = servers.server(Dialect::Postgres).unwrap();
+    let (client, connection) = tokio_postgres::Config::new()
+        .host(&server.host)
+        .port(server.port)
+        .user(&server.admin.user)
+        .password(&server.admin.password)
+        .dbname(name)
+        .connect(tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    let open = tokio::spawn(connection);
+    client
+        .batch_execute(&format!(
+            "CREATE TABLE orders AS SELECT g AS id FROM generate_series(1, {rows}) g; GRANT SELECT ON orders TO PUBLIC"
+        ))
+        .await
+        .unwrap();
+    drop(client);
+    open.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn postgres_a_dump_that_is_made_again_goes_on_when_the_person_chose_it() {
+    let mut rig = Rig::start(Dialect::Postgres).await;
+    let mut admin = Admin::connect(&rig.servers, Dialect::Postgres).await;
+    let name = format!("mirno_again_{}", std::process::id());
+    make_again(&mut admin, &name, 2).await;
+    let server = rig.server().clone();
+    let reader = rig.reader();
+    let mut draft = rig.draft(
+        "Again",
+        DraftServer {
+            schema: None,
+            ..rig.server_draft(
+                &server.host,
+                server.port,
+                &name,
+                &reader.user,
+                &rig.servers.ca_file,
+            )
+        },
+    );
+    draft.environment = Environment::ProductionDump;
+    draft.follows_replaced = true;
+    let followed = rig.save(draft.clone(), &reader.password).await;
+    let asks = ConnectionDraft {
+        name: "Asks".into(),
+        follows_replaced: false,
+        ..draft
+    };
+    let sql = "SELECT id FROM orders";
+    assert_eq!(rig.run(&followed.id, sql).await, Ok(2));
+    make_again(&mut admin, &name, 5).await;
+    assert_eq!(rig.run(&followed.id, sql).await, Ok(5));
+
+    // The same without the choice stops, and says what happened.
+    let asks = rig.save(asks, &reader.password).await;
+    assert_eq!(rig.run(&asks.id, sql).await, Ok(5));
+    let disconnect = Request::Disconnect {
+        connection_id: asks.id.clone(),
+    };
+    rig.ask(disconnect).await.unwrap();
+    make_again(&mut admin, &name, 7).await;
+    let connect = Request::Connect {
+        connection_id: asks.id.clone(),
+    };
+    let refused = match rig.ask(connect).await {
+        Err(error) => error,
+        Ok(_) => rig.run(&asks.id, sql).await.unwrap_err(),
+    };
+    assert_eq!(refused.code, ErrorCode::IdentityMismatch);
+    assert!(refused.message.contains("created again"), "{refused:?}");
+    assert_eq!(rig.run(&followed.id, sql).await, Ok(7));
+    for id in [followed.id, asks.id] {
+        let _ = rig.ask(Request::Disconnect { connection_id: id }).await;
+    }
+    admin
+        .execute(&format!("DROP DATABASE {name} WITH (FORCE)"))
+        .await
+        .unwrap();
 }

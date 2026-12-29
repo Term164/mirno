@@ -16,6 +16,7 @@ mod databases;
 mod identity;
 mod refusals;
 mod removal;
+mod replaced;
 mod sample;
 mod secrets;
 mod support;

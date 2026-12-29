@@ -1,9 +1,12 @@
 //! What Mirno keeps for one connection while it runs.
 
 mod catalog;
+mod replaced;
+mod server_list;
 mod sessions;
 
 pub(crate) use catalog::Lookup;
+pub(crate) use replaced::{is_new_copy, may_follow};
 use sessions::{Held, Pinned};
 pub(crate) use sessions::{Lease, Pin};
 
@@ -35,6 +38,13 @@ pub(crate) struct RtState {
     pub capabilities: Capabilities,
     pub catalog: Option<Catalog>,
     pub manually_disconnected: bool,
+    /// When a new copy took the place of the database, and how often that happened.
+    pub replaced_at: Option<String>,
+    pub copies: u32,
+    /// The server did not list the database when it was asked last.
+    pub missing: bool,
+    /// Databases of the server that appeared since a person last saw the list.
+    pub new_on_server: u32,
 }
 
 /// What is known about a connection the person added, beyond its seed.
@@ -49,6 +59,8 @@ pub(crate) struct UserMeta {
     /// The server it was picked from together with others. A connection can come under one later,
     /// which changes nothing about how it works.
     pub server: Arc<Mutex<Option<SharedServer>>>,
+    /// A new copy under the same name on the same server takes the place of the known database.
+    pub follows_replaced: bool,
 }
 
 pub(crate) struct ConnRuntime {
@@ -141,6 +153,10 @@ impl ConnRuntime {
                 capabilities: not_connected(),
                 catalog: None,
                 manually_disconnected: false,
+                replaced_at: None,
+                copies: 0,
+                missing: false,
+                new_on_server: 0,
             }),
             metadata: AsyncMutex::new(None),
             idle_agents: Mutex::new(Vec::new()),
@@ -290,6 +306,9 @@ impl ConnRuntime {
             },
             snapshot_at: self.seed.snapshot_at.clone(),
             server: self.server(),
+            replaced_at: state.replaced_at.clone(),
+            missing: state.missing,
+            new_on_server: state.new_on_server,
             permission: self.rules().permission,
             agent_reads: self.seed.agent_reads,
             user_defined: self.user.is_some(),

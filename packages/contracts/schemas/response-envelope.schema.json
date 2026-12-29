@@ -1409,6 +1409,25 @@
             }
           ]
         },
+        "replacedAt": {
+          "description": "When Mirno noticed that a new copy had taken the place of this database, as an RFC 3339\ntimestamp. Rows and definitions from before it belong to the old copy. Until Mirno quits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "description": "The server did not list this database when it was asked last.",
+          "type": "boolean",
+          "default": false
+        },
+        "newOnServer": {
+          "description": "How many databases of its server appeared since a person last saw the list.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
+        },
         "permission": {
           "$ref": "#/$defs/Permission"
         },

@@ -63,6 +63,9 @@ export class ConnectionsState {
     this.list = upsertById(this.list, connection);
     const fresh = before === null || before.revision !== connection.revision;
     if (before && before.revision !== connection.revision) this.#forget(connection.id);
+    // The tables of a new copy can differ. They are read again only where somebody looked at them.
+    else if (before?.replacedAt !== connection.replacedAt && this.catalogs.has(connection.id))
+      void this.loadCatalog(connection.id, true);
     return { fresh };
   }
 

@@ -45,6 +45,7 @@
               onchange={() => databases.toggle(name)}
             />
             <span>{inert(name)}</span>
+            {#if databases.isNew(name)}<span class="new">New</span>{/if}
           </label>
         </li>
       {/each}
@@ -98,6 +99,11 @@
   li input {
     flex: none;
     margin: 0;
+  }
+  .new {
+    margin-left: auto;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
   }
   .muted {
     color: var(--mirno-muted);

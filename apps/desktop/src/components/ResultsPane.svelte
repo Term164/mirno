@@ -8,7 +8,7 @@
   import { noticeButtonsFor } from "../lib/result-actions";
   import { canDescribeChange, fixableProblem } from "../lib/ask-about";
   import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
-  import { changeSince } from "../lib/rules/stale";
+  import { changeSince, replacedSince } from "../lib/rules/stale";
   import { tableKey } from "../lib/sql";
   import { sortable, type TableLook } from "../lib/table-look";
   import { useCommands } from "../lib/commands/commands.svelte";
@@ -147,6 +147,7 @@
       runError: tab.runError,
       canPropose: tab.writeAtCaret !== null,
       changedSince,
+      replacedSince: replacedSince(connection?.replacedAt, result?.summary?.executedAt ?? null),
       connection: connection ? { name: connection.name, status: connection.status.kind } : null,
       isCopy: tab.isCopy,
       version: version?.version ?? null,

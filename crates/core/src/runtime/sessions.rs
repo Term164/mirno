@@ -1,6 +1,6 @@
 //! Database sessions: opening, lending and keeping them for reuse.
 
-use super::ConnRuntime;
+use super::{ConnRuntime, replaced::is_new_copy};
 use crate::{
     Service,
     util::{Guard, not_found},
@@ -8,7 +8,7 @@ use crate::{
 use mirno_contracts::{
     ArtifactId, ConnectionId, ErrorCode, NextAction, ServiceError, defaults::SessionLimits,
 };
-use mirno_drivers::{Session, SessionRole};
+use mirno_drivers::{ServerIdentity, Session, SessionRole};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use tokio::time::Instant;
@@ -38,8 +38,11 @@ impl ConnRuntime {
 
     /// Whether a session that finished its work may be kept. Asked under the lock of the place it
     /// goes to, so a disconnect that empties that place afterwards still finds it.
-    fn keeps_sessions(&self) -> bool {
-        !self.is_retired() && !self.state.guard().manually_disconnected
+    ///
+    /// A database that new copies replace gets none: an open session would stop its server from
+    /// dropping it, and a new one always reaches the copy that is there now.
+    pub(super) fn keeps_sessions(&self) -> bool {
+        !self.follows_replaced() && !self.is_retired() && !self.state.guard().manually_disconnected
     }
 
     /// Closes tab sessions nobody used for a while, and the longest unused ones above the limit.
@@ -165,8 +168,7 @@ impl Service {
         if rt.is_retired() {
             return Err(rt.retired_error());
         }
-        self.check_identity(rt, session.identity().fingerprint.clone())
-            .await?;
+        self.check_identity(rt, role, session.identity()).await?;
         rt.state.guard().capabilities = self.with_changes(rt, session.capabilities());
         Ok(session)
     }
@@ -175,11 +177,31 @@ impl Service {
     async fn check_identity(
         &self,
         rt: &Arc<ConnRuntime>,
-        fingerprint: String,
+        role: SessionRole,
+        identity: &ServerIdentity,
     ) -> Result<(), ServiceError> {
+        let fingerprint = identity.fingerprint.clone();
         let known = rt.expected_identity.guard().clone();
         let same = match known {
-            Some(known) => known == fingerprint,
+            Some(known) if known == fingerprint => true,
+            Some(known) if is_new_copy(&known, identity, &rt.seed.database) => {
+                if !rt.follows_replaced() {
+                    return Err(ServiceError::new(
+                        ErrorCode::IdentityMismatch,
+                        format!(
+                            "{} was dropped and created again on the server. Execution is blocked until you accept the new copy in the connection settings.",
+                            rt.name()
+                        ),
+                    )
+                    .with_action(NextAction::OpenConnectionSettings));
+                }
+                let used = self.use_new_copy(rt, &known, &fingerprint).await?;
+                if used && role == SessionRole::AgentReader {
+                    return Err(rt.replaced_error());
+                }
+                used
+            }
+            Some(_) => false,
             None => {
                 let (id, revision, seen) = (rt.id().clone(), rt.revision(), fingerprint.clone());
                 let learned = self

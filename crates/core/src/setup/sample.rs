@@ -70,6 +70,7 @@ impl Service {
             endpoint: DraftEndpoint::Sqlite { path },
             agent_reads: AgentReads::Ask,
             restricted_columns: Vec::new(),
+            follows_replaced: false,
         };
         mirno_drivers::write_sample(&file, self.clock.now().date_naive()).await?;
         let save = SaveDraft {

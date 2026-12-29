@@ -116,6 +116,8 @@ export function identityText(finding: IdentityFinding): string | null {
       return "This is the database Mirno knew for this connection.";
     case "different":
       return "Another database answers at this address. It is not the one Mirno knew for this connection.";
+    case "replaced":
+      return "A new copy has taken the place of the database Mirno knew. Mirno uses it, as you chose.";
     default:
       return unknownKind(finding, null, "identity finding");
   }

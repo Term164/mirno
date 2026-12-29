@@ -65,7 +65,7 @@ A system database or schema (`mysql`, `information_schema`, `performance_schema`
 - Mirno creates no accounts on MySQL over such a connection, because MySQL takes the new passwords as they are. PostgreSQL gets a verifier. Someone who reads that along and watches a later login can sign in as that account.
 - The choice of no encryption for this computer is only for a loopback address. A name such as `localhost` is resolved first and only its loopback addresses are used, whatever the encryption; if it has none the connection is refused. Behind an SSH tunnel Mirno asks the SSH host for `127.0.0.1` and then `::1`, never for the name, because the SSH host could take it for another machine.
 - An SSH tunnel pins the host key. A different key ends the connection. The database's TLS name stays the configured host, not the local end of the tunnel.
-- Identity is the server's own identifier plus the database, never the address: `system_identifier`, database OID and replica state on PostgreSQL, `server_uuid` and database on MySQL. It is compared before each execution. On MySQL the server is compared on every connection the driver opens, see below.
+- Identity is the server's own identifier plus the database, never the address: `system_identifier`, database OID and replica state on PostgreSQL, `server_uuid` and database on MySQL. It is compared before each execution. On MySQL the server is compared on every connection the driver opens, see below. On PostgreSQL a person can choose that a database with another OID is used when the server, its role and the name are the same, because that is what a dump looks like after it was made again. See `crates/core/src/runtime/replaced.rs`.
 
 ## MySQL in detail
 

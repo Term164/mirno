@@ -116,7 +116,8 @@ impl Service {
             tables: self.mark_restricted(rt, tables),
             objects: Self::read_objects(session.as_mut(), timeout).await,
         };
-        *slot = Some(session);
+        self.look_at_server(rt, session.as_mut(), timeout).await;
+        *slot = rt.keeps_sessions().then_some(session);
         Ok((version, catalog))
     }
 
@@ -151,7 +152,7 @@ impl Service {
                     .with_action(NextAction::Retry)
             })?
             .map_err(ServiceError::from)?;
-        *slot = Some(session);
+        *slot = rt.keeps_sessions().then_some(session);
         drop(slot);
         let most = self.limits.definition_max_bytes;
         let truncated = sql.as_ref().is_some_and(|sql| sql.len() > most);

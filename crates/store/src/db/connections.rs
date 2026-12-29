@@ -4,7 +4,7 @@ use super::{Db, json, label, unjson, unlabel};
 use crate::{
     ConnectionRecord, ConnectionUpsert, EachSecret, SecretHome, StoreError, UserConnectionRecord,
 };
-use mirno_contracts::{ConnectionId, ProjectId, SharedServer};
+use mirno_contracts::{ConnectionId, ProjectId, ServerId, SharedServer};
 use rusqlite::{OptionalExtension, Row, named_params, params};
 use std::sync::LazyLock;
 
@@ -113,15 +113,59 @@ impl Db<'_> {
         }
     }
 
+    /// Puts a new copy of a database in the place of the known one. False when the connection has
+    /// moved on, or expects another database by now.
+    pub fn replace_identity(
+        &self,
+        id: &ConnectionId,
+        revision: u32,
+        known: &str,
+        now: &str,
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE connections SET identity_fingerprint = ?4
+             WHERE id = ?1 AND revision = ?2 AND identity_fingerprint = ?3",
+            params![id.as_str(), revision, known, now],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// The databases of a server that a person has seen in a list. `None` before the first one.
+    pub fn seen_databases(&self, server: &ServerId) -> Result<Option<Vec<String>>, StoreError> {
+        let names: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT names_json FROM seen_databases WHERE server_id = ?1",
+                [server.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        names.map(|text| unjson(&text)).transpose()
+    }
+
+    pub fn set_seen_databases(
+        &self,
+        server: &ServerId,
+        names: &[String],
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO seen_databases (server_id, names_json) VALUES (?1, ?2)
+             ON CONFLICT(server_id) DO UPDATE SET names_json = excluded.names_json",
+            params![server.as_str(), json(&names)?],
+        )?;
+        Ok(())
+    }
+
     /// Inserts or replaces the configuration of a connection the person added. The matching
     /// `connections` row must exist.
     pub fn put_user_connection(&self, record: &UserConnectionRecord) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO user_connections (id, endpoint_json, epoch, password_home, change_password_home, passphrase_home, server_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO user_connections (id, endpoint_json, epoch, password_home, change_password_home, passphrase_home, server_json, follows_replaced)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET endpoint_json = excluded.endpoint_json, epoch = excluded.epoch,
                 password_home = excluded.password_home, change_password_home = excluded.change_password_home,
-                passphrase_home = excluded.passphrase_home, server_json = excluded.server_json",
+                passphrase_home = excluded.passphrase_home, server_json = excluded.server_json,
+                follows_replaced = excluded.follows_replaced",
             params![
                 record.id.as_str(),
                 json(&record.endpoint)?,
@@ -130,6 +174,7 @@ impl Db<'_> {
                 home_label(record.homes.change_password),
                 home_label(record.homes.ssh_passphrase),
                 record.server.as_ref().map(json).transpose()?,
+                record.follows_replaced,
             ],
         )?;
         Ok(())
@@ -192,6 +237,12 @@ impl Db<'_> {
         }
         self.conn
             .execute("DELETE FROM user_connections WHERE id = ?1", [id.as_str()])?;
+        // The list of a server goes with the last of its databases.
+        self.conn.execute(
+            "DELETE FROM seen_databases WHERE server_id NOT IN
+             (SELECT json_extract(server_json, '$.id') FROM user_connections WHERE server_json IS NOT NULL)",
+            [],
+        )?;
         self.set_area_names(id, &[])
     }
 
@@ -294,7 +345,7 @@ fn home_from(text: &str) -> Result<SecretHome, StoreError> {
 }
 
 const USER_SELECT: &str = "SELECT user_connections.id AS id, endpoint_json, epoch, password_home,
-    change_password_home, passphrase_home, server_json FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
+    change_password_home, passphrase_home, server_json, follows_replaced FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
 
 fn user_connection(r: &Row<'_>) -> Result<UserConnectionRecord, StoreError> {
     Ok(UserConnectionRecord {
@@ -310,5 +361,6 @@ fn user_connection(r: &Row<'_>) -> Result<UserConnectionRecord, StoreError> {
             .get::<_, Option<String>>("server_json")?
             .map(|text| unjson(&text))
             .transpose()?,
+        follows_replaced: r.get("follows_replaced")?,
     })
 }

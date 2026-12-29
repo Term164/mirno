@@ -368,7 +368,7 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
              VALUES ('msg', 'thr', 'user', '{target}', '{parts}', '{NOW}');
          INSERT INTO threads VALUES ('gone', 'prj', '{MARK} deleted', 0, '{NOW}', '{NOW}');
          DELETE FROM threads WHERE id = 'gone';
-         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE user_connections DROP COLUMN server_json; ALTER TABLE messages DROP COLUMN provider_id;
+         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE user_connections DROP COLUMN server_json; ALTER TABLE user_connections DROP COLUMN follows_replaced; DROP TABLE seen_databases; ALTER TABLE messages DROP COLUMN provider_id;
          ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format;
          ALTER TABLE connections DROP COLUMN agent_reads;
          PRAGMA user_version = 3;"

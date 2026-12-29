@@ -231,6 +231,7 @@ describe("other databases of a stored connection", () => {
         kind: "addDatabases",
         source: { kind: "existing", connectionId: "con_1" },
         databases: ["shop"],
+        listed: ["billing", "crm", "shop", "wiki"],
       },
     ]);
     expect(state.databases.names).toEqual(["wiki"]);
@@ -270,5 +271,26 @@ describe("what is said about several databases", () => {
     expect(addedText({ connections: [], failed: { database: "c", error } })).toContain(
       "c could not be added. The disk is full.",
     );
+  });
+});
+
+describe("databases that appeared since", () => {
+  it("stay marked when the list is read again, and are sent as seen", async () => {
+    const all = ["billing", "crm", "shop"];
+    const { state, transport } = await open({
+      draft: existing(),
+      reports: [
+        passedReport({ databases: all, newDatabases: ["shop"] }),
+        passedReport({ databases: all }),
+      ],
+    });
+    await state.check();
+    await state.check();
+    expect(state.databases.isNew("shop")).toBe(true);
+    expect(state.databases.isNew("crm")).toBe(false);
+    state.databases.toggle("crm");
+    await state.addOthers();
+    expect(sent(transport.requests, "addDatabases")[0]?.listed).toEqual(all);
+    expect(state.databases.isNew("shop")).toBe(true);
   });
 });

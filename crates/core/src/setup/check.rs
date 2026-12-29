@@ -5,9 +5,10 @@ use crate::{
     changes::write_rights,
     engine::EngineRules,
     restricted::RestrictedColumns,
-    runtime::ConnRuntime,
+    runtime::{ConnRuntime, is_new_copy},
     setup::{
         accounts::creation_of,
+        databases::has_login_of,
         found::found_tables,
         script::{Purpose, ScriptInput, access_script},
         secrets::resolve_secrets,
@@ -41,6 +42,7 @@ struct Progress {
     agent_access: AgentAccess,
     account_creation: AccountCreation,
     databases: Option<Vec<String>>,
+    new_databases: Vec<String>,
     catalog: Option<Vec<CatalogTable>>,
     outcome: CheckOutcome,
 }
@@ -57,6 +59,7 @@ impl Progress {
             agent_access: AgentAccess::NotChecked,
             account_creation: AccountCreation::NotChecked,
             databases: None,
+            new_databases: Vec::new(),
             catalog: None,
             outcome: CheckOutcome::Failed,
         }
@@ -263,6 +266,7 @@ impl Service {
             agent_access: progress.agent_access,
             account_creation: progress.account_creation,
             databases: progress.databases,
+            new_databases: progress.new_databases,
             tables: progress
                 .catalog
                 .as_deref()
@@ -587,16 +591,45 @@ impl Service {
         });
         self.read_catalog(session, found).await;
         found.begin(CheckStepKind::Identity);
-        self.compare_identity(valid, existing, &identity.fingerprint, found);
+        self.compare_identity(valid, existing, &identity, found);
         found.begin(CheckStepKind::AgentAccess);
         Self::check_agent_access(session, found);
         if valid.server().is_some() {
             found.learn(|progress| progress.account_creation = creation_of(valid, session));
             // Only an offer to add more, so a server that does not say is no problem.
             if let Ok(names) = self.read_databases(valid, session).await {
-                found.learn(|progress| progress.databases = names);
+                let new = match (existing, &names) {
+                    (Some(rt), Some(names)) => self.show_databases(rt, valid, names).await,
+                    _ => Vec::new(),
+                };
+                found.learn(|progress| {
+                    progress.databases = names;
+                    progress.new_databases = new;
+                });
             }
         }
+    }
+
+    /// The databases that are news to the person, who sees this list now. Only for the server that
+    /// the connection is stored with: the form can lead to another one.
+    async fn show_databases(
+        &self,
+        rt: &ConnRuntime,
+        valid: &ValidDraft,
+        names: &[String],
+    ) -> Vec<String> {
+        if !has_login_of(rt, &valid.endpoint) {
+            return Vec::new();
+        }
+        let shown = async {
+            let new = self.note_databases(rt, names).await?;
+            self.saw_databases(rt, names).await?;
+            Ok::<_, ServiceError>(new)
+        };
+        shown.await.unwrap_or_else(|error| {
+            tracing::warn!(code = ?error.code, "the databases of a server could not be compared");
+            Vec::new()
+        })
     }
 
     async fn read_catalog(&self, session: &mut dyn Session, found: &Findings) {
@@ -650,7 +683,7 @@ impl Service {
         &self,
         valid: &ValidDraft,
         existing: Option<&ConnRuntime>,
-        fingerprint: &str,
+        identity: &ServerIdentity,
         found: &Findings,
     ) {
         let known = existing
@@ -666,11 +699,26 @@ impl Service {
                 StepStatus::Passed,
                 "Mirno will remember this database the first time it uses the connection.",
             ),
-            Some(known) if known == fingerprint => (
+            Some(known) if known == identity.fingerprint => (
                 IdentityFinding::Same,
                 StepStatus::Passed,
                 "This is the same database as before.",
             ),
+            Some(known) if is_new_copy(&known, identity, &valid.database()) => {
+                if valid.follows_replaced {
+                    (
+                        IdentityFinding::Replaced,
+                        StepStatus::Passed,
+                        "The database was created again on the same server. Mirno uses the new copy, as you chose. Access granted for the old one ends.",
+                    )
+                } else {
+                    (
+                        IdentityFinding::Different,
+                        StepStatus::NeedsConfirmation,
+                        "The database was dropped and created again on the same server. To use the new copy, accept it when you save. Access granted for the old one ends.",
+                    )
+                }
+            }
             Some(_) => (
                 IdentityFinding::Different,
                 StepStatus::NeedsConfirmation,

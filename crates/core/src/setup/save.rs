@@ -110,6 +110,7 @@ fn opens_reading(
         || !identity.is_kept
         || identity.is_replaced
         || identity.loses_encryption
+        || (valid.follows_replaced && !rt.follows_replaced())
         || shows_more
 }
 
@@ -170,7 +171,7 @@ struct Agreed {
 }
 
 impl Service {
-    pub(super) async fn record_connection(
+    pub(crate) async fn record_connection(
         &self,
         request_id: &str,
         rt: &ConnRuntime,
@@ -538,6 +539,7 @@ impl Service {
             secrets: plan.states(),
             homes: plan.homes(),
             server: Arc::new(Mutex::new(server)),
+            follows_replaced: valid.follows_replaced,
         };
         let outcome = match (valid.connection_id.is_some(), upsert.revision_bumped) {
             (false, _) => Outcome::ConnectionCreated,
@@ -590,13 +592,14 @@ impl Service {
         set_default: bool,
     ) -> Result<ConnectionUpsert, ServiceError> {
         let id = seed.connection_id.clone();
-        let record = record_for(seed, &user_fingerprint(seed, epoch));
+        let record = record_for(seed, &user_fingerprint(seed, epoch, valid.follows_replaced));
         let user_record = UserConnectionRecord {
             id: id.clone(),
             endpoint: valid.endpoint.clone(),
             epoch,
             homes: plan.homes(),
             server,
+            follows_replaced: valid.follows_replaced,
         };
         let (keep, accepted) = (identity.is_kept, identity.accepted.clone());
         let undo = self.write_secrets(&id, plan).await?;

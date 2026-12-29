@@ -48,6 +48,8 @@ export interface FormValues {
   agentReads: AgentReads;
   /** The columns agents never read. */
   restricted: RestrictedColumn[];
+  /** A new copy under the same name takes the place of the database without a question. */
+  followsReplaced: boolean;
 }
 
 export function engineLabel(engine: Dialect): string {
@@ -116,6 +118,7 @@ export function blankValues(): FormValues {
     },
     agentReads: "ask",
     restrictedColumns: [],
+    followsReplaced: false,
   });
 }
 
@@ -145,6 +148,7 @@ export function fromDraft(draft: ConnectionDraft): FormValues {
     sshKeyPath: "",
     agentReads: draft.agentReads,
     restricted: draft.restrictedColumns.map((column) => ({ ...column })),
+    followsReplaced: draft.followsReplaced,
   };
   const endpoint = draft.endpoint;
   if (endpoint.kind === "sqlite") {
@@ -229,6 +233,7 @@ export function toDraft(values: FormValues): ConnectionDraft {
     endpoint: endpointOf(values),
     agentReads: values.agentReads,
     restrictedColumns: values.restricted.map(({ table, column }) => ({ table, column })),
+    followsReplaced: values.followsReplaced && mayFollowReplaced(values),
   };
 }
 
@@ -245,6 +250,11 @@ export function usesChangePassword(values: FormValues): boolean {
 
 export function usesPassphrase(values: FormValues): boolean {
   return values.engine !== "sqlite" && values.ssh && values.sshAuth === "keyFile";
+}
+
+/** Whether new copies can take the place of the database. The service refuses it elsewhere. */
+export function mayFollowReplaced(values: FormValues): boolean {
+  return values.engine === "postgres" && !isStrictEnvironment(values.environment);
 }
 
 export function isLowering(from: Environment, to: Environment): boolean {
@@ -304,6 +314,7 @@ export function opensReading(before: FormValues | null, after: FormValues): bool
     before?.agentReads !== "withoutAsking" ||
     leadsElsewhere(before, after) ||
     (before.tls !== "unencrypted" && after.tls === "unencrypted") ||
+    (after.followsReplaced && !before.followsReplaced) ||
     before.restricted.some((column) => !hides(after.restricted, column))
   );
 }

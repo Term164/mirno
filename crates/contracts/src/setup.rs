@@ -176,6 +176,11 @@ contract! {
         pub agent_reads: AgentReads,
         /// Values of these columns never reach agents or MCP clients.
         pub restricted_columns: Vec<RestrictedColumn>,
+        /// A database that was dropped and created again under the same name on the same server takes
+        /// the place of the known one without a question. PostgreSQL only, and refused where
+        /// production's rules apply. Access of agents ends each time.
+        #[serde(default)]
+        pub follows_replaced: bool,
     }
 }
 
@@ -318,6 +323,8 @@ contract! {
         /// A new connection or a changed endpoint. The identity is learned again on first use.
         WillBeLearned,
         Same,
+        /// The database was dropped and created again, and the draft says that the new copy is used.
+        Replaced,
         /// The endpoint is the same but another database answered. Saving needs
         /// `acceptDatabase` with the report's `identityToken`.
         Different,
@@ -410,6 +417,8 @@ contract! {
         /// The databases of this server that the login can open. `None` when the engine has no such
         /// list or it was not read. A PostgreSQL draft without a database is checked for this alone.
         pub databases: Option<Vec<String>>,
+        /// Those of `databases` that appeared since a person last saw the list of this server.
+        pub new_databases: Vec<String>,
         /// What a person can hide from agents. `None` when the definitions were not read.
         pub tables: Option<Vec<FoundTable>>,
         /// Creates an account that can only read.
@@ -481,7 +490,13 @@ contract! {
         },
         /// Adds one connection for each picked PostgreSQL database, grouped under their server. Asks
         /// nothing outside the window, so it lets no agent read without asking and makes no accounts.
-        AddDatabases { source: DatabaseSource, databases: Vec<String> },
+        AddDatabases {
+            source: DatabaseSource,
+            databases: Vec<String>,
+            /// Every name the person could pick from. One that is not among them counts as new.
+            #[serde(default)]
+            listed: Vec<String>,
+        },
         /// Asks for a native confirmation, then removes the connection. Threads and artifacts
         /// stay readable as history, but nothing can run on them.
         RemoveConnection { connection_id: ConnectionId },

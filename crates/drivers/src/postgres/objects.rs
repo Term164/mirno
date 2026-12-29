@@ -150,7 +150,7 @@ const DATABASES: &str = "SELECT d.datname::text FROM pg_catalog.pg_database d
          LIMIT $1";
 
 pub(super) async fn databases(tx: &Transaction<'_>) -> Result<Vec<String>, Failed> {
-    let limit = i64::try_from(limits::MAX_DATABASES).unwrap_or(i64::MAX);
+    let limit = i64::try_from(crate::DATABASES_MAX).unwrap_or(i64::MAX);
     let rows = tx.query(DATABASES, &[&limit]).await?;
     rows.iter().map(|row| get(row, 0)).collect()
 }

@@ -221,7 +221,10 @@ impl Service {
             restricted_columns: record.restricted_columns,
             agent_reads: record.agent_reads,
         };
-        let fresh = record_for(&seed, &user_fingerprint(&seed, user.epoch));
+        let fresh = record_for(
+            &seed,
+            &user_fingerprint(&seed, user.epoch, user.follows_replaced),
+        );
         // The address comes from the store, so it is the one the identity was learned at.
         let upsert = self
             .db(move |db| db.upsert_connection_keeping(&fresh, true))
@@ -232,6 +235,7 @@ impl Service {
             secrets: EachSecret::from_fn(|kind| held.get(kind).state),
             homes: user.homes,
             server: Arc::new(Mutex::new(user.server)),
+            follows_replaced: user.follows_replaced,
         };
         self.install_stored(seed, upsert, Some(meta), now).await
     }

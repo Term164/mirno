@@ -47,7 +47,12 @@ impl Server {
         names: &[&str],
     ) -> Result<(Vec<Connection>, Option<NotAdded>), ServiceError> {
         let databases = names.iter().map(|&n| n.to_owned()).collect();
-        match call(&self.h, SetupRequest::AddDatabases { source, databases }).await? {
+        let request = SetupRequest::AddDatabases {
+            source,
+            databases,
+            listed: self.db.databases.lock().unwrap().clone().unwrap(),
+        };
+        match call(&self.h, request).await? {
             SetupResponse::AddDatabases { added, failed } => Ok((added, failed)),
             other => panic!("{other:?}"),
         }
@@ -333,4 +338,53 @@ async fn servers_do_not_mix_even_at_one_address() {
     assert_ne!(first[0].server, second[0].server);
     assert_eq!(s.resave(&first[0], |_| {}, password("next")).await, None);
     assert_eq!(s.password_of(&second[0].id), SENTINEL);
+}
+
+#[tokio::test]
+async fn the_server_tells_what_is_gone_and_what_is_new() {
+    let s = server_with(&["crm", "shop", "wiki"]).await;
+    let added = s.add_new(&["crm", "shop"]).await;
+    let connect = |c: &Connection| Request::Connect {
+        connection_id: c.id.clone(),
+    };
+    let news = async || {
+        let mut all = connections_of(&s.h, &s.project).await;
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all.iter()
+            .map(|c| (c.missing, c.new_on_server))
+            .collect::<Vec<_>>()
+    };
+    s.h.req(connect(&added[0])).await.unwrap();
+    // The one that was listed and not picked is no news.
+    assert_eq!(news().await, [(false, 0), (false, 0)]);
+    let list = |names: &[&str]| {
+        *s.db.databases.lock().unwrap() = Some(names.iter().map(|&n| n.to_owned()).collect());
+    };
+    list(&["crm", "sales", "wiki"]);
+    s.h.req(connect(&added[0])).await.unwrap();
+    assert_eq!(news().await, [(false, 1), (true, 1)]);
+    // The list in the setup window marks it, and from then on a person has seen it.
+    let d = load(&s.h, &added[0].id).await.0;
+    let report = check(&s.h, d.clone(), keep()).await;
+    assert_eq!(report.new_databases, ["sales"]);
+    assert_eq!(news().await, [(false, 0), (true, 0)]);
+    assert!(check(&s.h, d, keep()).await.new_databases.is_empty());
+    list(&["crm", "sales", "shop", "wiki"]);
+    s.h.req(connect(&added[0])).await.unwrap();
+    assert_eq!(news().await, [(false, 0), (false, 0)]);
+}
+
+#[tokio::test]
+async fn new_copies_are_chosen_for_all_that_are_added_and_for_later_ones() {
+    let s = server_with(&["crm", "shop"]).await;
+    let mut d = s.typed();
+    d.follows_replaced = true;
+    let (added, _) = s.add(Server::typed_source(d), &["crm"]).await.unwrap();
+    let (later, _) = s.add(existing(&added[0]), &["shop"]).await.unwrap();
+    for c in added.iter().chain(&later) {
+        assert!(load(&s.h, &c.id).await.0.follows_replaced, "{}", c.name);
+    }
+    // A new password reaches the other one and leaves the choice as it is.
+    s.resave(&added[0], |_| {}, password("another")).await;
+    assert!(load(&s.h, &later[0].id).await.0.follows_replaced);
 }

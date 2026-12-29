@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectionId, Receipt } from "@mirno/contracts";
-import { changeSince, staleTitle } from "./stale";
+import { changeSince, replacedSince, staleTitle } from "./stale";
 
 describe("staleTitle", () => {
   it("says reconnecting while the connection is being made", () => {
@@ -11,6 +11,16 @@ describe("staleTitle", () => {
     for (const status of ["disconnected", "failed", "indexing", null] as const) {
       expect(staleTitle("Orders", status)).toBe("Stale. Orders is not connected.");
     }
+  });
+});
+
+describe("replacedSince", () => {
+  it("counts only a copy that came after the rows were read", () => {
+    const at = "2026-01-02T10:00:00Z";
+    expect(replacedSince(at, "2026-01-02T09:00:00Z")).toBe(at);
+    expect(replacedSince(at, "2026-01-02T11:00:00Z")).toBeNull();
+    expect(replacedSince(undefined, at)).toBeNull();
+    expect(replacedSince(at, null)).toBeNull();
   });
 });
 

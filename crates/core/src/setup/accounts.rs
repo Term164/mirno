@@ -11,8 +11,12 @@ use super::{
     validate::{ValidDraft, is_exposed, to_endpoint},
 };
 use crate::{
-    Service, changes::write_rights, engine::EngineRules, restricted::RestrictedColumns,
-    runtime::ConnRuntime, util::invalid,
+    Service,
+    changes::write_rights,
+    engine::EngineRules,
+    restricted::RestrictedColumns,
+    runtime::{ConnRuntime, is_new_copy},
+    util::invalid,
 };
 use mirno_contracts::{
     AccountCreation, Capability, CatalogTable, CreatedAccounts, DraftEndpoint, DraftSecrets,
@@ -203,7 +207,11 @@ impl Service {
             return Err(refused(ErrorCode::PermissionDenied, CANNOT_MAKE));
         };
         let identity = session.identity().clone();
-        if expected.is_some_and(|expected| expected != identity.fingerprint) {
+        let is_expected = |expected: &str| {
+            expected == identity.fingerprint
+                || (valid.follows_replaced && is_new_copy(expected, &identity, &valid.database()))
+        };
+        if expected.is_some_and(|expected| !is_expected(expected)) {
             return Err(refused(
                 ErrorCode::IdentityMismatch,
                 "Another database answers at this address than the one Mirno knew. Test the connection and decide about it first.",
