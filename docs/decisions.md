@@ -284,6 +284,8 @@ How it works is in [Changing data](changes.md).
   Why: PostgreSQL refuses to drop or rename a database while a session is open, so Mirno would have broken the job that makes the copy. Each query pays for a new connection instead. (2026-12-29)
 - Mirno asks a server for its databases while it reads table definitions, and shows how many are new and which are gone. It adds and removes none by itself, and leaves out the names of new ones in the main window.
   Why: What is in Mirno is what a person picked. A database that is gone for an hour while it is made again must not lose its history. (2026-12-29)
+- Databases added from a stored connection get its label, such as Local or Production, and the window names that label before they are added.
+  Why: The label decides which rules hold. A live database added beside a local one would get the loose ones without anybody noticing. (2026-12-29)
 
 ## What Mirno stores
 
