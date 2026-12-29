@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { DropdownMenu } from "bits-ui";
   import {
     ChevronDown,
     ChevronRight,
@@ -20,7 +19,7 @@
     Zap,
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
-  import { TargetBadge, inert } from "@mirno/views";
+  import { inert } from "@mirno/views";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import {
@@ -39,13 +38,12 @@
   import { areasOfDatabase } from "../lib/map/areas";
   import { prefs } from "../lib/prefs.svelte";
   import CatalogError from "./CatalogError.svelte";
-  import ConnectionChoices from "./ConnectionChoices.svelte";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
   const commands = useCommands();
 
-  const connection = $derived(app.exploredConnection);
+  const connection = $derived(app.defaultConnection);
   const cat = $derived(connection ? app.connections.catalogs.get(connection.id) : undefined);
   const catalog = $derived(cat?.catalog ?? null);
 
@@ -159,54 +157,6 @@
       Add a connection
     </button>
   {:else}
-    <div class="which">
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger class="explorer-pick">
-          {#if connection}
-            <TargetBadge
-              environment={connection.environment}
-              permission={connection.permission}
-              snapshotAt={connection.snapshotAt ?? null}
-              name={connection.name}
-              showName
-            />
-          {/if}
-          <span class="mirno-sr-only">. Connection to explore</span>
-          <ChevronDown size={14} aria-hidden="true" />
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
-            <ConnectionChoices
-              chosen={connection?.id}
-              onChoose={(id) => (app.workspace.exploredId = id)}
-            />
-            <DropdownMenu.Separator class="mirno-menu-sep" />
-            <DropdownMenu.Item
-              class="mirno-menu-item"
-              onSelect={() => void commands.get("addConnection").run()}
-            >
-              Add a connection…
-            </DropdownMenu.Item>
-            {#if connection?.userDefined}
-              <DropdownMenu.Item
-                class="mirno-menu-item"
-                onSelect={() =>
-                  void app.openSetup({
-                    projectId: connection.projectId,
-                    connectionId: connection.id,
-                  })}
-              >
-                Edit {connection.name}…
-              </DropdownMenu.Item>
-            {:else if connection}
-              <p class="mirno-menu-note">
-                Sample connections come with Mirno and cannot be edited.
-              </p>
-            {/if}
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-    </div>
     <div class="fresh">
       {#if catalog}
         <span>
@@ -247,7 +197,12 @@
       />
     {/if}
 
-    {#if catalog}
+    {#if catalog && catalog.tables.length === 0}
+      <p class="mirno-empty" role="status">
+        {inert(connection?.name ?? "This database")} has no tables that this login can see.
+      </p>
+    {/if}
+    {#if catalog && (nodes.length > 0 || filter !== "")}
       <label class="find">
         <Search size={14} aria-hidden="true" />
         <input
@@ -371,35 +326,8 @@
 </div>
 
 <style>
-  .which {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  :global(.explorer-pick) {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: var(--mirno-row-height);
-    min-width: 0;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
-  }
   .fresh > span {
     flex: 1;
-  }
-  :global(.explorer-pick > svg) {
-    flex: none;
-  }
-  /* A narrow pane has no room for "Production dump · 18 Dec snapshot" on one line. */
-  :global(.explorer-pick .badge) {
-    flex-wrap: wrap;
-    row-gap: 0;
   }
   .fresh {
     display: flex;

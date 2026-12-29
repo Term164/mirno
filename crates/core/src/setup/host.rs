@@ -11,6 +11,8 @@ use std::{path::PathBuf, sync::Arc};
 pub struct SetupTarget {
     pub project_id: Option<ProjectId>,
     pub connection_id: Option<ConnectionId>,
+    /// Shows what else the server of that connection has, to add some of it.
+    pub other_databases: bool,
 }
 
 /// The windows only the host can open. The webview reaches them only through requests.

@@ -43,6 +43,8 @@ export type Phase = "starting" | "ready" | "failed";
 interface SetupAddress {
   projectId: ProjectId | null;
   connectionId: ConnectionId | null;
+  /** Lists the other databases of the server of that connection, to add some of them. */
+  otherDatabases: boolean;
 }
 
 /** What the service can ask of the window itself. */
@@ -153,6 +155,7 @@ export class AppState implements StateHost {
     return this.projectId ? this.connections.ofProject(this.projectId) : [];
   }
 
+  /** The current connection of the project: for the Explorer, for new tabs and for questions. */
   get defaultConnection(): Connection | null {
     const id = this.project?.defaultConnectionId ?? null;
     return this.projectConnections.find((c) => c.id === id) ?? null;
@@ -162,11 +165,6 @@ export class AppState implements StateHost {
   get addTarget(): ProjectId | null {
     const project = this.project;
     return project && !project.sampleData ? project.id : null;
-  }
-
-  /** The connection whose tables the Explorer lists. Each project keeps its own. */
-  get exploredConnection(): Connection | null {
-    return this.connection(this.workspace.exploredId) ?? this.defaultConnection;
   }
 
   connection(id: ConnectionId | null | undefined): Connection | null {
@@ -237,8 +235,11 @@ export class AppState implements StateHost {
     await this.#load(this.workspace, { connect: !this.workspace.loads.used });
   }
 
-  async setDefaultConnection(connectionId: ConnectionId): Promise<void> {
+  /** Makes a connection the current one. Open tabs keep theirs. */
+  async chooseConnection(connectionId: ConnectionId): Promise<void> {
     if (!this.projectId) return;
+    const { workspace } = this;
+    const front = workspace.tabs.activeId;
     try {
       const response = await this.client.request({
         kind: "setDefaultConnection",
@@ -248,9 +249,11 @@ export class AppState implements StateHost {
       this.projects = this.projects.map((p) =>
         p.id === response.project.id ? response.project : p,
       );
+      // The person may have gone on to another tab, which has a connection of its own.
+      if (workspace.tabs.activeId === front) workspace.tabs.askAbout(connectionId);
       void this.connections.loadCatalog(connectionId);
       announcer.say(
-        `New tabs will use ${this.connection(connectionId)?.name ?? "the selected connection"}. Open tabs keep their own target.`,
+        `Questions, new tabs and the Explorer now use ${this.connection(connectionId)?.name ?? "the selected connection"}. Open tabs keep theirs.`,
       );
     } catch (error) {
       this.report(error);
@@ -258,13 +261,15 @@ export class AppState implements StateHost {
   }
 
   /**
-   * The connection a prompt would read from: the one of the tab in front, which the window names
-   * above it, else the project default. The pane shows this one and the message goes to it.
+   * The connection a prompt would read from: the one the person picked since the tab in front came
+   * there, else the one of that tab, else the current one. The pane shows it and the message goes
+   * to it.
    */
   get promptConnection(): Connection | null {
     return (
-      this.connection(this.tabs.active?.promptConnectionOf(this.tabLookup)) ??
-      this.defaultConnection
+      this.connection(
+        this.tabs.askedAbout ?? this.tabs.active?.promptConnectionOf(this.tabLookup),
+      ) ?? this.defaultConnection
     );
   }
 
@@ -502,12 +507,14 @@ export class AppState implements StateHost {
     const address = {
       projectId: target.projectId ?? null,
       connectionId: target.connectionId ?? null,
+      otherDatabases: target.otherDatabases ?? false,
     };
     try {
       await this.client.request({ kind: "openSetup", ...address });
     } catch (error) {
       return toServiceError(error);
     }
-    return this.pageOpener("setup", address) ? null : TAB_BLOCKED;
+    const page = { ...address, otherDatabases: address.otherDatabases ? "true" : null };
+    return this.pageOpener("setup", page) ? null : TAB_BLOCKED;
   }
 }

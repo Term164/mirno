@@ -1,7 +1,7 @@
 <script lang="ts">
   import { StateNotice, counted, environmentLabel } from "@mirno/views";
   import { useSetup } from "../../lib/setup/context";
-  import { addedText } from "../../lib/setup/text";
+  import { addedText, namesText } from "../../lib/setup/text";
   import DatabaseList from "./DatabaseList.svelte";
 
   /** More databases of the server of a stored connection. */
@@ -9,9 +9,10 @@
   const { databases } = setup;
   const blocker = $derived(setup.addBlocker);
   const count = $derived(databases.picked.length);
-  /** Only a stored connection can be added to, so what counts is the label that is stored. */
-  const label = $derived(environmentLabel((setup.original ?? setup.values).environment));
-  const others = $derived(new Intl.ListFormat("en").format(setup.sameServer));
+  /** Only a stored connection can be added to, so what counts is what is stored. */
+  const stored = $derived(setup.original ?? setup.values);
+  const label = $derived(environmentLabel(stored.environment));
+  const others = $derived(namesText(setup.sameServer));
 </script>
 
 <section aria-labelledby="sec-others">
@@ -46,6 +47,7 @@
     <DatabaseList labelledby="sec-others" />
     <p class="muted">
       They are added as {label}, like this connection, with its address, login and hidden columns.
+      {#if stored.followsReplaced}New copies replace them too.{/if}
       Agents never read them without asking you. Add databases of another kind as a new connection.
     </p>
     <button

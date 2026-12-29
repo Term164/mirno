@@ -67,15 +67,15 @@ describe("tabs and projects", () => {
     expect(composer.text).toBe("For the first");
   });
 
-  it("lists the tables of each project's own connection in the Explorer", async () => {
+  it("keeps the current connection of each project", async () => {
     const { app, transport } = await open("fresh");
     const first = app.projectId!;
     const picked = app.projectConnections.find((c) => c.id !== app.defaultConnection?.id)!;
-    app.workspace.exploredId = picked.id;
+    await app.chooseConnection(picked.id);
     await app.selectProject(secondProject(app, transport).id);
-    expect(app.exploredConnection?.id).toBe("con_other");
+    expect(app.defaultConnection?.id).toBe("con_other");
     await app.selectProject(first);
-    expect(app.exploredConnection?.id).toBe(picked.id);
+    expect(app.defaultConnection?.id).toBe(picked.id);
   });
 
   it("shows a tab another program asked for, in its own project", async () => {

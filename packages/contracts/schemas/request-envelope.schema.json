@@ -1365,7 +1365,7 @@
           ]
         },
         {
-          "description": "Asks the host to open the trusted setup window, for a new connection or for an\nexisting one. It does nothing else: the window carries its own requests.",
+          "description": "Asks the host to open the trusted setup window, for a new connection or for an\nexisting one. It does nothing else: the window carries its own requests.\n`other_databases` shows what else the server of that connection has, to add some of it.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1383,11 +1383,15 @@
                 "string",
                 "null"
               ]
+            },
+            "otherDatabases": {
+              "type": "boolean"
             }
           },
           "additionalProperties": false,
           "required": [
-            "kind"
+            "kind",
+            "otherDatabases"
           ]
         },
         {

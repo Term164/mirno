@@ -523,8 +523,20 @@ How it works is in [Changing data](changes.md).
   Why: The inspector opens under the grid and hid the value it shows. A row that a person scrolled away from must not jump back. (2026-12-24)
 - The tab strip ends with a list of all open tabs. Its button says "new" when a tab that is out of view has a result nobody has looked at.
   Why: A strip that scrolls hides tabs, and a result that arrives in the background must be found without scrolling. (2026-12-24)
-- A question goes to the connection of the tab in front, for a change as for a query. The default for new tabs counts only when the tab names none.
+- A question goes to the connection of the tab in front, for a change as for a query. The current one counts only when the tab names none.
   Why: With a change on Production in front, the pane named another database than the window did. Reading is still asked for per connection. (2026-12-24)
+- A project has one current database, for the Explorer, for new tabs and for questions. Open tabs keep theirs.
+  Why: The Explorer had a choice of its own, so it could show one database while questions went to another. (2026-12-29)
+- There is one picker of databases. It opens from the top of the project pane and from the name under the message field, and a database picked there is the one the next question goes to, until another tab comes to the front.
+  Why: There were two menus for two choices, and the name under the message field looked like a button and was none. With 25 databases the last ones were below the edge of the window. (2026-12-29)
+- The picker names the label once for a server when all its databases share it, and on each of them when they do not.
+  Why: The same words on 25 rows hid the names. A database with another label must stand out. (2026-12-29)
+- The button at the top of the project pane says the name and the environment. What is allowed there stands in the picker, under the message field and above each tab.
+  Why: All three together take more than the width of the pane, and broke into three lines. (2026-12-29)
+- A search field is part of the picker only from a certain number of databases on. The number is in the defaults.
+  Why: With three of them it is one more thing to look at. The arrow keys work either way. (2026-12-29)
+- Enter in the search for databases of the setup window picks the one that is left. With several left it goes to them and picks none.
+  Why: The first of several is a guess, and a database that was picked by mistake is added with the others. (2026-12-29)
 - Showing a closed tab again is a request of its own, `openArtifact`. Reading a tab changes nothing.
   Why: The window brought tabs back without telling the service, which then refused to run them. (2026-12-24)
 - Deleting a thread leaves its open tabs open.

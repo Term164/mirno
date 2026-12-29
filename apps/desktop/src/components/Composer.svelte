@@ -1,10 +1,11 @@
 <script lang="ts">
   import { ArrowUp, Paperclip, Square, X } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
-  import { StateNotice, TargetBadge, isComposing } from "@mirno/views";
+  import { StateNotice, isComposing } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
   import { providerStatusText } from "../lib/rules/provider";
+  import ConnectionPicker from "./ConnectionPicker.svelte";
   import ModelPicker from "./ModelPicker.svelte";
   import ProviderDisclosure from "./ProviderDisclosure.svelte";
   import SummaryOffer from "./SummaryOffer.svelte";
@@ -133,12 +134,10 @@
   <div class="row">
     <div class="target">
       {#if target}
-        <TargetBadge
-          environment={target.environment}
-          permission={target.permission}
-          snapshotAt={target.snapshotAt ?? null}
-          name={target.name}
-          showName
+        <ConnectionPicker
+          connection={target}
+          purpose="Change the database for your question"
+          side="top"
         />
       {/if}
     </div>

@@ -34,8 +34,8 @@
       <AgentSetup level={3} onReady={() => ui.composerFocus.request()} />
       <h2 class="or">Or start without one</h2>
       <p>
-        Pick a table in the Explorer, or write SQL. New tabs start on {app.defaultConnection
-          ?.name ?? "the first connection"}.
+        Pick a table in the Explorer, or write SQL. Both use {app.defaultConnection?.name ??
+          "the first connection"}.
       </p>
       <div class="actions">
         <button type="button" class="m-btn" onclick={() => void commands.get("newTab").run()}>

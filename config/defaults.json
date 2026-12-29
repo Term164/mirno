@@ -217,6 +217,7 @@
     "pathMaxChars": 1024,
     "entryMaxChars": 1024,
     "restrictedColumnsMax": 200,
+    "databasesNamedMax": 5,
     "sensitiveColumnNames": [
       "password",
       "passwd",
@@ -302,6 +303,7 @@
     "scriptPreviewRows": 14
   },
   "palette": { "threadsListed": 20 },
+  "connectionPicker": { "searchFrom": 8 },
   "themes": {
     "fileMaxBytes": 16384,
     "nameMaxChars": 40,

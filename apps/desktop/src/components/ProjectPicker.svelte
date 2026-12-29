@@ -1,20 +1,16 @@
 <script lang="ts">
   import { Check, ChevronDown, ChevronRight, Pencil, Plus } from "@lucide/svelte";
   import { DropdownMenu } from "bits-ui";
-  import { presentTarget } from "@mirno/views";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
-  import ConnectionChoices from "./ConnectionChoices.svelte";
+  import ConnectionPicker from "./ConnectionPicker.svelte";
 
   const app = useApp();
   const commands = useCommands();
-  const defaultConnection = $derived(app.defaultConnection);
   const shownConnection = $derived(app.tabs.active?.connectionOf(app.tabLookup) ?? null);
-  /** Coloured only when a new tab would start somewhere else than the tab in front. */
-  const defaultTone = $derived(
-    defaultConnection && shownConnection !== null && shownConnection !== defaultConnection.id
-      ? presentTarget(defaultConnection).tone
-      : null,
+  /** The tab in front keeps its own database, so the name says what this one is for. */
+  const differs = $derived(
+    shownConnection !== null && shownConnection !== app.defaultConnection?.id,
   );
 </script>
 
@@ -86,32 +82,13 @@
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
 
-  <DropdownMenu.Root>
-    <DropdownMenu.Trigger
-      class="newtabs-btn"
-      data-tone={defaultTone}
-      disabled={app.projectConnections.length === 0}
-      title={defaultConnection?.name}
-      aria-label="New tabs · {defaultConnection?.name ??
-        'none'}. Change the connection for new tabs"
-    >
-      New tabs · {defaultConnection?.name ?? "none"}
-    </DropdownMenu.Trigger>
-    <DropdownMenu.Portal>
-      <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
-        <DropdownMenu.Group>
-          <DropdownMenu.GroupHeading class="mirno-menu-heading">
-            New tabs start on
-          </DropdownMenu.GroupHeading>
-          <ConnectionChoices
-            chosen={defaultConnection?.id}
-            onChoose={(id) => void app.setDefaultConnection(id)}
-          />
-        </DropdownMenu.Group>
-        <p class="mirno-menu-note">Open tabs keep the connection they started on.</p>
-      </DropdownMenu.Content>
-    </DropdownMenu.Portal>
-  </DropdownMenu.Root>
+  <ConnectionPicker
+    connection={app.defaultConnection}
+    purpose="Change the current database"
+    before={differs ? "New tabs" : undefined}
+    stacked
+    class="current-database"
+  />
 </div>
 
 <style>
@@ -136,11 +113,9 @@
     line-height: var(--mirno-leading-heading);
     font-weight: 700;
   }
-  :global(.project-btn),
-  :global(.newtabs-btn) {
+  :global(.project-btn) {
     max-width: calc(100% + 8px);
   }
-  :global(.newtabs-btn),
   .name {
     min-width: 0;
     overflow: hidden;
@@ -150,39 +125,17 @@
   :global(.project-btn:hover) {
     background: var(--mirno-hover);
   }
-  :global(.newtabs-btn) {
-    min-height: var(--mirno-hit);
-    padding: 0 8px;
-    margin-left: -8px;
-    border: 0;
-    border-radius: var(--mirno-radius-control);
-    background: none;
-    color: var(--mirno-muted);
-    font-weight: 500;
+  :global(.connection-pick.current-database) {
+    width: 100%;
+    min-height: var(--mirno-row-height);
+    border-color: var(--mirno-edge);
+    background: var(--mirno-surface);
   }
-  :global(.newtabs-btn[data-tone="accent"]) {
-    color: var(--mirno-accent);
+  :global(.connection-pick.current-database > svg) {
+    margin-left: auto;
   }
-  :global(.newtabs-btn[data-tone="info"]) {
-    color: var(--mirno-info);
-  }
-  :global(.newtabs-btn[data-tone="review"]) {
-    color: var(--mirno-review);
-  }
-  :global(.newtabs-btn[data-tone="production"]) {
-    color: var(--mirno-production);
-  }
-  :global(.newtabs-btn:hover:not(:disabled)) {
-    background: var(--mirno-hover);
-    text-decoration: underline;
-  }
-  :global(.newtabs-btn:disabled) {
-    color: var(--mirno-muted);
-    cursor: not-allowed;
-  }
-  /* These buttons begin at the edge of the window, which would cut a frame around them. */
-  :global(.project-btn:focus-visible),
-  :global(.newtabs-btn:focus-visible) {
+  /* It begins at the edge of the window, which would cut a frame around it. */
+  :global(.project-btn:focus-visible) {
     outline-offset: calc(-1 * var(--mirno-ring));
   }
   .arrow {

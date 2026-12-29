@@ -69,6 +69,7 @@
     if (setup?.phase === "ready" && !loaded) {
       loaded = true;
       if (guided) focusStep();
+      else if (target.otherDatabases) void setup.listOthers();
       else void tick().then(() => document.getElementById("setup-name")?.focus());
     }
   });

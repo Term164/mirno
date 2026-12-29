@@ -6,7 +6,7 @@ describe("access requests", () => {
   async function ask() {
     const { app, transport } = await open("fresh", { confirmDelayMs: 40 });
     const production = app.projectConnections.find((c) => c.environment === "production")!;
-    await app.setDefaultConnection(production.id);
+    await app.chooseConnection(production.id);
     await app.queries.newQueryTab();
     app.threads.composer.text = "Which country gained the most signups last week?";
     await app.threads.composer.send();
@@ -29,7 +29,7 @@ describe("access requests", () => {
     const { app, transport } = await open("fresh", { confirmDelayMs: 20, confirmChoice: "cancel" });
     void transport;
     const production = app.projectConnections.find((c) => c.environment === "production")!;
-    await app.setDefaultConnection(production.id);
+    await app.chooseConnection(production.id);
     await app.queries.newQueryTab();
     app.threads.composer.text = "signups last week";
     await app.threads.composer.send();

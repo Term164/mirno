@@ -55,6 +55,7 @@ async function startSetup(target: HTMLElement, params: URLSearchParams): Promise
       target: {
         projectId: params.get("projectId") || null,
         connectionId: params.get("connectionId") || null,
+        otherDatabases: params.get("otherDatabases") === "true",
       },
     },
   });

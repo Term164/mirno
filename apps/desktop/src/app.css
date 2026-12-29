@@ -268,6 +268,13 @@ p {
 
 /* Floating surfaces from bits-ui render into the body. */
 .mirno-menu {
+  /* Never higher than the room there is, so the last choice of a long list can be reached. */
+  box-sizing: border-box;
+  max-height: var(
+    --bits-dropdown-menu-content-available-height,
+    var(--bits-context-menu-content-available-height, var(--bits-menu-content-available-height))
+  );
+  overflow: auto;
   z-index: var(--mirno-z-float);
   min-width: 200px;
   max-width: min(420px, 100vw);
@@ -300,13 +307,6 @@ p {
   cursor: pointer;
   outline: none;
   user-select: none;
-}
-
-/* For a name of any length beside what it is: what does not fit goes below it. */
-.mirno-menu-item-wraps {
-  flex-wrap: wrap;
-  row-gap: 0;
-  padding-block: 4px;
 }
 
 .mirno-menu-item[data-highlighted] {

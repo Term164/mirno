@@ -30,8 +30,8 @@ pub(crate) use validate::{endpoint_label, to_endpoint};
 
 use crate::{Service, rules::Rules, state::Serial, util::invalid};
 use mirno_contracts::{
-    ConnectionId, ErrorCode, ProjectId, ServiceError, SetupRequest, SetupRequestEnvelope,
-    SetupResponse, SetupResponseEnvelope, defaults::Setup,
+    ConnectionId, ErrorCode, ServiceError, SetupRequest, SetupRequestEnvelope, SetupResponse,
+    SetupResponseEnvelope, defaults::Setup,
 };
 use std::{
     collections::HashSet,
@@ -201,12 +201,8 @@ impl Service {
     }
 
     /// Asks the host to open the setup window. Does nothing else.
-    pub(crate) async fn open_setup(
-        &self,
-        project_id: Option<ProjectId>,
-        connection_id: Option<ConnectionId>,
-    ) -> Result<(), ServiceError> {
-        if let Some(id) = &connection_id {
+    pub(crate) async fn open_setup(&self, target: SetupTarget) -> Result<(), ServiceError> {
+        if let Some(id) = &target.connection_id {
             let rt = self.runtime(id)?;
             if rt.user.is_none() {
                 return Err(ServiceError::new(
@@ -215,20 +211,13 @@ impl Service {
                 ));
             }
         }
-        if let Some(id) = &project_id {
+        if let Some(id) = &target.project_id {
             let id = id.clone();
             let found = self.db(move |db| db.get_project(&id)).await?;
             if found.is_none() {
                 return Err(crate::util::not_found("project"));
             }
         }
-        self.setup
-            .config
-            .windows
-            .open_setup(SetupTarget {
-                project_id,
-                connection_id,
-            })
-            .await
+        self.setup.config.windows.open_setup(target).await
     }
 }
