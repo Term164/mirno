@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { StateNotice, counted } from "@mirno/views";
+  import { StateNotice, counted, environmentLabel } from "@mirno/views";
   import { useSetup } from "../../lib/setup/context";
   import { addedText } from "../../lib/setup/text";
   import DatabaseList from "./DatabaseList.svelte";
@@ -9,6 +9,8 @@
   const { databases } = setup;
   const blocker = $derived(setup.addBlocker);
   const count = $derived(databases.picked.length);
+  /** Only a stored connection can be added to, so what counts is the label that is stored. */
+  const label = $derived(environmentLabel((setup.original ?? setup.values).environment));
   const others = $derived(new Intl.ListFormat("en").format(setup.sameServer));
 </script>
 
@@ -42,6 +44,10 @@
     <p class="muted">There is no other database that this login can open.</p>
   {:else}
     <DatabaseList labelledby="sec-others" />
+    <p class="muted">
+      They are added as {label}, like this connection, with its address, login and hidden columns.
+      Agents never read them without asking you. Add databases of another kind as a new connection.
+    </p>
     <button
       type="button"
       class="m-btn"
@@ -52,10 +58,6 @@
       {count === 0 ? "Add databases" : `Add ${counted(count, "database", "databases")}`}
     </button>
     {#if blocker && !setup.busy}<p id="add-blocker" class="muted">{blocker}</p>{/if}
-    <p class="muted">
-      They get the address, login and hidden columns of this connection. Agents never read them
-      without asking you.
-    </p>
   {/if}
 </section>
 

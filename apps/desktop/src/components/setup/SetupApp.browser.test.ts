@@ -119,6 +119,8 @@ describe("several databases of one server", () => {
     await button("List the databases").click();
     const others = page.getByRole("region", { name: "Other databases on this server" });
     await others.getByRole("checkbox", { name: "shop_dump" }).click();
+    // The label decides which rules hold there, so it is said before anything is added.
+    await expect.element(others.getByText(/added as Local, like this connection/)).toBeVisible();
     await others.getByRole("button", { name: "Add 1 database" }).click();
     await expect.element(others.getByText("Added 1 database")).toBeVisible();
   });

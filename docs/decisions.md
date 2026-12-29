@@ -276,6 +276,8 @@ How it works is in [Changing data](changes.md).
   Why: A changed password would otherwise be typed once for each database. (2026-12-29)
 - Databases that are added together get no accounts made by Mirno and no reading without a question. Both are set for each one afterwards.
   Why: One yes must not open many databases that the person did not look at one by one. (2026-12-29)
+- Databases added from a stored connection get its label, such as Local or Production, and the window names that label before they are added.
+  Why: The label decides which rules hold. A live database added beside a local one would get the loose ones without anybody noticing. (2026-12-29)
 
 ## What Mirno stores
 
