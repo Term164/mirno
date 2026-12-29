@@ -59,6 +59,8 @@ import { SetupWizard } from "./wizard.svelte";
 export interface SetupTarget {
   projectId: ProjectId | null;
   connectionId: ConnectionId | null;
+  /** Lists the other databases of the server of that connection right away. */
+  otherDatabases?: boolean;
 }
 
 export type SetupPhase = "loading" | "ready" | "failed";
@@ -667,6 +669,13 @@ export class SetupState {
     } finally {
       session.checking = false;
     }
+  }
+
+  /** Lists the other databases of the server, for a window that was opened to add some. */
+  async listOthers(): Promise<void> {
+    await this.check({ quietly: true });
+    if (this.databases.names !== null) this.wizard.focusPicker.request();
+    else if (this.checkSession.report) this.focusResults.request();
   }
 
   /** The person compared the fingerprint and trusts it. The check then goes on with the key pinned. */

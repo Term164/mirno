@@ -118,7 +118,12 @@ export type Request =
   | { kind: "checkOutcome"; receiptId: ReceiptId }
   | { kind: "settleOutcome"; receiptId: ReceiptId; saved: boolean }
   | { kind: "forgetRecovery"; receiptId: ReceiptId }
-  | { kind: "openSetup"; projectId: ProjectId | null; connectionId: ConnectionId | null }
+  | {
+      kind: "openSetup";
+      projectId: ProjectId | null;
+      connectionId: ConnectionId | null;
+      otherDatabases: boolean;
+    }
   | { kind: "addSample" }
   | { kind: "checkForUpdate" }
   | { kind: "getProblemReport" }

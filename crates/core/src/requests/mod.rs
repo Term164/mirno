@@ -11,7 +11,7 @@ mod proposals;
 mod queries;
 mod threads;
 
-use crate::{Service, turns::Asked};
+use crate::{Service, SetupTarget, turns::Asked};
 use mirno_contracts::{Actor, Request, Response, ServiceError};
 use std::sync::Arc;
 
@@ -68,8 +68,14 @@ impl Service {
             Request::OpenSetup {
                 project_id,
                 connection_id,
+                other_databases,
             } => {
-                self.open_setup(project_id, connection_id).await?;
+                self.open_setup(SetupTarget {
+                    project_id,
+                    connection_id,
+                    other_databases,
+                })
+                .await?;
                 Response::OpenSetup
             }
             Request::AddSample => Response::AddSample {

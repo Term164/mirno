@@ -115,12 +115,11 @@ export class SetupWizard {
     this.testing = true;
     // Good news stands beside the button. Only trouble has a place to go to.
     await host.check({ quietly: true });
-    if (this.connectedWell) {
-      this.holding = false;
-      return;
-    }
-    this.#hold();
-    if (host.connectionReport) host.focusResults.request();
+    if (this.connectedWell) this.holding = false;
+    else this.#hold();
+    // Without a name one of several has to be chosen, and the list may be out of sight.
+    if (this.#needsPick && this.#severalListed) this.focusPicker.request();
+    else if (this.holding && host.connectionReport) host.focusResults.request();
   }
 
   /** Goes on with what was asked for before Mirno had a question of its own. */
@@ -181,6 +180,10 @@ export class SetupWizard {
     return values.engine === "postgres" && values.database.trim() === "";
   }
 
+  get #severalListed(): boolean {
+    return (this.#host.databases.names?.length ?? 0) > 1;
+  }
+
   /** Lists the databases, or takes the ones that were picked. False while there is no pick. */
   async #pickDatabase(): Promise<boolean> {
     const host = this.#host;
@@ -193,7 +196,7 @@ export class SetupWizard {
         return false;
       }
       // A server with one database leaves nothing to choose.
-      if (host.databases.names.length > 1) {
+      if (this.#severalListed) {
         this.#hold();
         this.focusPicker.request();
         return false;

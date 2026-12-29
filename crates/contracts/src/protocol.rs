@@ -134,7 +134,8 @@ contract! {
 
         /// Asks the host to open the trusted setup window, for a new connection or for an
         /// existing one. It does nothing else: the window carries its own requests.
-        OpenSetup { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
+        /// `other_databases` shows what else the server of that connection has, to add some of it.
+        OpenSetup { project_id: Option<ProjectId>, connection_id: Option<ConnectionId>, other_databases: bool },
         /// Adds the made-up database as a local connection, or finds the one that is there. It never
         /// goes into a project that has connections.
         AddSample,

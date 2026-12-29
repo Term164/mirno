@@ -28,9 +28,9 @@ In the rows, a right click on a cell copies its value or its row, and **Enter** 
 
 ## 1. Four databases that look alike
 
-Click **New tabs · Local**. The project Lumen has Local, Sandbox, Production dump and Production, each with its own data, colour, symbol and word. Choose **Production**.
+Click **Local** at the top of the project pane. The project Lumen has Local, Sandbox, Production dump and Production, each with its own data, colour, symbol and word. Choose **Production**.
 
-> A tab keeps the database it was opened on. This menu is only for new ones.
+> A tab keeps the database it was opened on. The choice counts for new tabs, for the Explorer and for the next question.
 
 ## 2. Ask a question
 

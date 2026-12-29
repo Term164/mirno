@@ -430,6 +430,15 @@ describe("the Explorer", () => {
     expect(strip.getByRole("tab").elements().length).toBe(1);
   });
 
+  it("says so when the login sees no tables in a database", async () => {
+    const screen = await mountWindow("fresh", (seed) => {
+      seed.tables = [];
+    });
+    const rail = screen.getByRole("complementary", { name: "Project" });
+    await rail.getByRole("tab", { name: "Explorer" }).click();
+    await expect.element(rail.getByText(/has no tables that this login can see/)).toBeVisible();
+  });
+
   it("opens and closes a table with its arrow and opens nothing else", async () => {
     const { screen, tree } = await openExplorer();
     await expect.poll(() => firstTable(tree)).not.toBeNull();

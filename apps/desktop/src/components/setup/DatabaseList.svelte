@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { counted, inert } from "@mirno/views";
+  import { counted, inert, isComposing } from "@mirno/views";
   import { tick } from "svelte";
   import { useSetup } from "../../lib/setup/context";
+  import { namesText } from "../../lib/setup/text";
   import FieldError from "./FieldError.svelte";
 
   /** The databases of a server with a box each. */
@@ -10,6 +11,9 @@
   const setup = useSetup();
   const { databases } = setup;
   const total = $derived(databases.names?.length ?? 0);
+  const chosen = $derived(
+    `${databases.picked.length} of ${counted(total, "database", "databases")} chosen`,
+  );
   let list = $state<HTMLElement | undefined>();
 
   $effect(() =>
@@ -20,6 +24,27 @@
       });
     }),
   );
+
+  /**
+   * Enter picks the one that is left and makes room for the next name. Which of several is meant
+   * is the person's choice, so there it leads to them. Without a name it goes on to the next step.
+   */
+  function onSearchKey(event: KeyboardEvent): void {
+    if (event.key !== "Enter" || event.repeat || isComposing(event)) return;
+    event.preventDefault();
+    if (databases.search.trim() === "") {
+      if (setup.guided) void setup.wizard.next();
+      return;
+    }
+    const [first, ...others] = databases.shown;
+    if (first === undefined || setup.busy) return;
+    if (others.length > 0) {
+      list?.querySelector<HTMLElement>("li input")?.focus();
+      return;
+    }
+    if (!databases.isPicked(first)) databases.toggle(first);
+    databases.search = "";
+  }
 </script>
 
 <div class="databases" role="group" aria-labelledby={labelledby} bind:this={list}>
@@ -31,6 +56,7 @@
       autocomplete="off"
       spellcheck="false"
       bind:value={databases.search}
+      onkeydown={onSearchKey}
     />
   </label>
   {#if databases.shown.length > 0}
@@ -61,7 +87,7 @@
   {/if}
   <p class="muted" role="status">
     {#if databases.shown.length === 0}No database has this in its name.{/if}
-    {databases.picked.length} of {counted(total, "database", "databases")} chosen
+    {databases.picked.length > 0 ? `${chosen}: ${namesText(databases.picked)}` : chosen}
   </p>
   {#if databases.missing}<FieldError message="Choose at least one database." />{/if}
 </div>
@@ -106,6 +132,7 @@
     font-size: var(--mirno-text-meta);
   }
   .muted {
+    overflow-wrap: anywhere;
     color: var(--mirno-muted);
   }
 </style>

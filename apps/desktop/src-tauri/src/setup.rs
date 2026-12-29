@@ -29,7 +29,12 @@ fn setup_query(target: &SetupTarget) -> String {
         .connection_id
         .as_ref()
         .map(|id| ("connectionId", id.as_str()));
-    let named: Vec<(&str, &str)> = project.into_iter().chain(connection).collect();
+    let others = target.other_databases.then_some(("otherDatabases", "true"));
+    let named: Vec<(&str, &str)> = project
+        .into_iter()
+        .chain(connection)
+        .chain(others)
+        .collect();
     page_query("setup", &named)
 }
 
@@ -235,6 +240,7 @@ mod tests {
         let target = SetupTarget {
             project_id: Some("prj_a b".into()),
             connection_id: Some("con&x=1".into()),
+            other_databases: true,
         };
         let query = setup_query(&target);
         assert!(query.starts_with("surface=setup&"));
@@ -249,12 +255,14 @@ mod tests {
                 ("surface".to_owned(), "setup".to_owned()),
                 ("projectId".to_owned(), "prj_a b".to_owned()),
                 ("connectionId".to_owned(), "con&x=1".to_owned()),
+                ("otherDatabases".to_owned(), "true".to_owned()),
             ]
         );
         assert_eq!(
             setup_query(&SetupTarget {
                 project_id: None,
-                connection_id: None
+                connection_id: None,
+                other_databases: false,
             }),
             "surface=setup"
         );

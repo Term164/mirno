@@ -1,8 +1,8 @@
-import type { CheckReport } from "@mirno/contracts";
+import { defaults, type CheckReport } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { passedReport } from "../testing/setup-memory";
 import { SECRET, existing, focusAsked, open, sent } from "../testing/setup-harness";
-import { addedText, checkSummary, checkTitle, sameServerText } from "./text";
+import { addedText, checkSummary, checkTitle, namesText, sameServerText } from "./text";
 import type { SetupState } from "./state.svelte";
 
 /** What a check without a database answers. */
@@ -261,6 +261,18 @@ describe("what is said about several databases", () => {
   it("counts them after a check that only listed them", () => {
     expect(checkSummary(listed(["a", "b"]))).toBe("Connected. This login can open 2 databases.");
     expect(checkTitle(listed(["a"]))).toBe("Connected");
+  });
+
+  it("names a few of many and counts the rest", () => {
+    const most = defaults.setup.databasesNamedMax;
+    const many = Array.from({ length: most + 3 }, (_, index) => `db${index}`);
+    const text = namesText(many);
+    expect(text).toContain(`db${most - 1}`);
+    expect(text).not.toContain(`db${most}`);
+    expect(text).toMatch(/ and 3 more$/);
+    expect(namesText(many.slice(0, most))).not.toContain("more");
+    // One more would take as much room as its name.
+    expect(namesText(many.slice(0, most + 1))).not.toContain("more");
   });
 
   it("names what was changed or added and what was not", () => {

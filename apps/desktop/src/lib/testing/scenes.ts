@@ -52,6 +52,23 @@ const long = (name: string, max: number) => `${name} ${LONG}`.slice(0, max);
 const { nameMaxChars, projectNameMaxChars } = defaults.setup;
 const { threadTitleMaxChars } = defaults.limits;
 
+/** A server with more databases than fit, one of them new and one of them gone. */
+function withManyDatabases({ seed, open }: Fixture): Fixture {
+  const dump = seed.connections.find((one) => one.environment === "productionDump");
+  if (!dump) throw new Error("The sample has no dump.");
+  const server = { id: "srv_dumps", name: "Dump server" };
+  const count = defaults.connectionPicker.searchFrom * 3;
+  const dumps = Array.from({ length: count }, (_, index) => ({
+    ...dump,
+    id: `con_dump_${index}`,
+    name: index === 0 ? long("crm", nameMaxChars) : `crm_dump_${index}`,
+    server,
+    missing: index === 1,
+    newOnServer: 2,
+  }));
+  return { open, seed: { ...seed, connections: [...seed.connections, ...dumps] } };
+}
+
 function withLongNames({ seed, open }: Fixture): Fixture {
   return {
     open,
@@ -279,6 +296,18 @@ export const WINDOW_SCENES: Scenes = {
     await showProjectPane();
     await press("button", /Change project/);
     await shows("[role='menu']");
+  },
+  "the picker of databases": async () => {
+    await openWindow("fresh");
+    await showProjectPane();
+    await press("button", /Change the current database/);
+    await shows("[role='listbox']");
+  },
+  "many databases of one server": async () => {
+    await openWindow("fresh", withManyDatabases);
+    await showProjectPane();
+    await press("button", /Change the current database/);
+    await shows("[role='combobox']");
   },
   "the model picker": async () => {
     await openWindow("investigation");

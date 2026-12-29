@@ -8,7 +8,7 @@ describe("tab pinning", () => {
     const before = tab.connectionId;
     expect(app.connection(before)?.environment).toBe("production");
     const local = app.projectConnections.find((c) => c.environment === "local")!;
-    await app.setDefaultConnection(local.id);
+    await app.chooseConnection(local.id);
     expect(app.defaultConnection?.id).toBe(local.id);
     expect(tab.connectionId).toBe(before);
     expect(app.tabs.activeQuery?.connectionId).toBe(before);
@@ -17,7 +17,7 @@ describe("tab pinning", () => {
   it("starts new tabs on the default connection", async () => {
     const { app } = await open("investigation");
     const local = app.projectConnections.find((c) => c.environment === "local")!;
-    await app.setDefaultConnection(local.id);
+    await app.chooseConnection(local.id);
     const tab = await app.queries.newQueryTab();
     expect(tab?.connectionId).toBe(local.id);
   });

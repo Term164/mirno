@@ -1,4 +1,5 @@
 import {
+  defaults,
   unknownKind,
   type CheckReport,
   type CreatedAccounts,
@@ -9,7 +10,7 @@ import {
   type SecretState,
   type StepStatus,
 } from "@mirno/contracts";
-import { counted } from "@mirno/views/plain";
+import { counted, inert } from "@mirno/views/plain";
 import type { AddedNotice } from "./state.svelte";
 import { secretName, type SecretKind } from "./secret-input";
 
@@ -54,21 +55,30 @@ export function createdAccountsText({ reader, change, changeRefused }: CreatedAc
   return changeRefused ? `${made} It created no account for changes. ${changeRefused}` : made;
 }
 
+/** Names in a sentence. Of many, the first few and how many there are besides. */
+export function namesText(names: readonly string[]): string {
+  const most = defaults.setup.databasesNamedMax;
+  const list = new Intl.ListFormat("en");
+  const shown = names.map((name) => inert(name));
+  // One more takes no more room than to say that there is one more.
+  if (names.length <= most + 1) return list.format(shown);
+  return list.format([...shown.slice(0, most), `${names.length - most} more`]);
+}
+
 /** Which databases were added, and what is in the way of the rest. */
 export function addedText({ connections, failed }: AddedNotice): string {
-  const names = new Intl.ListFormat("en").format(connections.map(({ name }) => name));
+  const names = namesText(connections.map(({ name }) => name));
   if (!failed) return names;
   return `${names}. ${failed.database} could not be added. ${failed.error.message} Add the rest with Edit connection.`;
 }
 
 /** What became of the other databases of the server after a save. */
 export function sameServerText({ changed, failed }: SameServer): string {
-  const names = (list: string[]) => new Intl.ListFormat("en").format(list);
   const parts = [];
-  if (changed.length > 0) parts.push(`${names(changed)} got the same address and login.`);
+  if (changed.length > 0) parts.push(`${namesText(changed)} got the same address and login.`);
   if (failed.length > 0)
     parts.push(
-      `${names(failed)} could not be changed and still ${failed.length === 1 ? "has" : "have"} the old ones. Edit ${failed.length === 1 ? "it" : "them"} to change that.`,
+      `${namesText(failed)} could not be changed and still ${failed.length === 1 ? "has" : "have"} the old ones. Edit ${failed.length === 1 ? "it" : "them"} to change that.`,
     );
   return parts.join(" ");
 }

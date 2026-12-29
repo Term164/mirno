@@ -18,6 +18,10 @@
     whereOnly?: boolean;
     /** "text" is the plain coloured line of the working view. "pill" adds a quiet outline. */
     variant?: "text" | "pill";
+    /** For a narrow place: what does not fit on one line goes on the next, the name first. */
+    stacked?: boolean;
+    /** Says in front of the name what the connection is for, as in "New tabs · Local". */
+    before?: string | undefined;
   }
 
   let {
@@ -28,6 +32,8 @@
     showName = false,
     whereOnly = false,
     variant = "text",
+    stacked = false,
+    before,
   }: Props = $props();
 
   const presentation = $derived(presentTarget({ environment, permission, snapshotAt }));
@@ -40,24 +46,32 @@
   const tooltip = $derived(name ? `${name} · ${text}` : text);
 </script>
 
+{#snippet purpose()}{#if before}<span class="before">{before} ·&nbsp;</span>{/if}{/snippet}
+
 <span
-  class="badge {variant}"
+  class={["badge", variant, { stacked, named: showNameNow }]}
   data-tone={presentation.tone}
   data-environment={environment}
   title={tooltip}
 >
   <TargetIcon {environment} />
   {#if showNameNow && name}
-    <span class="name">{name}</span>
+    <span class="name">{@render purpose()}<span>{name}</span></span>
     <span class="sep" aria-hidden="true">/</span>
     <span class="mirno-sr-only">, </span>
   {/if}
-  <span class="env">{presentation.environment}</span>
-  {#if detailShown}
-    <span class="sep" aria-hidden="true">·</span>
-    <span class="mirno-sr-only">, </span>
-    <span class="perm">{presentation.detail}</span>
-  {/if}
+  <span class="what">
+    <span class="env">
+      {#if !(showNameNow && name)}{@render purpose()}{/if}<span>{presentation.environment}</span>
+    </span>
+    {#if detailShown}
+      <span class="rest">
+        <span class="sep" aria-hidden="true">·</span>
+        <span class="mirno-sr-only">, </span>
+        <span class="perm">{presentation.detail}</span>
+      </span>
+    {/if}
+  </span>
 </span>
 
 <style>
@@ -92,6 +106,49 @@
     border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
     border-radius: var(--mirno-radius-control);
     background: color-mix(in srgb, var(--tone) 8%, var(--mirno-surface));
+  }
+  .before {
+    flex: none;
+    color: var(--mirno-muted);
+    font-weight: 500;
+  }
+  .what,
+  .rest {
+    display: contents;
+  }
+  .stacked {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+    padding-block: 4px;
+  }
+  .stacked > .sep {
+    display: none;
+  }
+  /* The dot stands in the space before a part, and that space is cut off at the start of a line. */
+  .stacked .what {
+    --dot: 11px;
+    display: flex;
+    flex-wrap: wrap;
+    grid-column: 2;
+    margin-left: calc(-1 * var(--dot));
+    clip-path: inset(0 0 0 var(--dot));
+  }
+  .stacked.named .what {
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+  }
+  .stacked .env {
+    flex: 0 1 auto;
+    padding-left: var(--dot);
+    white-space: normal;
+  }
+  .stacked .what .sep {
+    width: var(--dot);
+    text-align: center;
+  }
+  .stacked .rest {
+    display: flex;
   }
   /* Only the name gives way. The environment and what is allowed always show in full. */
   .env,

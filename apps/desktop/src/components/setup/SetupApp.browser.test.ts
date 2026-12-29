@@ -15,13 +15,17 @@ import SetupApp from "./SetupApp.svelte";
 
 const SECRET = "correct-horse-battery-staple";
 
-async function mountSetup(options: MemorySetupOptions = {}, projectId: string | null = "prj_mine") {
+async function mountSetup(
+  options: MemorySetupOptions = {},
+  projectId: string | null = "prj_mine",
+  otherDatabases = false,
+) {
   const transport = createMemorySetupTransport(options);
   const screen = render(SetupApp, {
     props: {
       client: new SetupClient(transport),
       startupError: null,
-      target: { projectId, connectionId: options.draft?.connectionId ?? null },
+      target: { projectId, connectionId: options.draft?.connectionId ?? null, otherDatabases },
     },
   });
   return { transport, screen: await screen };
@@ -98,7 +102,9 @@ describe("several databases of one server", () => {
     await expect.element(page.getByLabelText("Search databases")).toHaveFocus();
     await crm.click();
     await page.getByRole("checkbox", { name: "wiki_dump" }).click();
-    await expect.element(page.getByText("2 of 3 databases chosen")).toBeVisible();
+    await expect
+      .element(page.getByText("2 of 3 databases chosen: crm_dump and wiki_dump"))
+      .toBeVisible();
     await button("Continue").click();
     await expect.element(question("What are these databases?")).toBeVisible();
     const copies = page.getByRole("checkbox", { name: /^New copies replace these databases/ });
@@ -115,6 +121,72 @@ describe("several databases of one server", () => {
       source: { draft: { followsReplaced: true } },
       listed: databases,
     });
+  });
+
+  /** The first step with the list of databases on it, after `press`. */
+  async function toList(press = "Continue") {
+    await mountSetup({
+      draft: newDraft("prj_mine"),
+      reports: [listed, passedReport({ databases })],
+    });
+    await page.getByLabelText("Host").fill("db.example.test");
+    await page.getByLabelText("User name", { exact: true }).fill("reader");
+    await button(press).click();
+    const search = page.getByLabelText("Search databases");
+    await expect.element(search).toHaveFocus();
+    return search;
+  }
+
+  it("are found and picked with the keyboard alone", async () => {
+    const search = await toList();
+    await userEvent.keyboard("wiki{Enter}");
+    await expect.element(page.getByText("1 of 3 databases chosen: wiki_dump")).toBeVisible();
+    // Free for the next name.
+    await expect.element(search).toHaveValue("");
+    await userEvent.keyboard("shop{Enter}{Enter}");
+    await expect.element(question("What are these databases?")).toBeVisible();
+    await expect.element(page.getByText(/^shop_dump and wiki_dump\./)).toBeVisible();
+  });
+
+  it("does not guess with Enter which of several matches is meant", async () => {
+    await toList();
+    await userEvent.keyboard("dump{Enter}");
+    await expect.element(page.getByRole("checkbox", { name: "crm_dump" })).toHaveFocus();
+    await expect.element(page.getByText("0 of 3 databases chosen")).toBeVisible();
+    await page.getByLabelText("Search databases").fill("payroll");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(/No database has this in its name/)).toBeVisible();
+    await expect.element(page.getByText("Choose at least one database.")).not.toBeInTheDocument();
+  });
+
+  it("are shown after a test that worked, because one has to be chosen", async () => {
+    await toList("Test connection");
+    await expect.element(page.getByText(/This login can open 3 databases/).first()).toBeVisible();
+  });
+
+  it("are listed at once when the main window asks for them", async () => {
+    await mountSetup(
+      { draft: saved(), reports: [passedReport({ databases: ["billing", ...databases] })] },
+      "prj_mine",
+      true,
+    );
+    await expect.element(page.getByLabelText("Search databases")).toHaveFocus();
+    const box = page.getByRole("checkbox", { name: "crm_dump" }).element().getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+
+  it("say that they follow a new copy like the connection they are added to", async () => {
+    await mountSetup(
+      {
+        draft: saved({ environment: "sandbox", followsReplaced: true }),
+        reports: [passedReport({ databases: ["billing", ...databases] })],
+      },
+      "prj_mine",
+      true,
+    );
+    const follows = page.getByText(/New copies replace them too/);
+    await expect.element(follows).toBeVisible();
   });
 
   it("says what a new copy means for agents that read without asking", async () => {

@@ -68,7 +68,9 @@ describe("setup events", () => {
     };
     await app.openSetup({ projectId: "prj_x", connectionId: null });
     expect(requests).toContain("openSetup");
-    expect(asked).toEqual([{ projectId: "prj_x", connectionId: null }]);
+    expect(asked).toEqual([{ projectId: "prj_x", connectionId: null, otherDatabases: null }]);
+    await app.openSetup({ connectionId: "con_x", otherDatabases: true });
+    expect(asked[1]).toEqual({ projectId: null, connectionId: "con_x", otherDatabases: "true" });
     app.pageOpener = () => false;
     await app.openSetup();
     expect(app.railError?.message).toMatch(/blocked/);

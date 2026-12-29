@@ -48,7 +48,12 @@ describe("a connection closed to agents", () => {
     await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled();
     await settings().click();
     expect(sent("openSetup")).toEqual([
-      { kind: "openSetup", projectId: local.projectId, connectionId: local.id },
+      {
+        kind: "openSetup",
+        projectId: local.projectId,
+        connectionId: local.id,
+        otherDatabases: false,
+      },
     ]);
     expect(sent("sendPrompt")).toHaveLength(0);
   });
@@ -68,7 +73,12 @@ describe("a question from an agent on a local connection", () => {
     await ask();
     await card().getByRole("button", { name: "Stop asking on this connection" }).click();
     expect(sent("openSetup")).toEqual([
-      { kind: "openSetup", projectId: local.projectId, connectionId: local.id },
+      {
+        kind: "openSetup",
+        projectId: local.projectId,
+        connectionId: local.id,
+        otherDatabases: false,
+      },
     ]);
   });
 
@@ -102,7 +112,12 @@ describe("what agents can read without a question", () => {
     expect(page.getByRole("button", { name: /^Revoke/ }).elements()).toHaveLength(0);
     await settings().click();
     expect(sent("openSetup")).toEqual([
-      { kind: "openSetup", projectId: local.projectId, connectionId: local.id },
+      {
+        kind: "openSetup",
+        projectId: local.projectId,
+        connectionId: local.id,
+        otherDatabases: false,
+      },
     ]);
   });
 });

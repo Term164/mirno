@@ -12,7 +12,6 @@ export interface Target {
 /** Schemas, connections, tables and threads of the project in front. */
 export function paletteTargets(app: AppState): Target[] {
   const list: Target[] = [];
-  const active = app.tabs.activeQuery;
   for (const connection of app.projectConnections) {
     list.push({
       id: `schema:${connection.id}`,
@@ -26,12 +25,12 @@ export function paletteTargets(app: AppState): Target[] {
         run: () => app.openConnectionSettings(connection),
       });
     }
-    if (connection.id !== active?.connectionId) {
+    if (connection.id !== app.defaultConnection?.id) {
       list.push({
-        id: `default:${connection.id}`,
-        label: `New tabs start on ${connection.name}`,
-        hint: "Open tabs stay put",
-        run: () => app.setDefaultConnection(connection.id),
+        id: `use:${connection.id}`,
+        label: `Use ${connection.name}`,
+        hint: "Open tabs keep theirs",
+        run: () => app.chooseConnection(connection.id),
       });
     }
     const catalog = app.connections.catalogOf(connection.id);

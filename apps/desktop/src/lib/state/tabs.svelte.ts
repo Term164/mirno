@@ -698,6 +698,7 @@ export class TabSet {
   #activeId = $state<string | null>(null);
   /** The tab that was in front when the tabs were put aside. */
   #before: string | null = null;
+  #askedAbout = $state<ConnectionId | null>(null);
 
   get activeId(): string | null {
     return this.#activeId;
@@ -705,9 +706,22 @@ export class TabSet {
 
   /** The tab in front has been looked at, so its mark for something new goes. */
   set activeId(id: string | null) {
+    if (id !== this.#activeId) this.#askedAbout = null;
     this.#activeId = id;
     const tab = id === null ? undefined : this.find(id);
     if (tab) tab.unseen = false;
+  }
+
+  /**
+   * The connection a person picked for their next question while the tab in front has another one.
+   * It holds until a different tab comes to the front.
+   */
+  get askedAbout(): ConnectionId | null {
+    return this.#askedAbout;
+  }
+
+  askAbout(connectionId: ConnectionId): void {
+    this.#askedAbout = connectionId;
   }
 
   get active(): Tab | null {

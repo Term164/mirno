@@ -12,17 +12,21 @@ async fn opening_setup_asks_the_host_and_choosing_a_file_returns_a_path_only() {
         .req(Request::OpenSetup {
             project_id: Some(p.clone()),
             connection_id: None,
+            other_databases: true,
         })
         .await
         .unwrap()
     else {
         panic!()
     };
-    assert_eq!(h.setup_host.opened.lock().unwrap().len(), 1);
+    let opened = h.setup_host.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].other_databases);
     let error = h
         .req(Request::OpenSetup {
             project_id: None,
             connection_id: Some(PROD.into()),
+            other_databases: false,
         })
         .await
         .unwrap_err();

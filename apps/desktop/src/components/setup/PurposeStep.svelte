@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { StateNotice, inert } from "@mirno/views";
+  import { StateNotice } from "@mirno/views";
   import { useSetup } from "../../lib/setup/context";
-  import { checkSummary } from "../../lib/setup/text";
+  import { checkSummary, namesText } from "../../lib/setup/text";
   import AccessScriptView from "./AccessScriptView.svelte";
   import EnvironmentChoice from "./EnvironmentChoice.svelte";
   import NameField from "./NameField.svelte";
@@ -10,7 +10,7 @@
   const setup = useSetup();
   const report = $derived(setup.connectionReport);
   const several = $derived(setup.databases.several);
-  const picked = $derived(new Intl.ListFormat("en").format(setup.databases.picked));
+  const picked = $derived(namesText(setup.databases.picked));
   const unfit = $derived(
     setup.wizard.holding
       ? report?.steps.find((step) => step.step === "changeAccount" && step.status !== "passed")
@@ -24,7 +24,7 @@
   </h1>
   {#if several}
     <p class="found">
-      {inert(picked)}. The answer holds for all of them. Add databases of another kind separately.
+      {picked}. The answer holds for all of them. Add databases of another kind separately.
     </p>
   {:else if report?.outcome === "connected"}
     <p class="found">{checkSummary(report)}</p>

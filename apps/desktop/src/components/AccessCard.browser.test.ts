@@ -24,7 +24,7 @@ async function setup(
   apps.push(app);
   await app.start();
   const connection = app.projectConnections.find((c) => c.environment === environment)!;
-  await app.setDefaultConnection(connection.id);
+  await app.chooseConnection(connection.id);
   await app.queries.newQueryTab();
   app.threads.composer.text = "Which country gained the most signups last week?";
   await app.threads.composer.send();
