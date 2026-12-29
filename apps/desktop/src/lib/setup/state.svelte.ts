@@ -808,6 +808,7 @@ export class SetupState {
         kind: "addDatabases",
         source,
         databases: [...this.databases.picked],
+        listed: [...this.databases.listed],
       });
       if (!sent.ok) {
         this.#saveFailed(sent.error);

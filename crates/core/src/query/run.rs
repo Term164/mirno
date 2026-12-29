@@ -384,6 +384,10 @@ impl Service {
         if rt.is_retired() {
             return Err(Terminal::Failed(rt.retired_error()));
         }
+        // What an agent may read was decided on the tables of the older copy.
+        if ctx.role == SessionRole::AgentReader && rt.copies() != launch.prepared.copies {
+            return Err(Terminal::Failed(rt.replaced_error()));
+        }
         Ok((place, lease))
     }
 

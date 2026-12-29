@@ -207,6 +207,15 @@ CREATE TABLE area_names (
     r#"
 ALTER TABLE user_connections ADD COLUMN server_json TEXT;
 "#,
+    // Whether a new copy of a database takes the place of the known one, and the databases of each
+    // server that a person has seen in a list.
+    r#"
+ALTER TABLE user_connections ADD COLUMN follows_replaced INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE seen_databases (
+    server_id TEXT PRIMARY KEY,
+    names_json TEXT NOT NULL
+);
+"#,
 ];
 
 /// The newest schema this build understands.

@@ -11,6 +11,9 @@ use mirno_contracts::{
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
+/// The most databases a server is asked to name. A list this long may have been cut.
+pub const DATABASES_MAX: usize = 2_000;
+
 /// Stable fingerprint of the server or file actually reached. Compared at every execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerIdentity {

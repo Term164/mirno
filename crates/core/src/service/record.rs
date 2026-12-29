@@ -26,8 +26,14 @@ pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
 }
 
 /// The fingerprint of a connection a person added. `epoch` moves when its credentials do.
-pub(crate) fn user_fingerprint(seed: &ConnectionSeed, epoch: u32) -> String {
-    format!("{}|cred:{epoch}", config_fingerprint(seed))
+pub(crate) fn user_fingerprint(
+    seed: &ConnectionSeed,
+    epoch: u32,
+    follows_replaced: bool,
+) -> String {
+    // Only when it is so, like the parts above.
+    let copies = if follows_replaced { "|copies" } else { "" };
+    format!("{}|cred:{epoch}{copies}", config_fingerprint(seed))
 }
 
 pub(crate) fn record_for(seed: &ConnectionSeed, fingerprint: &str) -> ConnectionRecord {

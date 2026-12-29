@@ -973,6 +973,7 @@ async fn paired_with(h: &Harness, reads: AgentReads) -> (ConnectionId, Arc<Clien
             },
             agent_reads: reads,
             restricted_columns: vec![],
+            follows_replaced: false,
         },
         secrets: DraftSecrets {
             password: SecretChange::Keep,

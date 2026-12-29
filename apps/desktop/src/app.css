@@ -302,6 +302,13 @@ p {
   user-select: none;
 }
 
+/* For a name of any length beside what it is: what does not fit goes below it. */
+.mirno-menu-item-wraps {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: 4px;
+}
+
 .mirno-menu-item[data-highlighted] {
   background: var(--mirno-selected);
 }

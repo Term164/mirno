@@ -329,6 +329,11 @@
           "items": {
             "$ref": "#/$defs/RestrictedColumn"
           }
+        },
+        "followsReplaced": {
+          "description": "A database that was dropped and created again under the same name on the same server takes\nthe place of the known one without a question. PostgreSQL only, and refused where\nproduction's rules apply. Access of agents ends each time.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,
@@ -832,6 +837,13 @@
             "type": "string"
           }
         },
+        "newDatabases": {
+          "description": "Those of `databases` that appeared since a person last saw the list of this server.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "tables": {
           "description": "What a person can hide from agents. `None` when the definitions were not read.",
           "type": [
@@ -858,6 +870,7 @@
         "identity",
         "agentAccess",
         "accountCreation",
+        "newDatabases",
         "accessScript",
         "changeScript"
       ]
@@ -1032,6 +1045,11 @@
           "description": "A new connection or a changed endpoint. The identity is learned again on first use.",
           "type": "string",
           "const": "willBeLearned"
+        },
+        {
+          "description": "The database was dropped and created again, and the draft says that the new copy is used.",
+          "type": "string",
+          "const": "replaced"
         },
         {
           "description": "The endpoint is the same but another database answered. Saving needs\n`acceptDatabase` with the report's `identityToken`.",
@@ -1293,6 +1311,25 @@
               "type": "null"
             }
           ]
+        },
+        "replacedAt": {
+          "description": "When Mirno noticed that a new copy had taken the place of this database, as an RFC 3339\ntimestamp. Rows and definitions from before it belong to the old copy. Until Mirno quits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "description": "The server did not list this database when it was asked last.",
+          "type": "boolean",
+          "default": false
+        },
+        "newOnServer": {
+          "description": "How many databases of its server appeared since a person last saw the list.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
         },
         "permission": {
           "$ref": "#/$defs/Permission"

@@ -37,4 +37,10 @@ export type ConnectionDraft = {
    * Values of these columns never reach agents or MCP clients.
    */
   restrictedColumns: Array<RestrictedColumn>;
+  /**
+   * A database that was dropped and created again under the same name on the same server takes
+   * the place of the known one without a question. PostgreSQL only, and refused where
+   * production's rules apply. Access of agents ends each time.
+   */
+  followsReplaced: boolean;
 };

@@ -6,6 +6,7 @@ const base = (change: Partial<ResultStateInput> = {}): ResultStateInput => ({
   runError: null,
   canPropose: false,
   changedSince: null,
+  replacedSince: null,
   connection: { name: "Orders", status: "connected" },
   isCopy: false,
   version: 1,
@@ -117,6 +118,13 @@ describe("resultNotices", () => {
     expect(notice?.spec.body).toContain('"Fix a name" changed 2 rows on Orders');
     const down = base({ changedSince, connection: { name: "Orders", status: "disconnected" } });
     expect(titles(down)).toEqual(["Stale. Orders is not connected."]);
+  });
+
+  it("says that rows came from the copy before, and not also from before a change", () => {
+    const changedSince = { title: "Fix a name", rows: 2, at: "2026-12-22T09:05:00Z" };
+    const input = base({ changedSince, replacedSince: "2026-12-22T09:06:00Z" });
+    expect(titles(input)).toEqual(["Read from the copy before this one"]);
+    expect(resultNotices(input)[0]?.spec.body).toContain("noticed at 22 Dec 2026, 09:06 UTC");
   });
 
   it("says no rows matched for an empty result", () => {

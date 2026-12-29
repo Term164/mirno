@@ -7,6 +7,8 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new min
 ## Not released yet
 
 - **Several databases of one PostgreSQL server.** Leave **Database** empty when you add a connection, and Mirno lists the databases that your login can open. Tick the ones you want. They are listed under the name of the server, and each keeps its own history and its own access for agents. **Edit connection** adds more of them later, and passes a new address or password on to the others that used the same one.
+- **Dumps that are made again.** Tick **New copies replace this database** for a PostgreSQL dump that is dropped and created again under the same name. Mirno then goes on with the new copy, marks results from the one before, and ends the access you gave when an agent asked. It keeps no session open there, so the job that makes the copy is not held up.
+- **New and missing databases.** The menu of connections says how many databases appeared on a PostgreSQL server and which one is not there any more. The list in **Edit connection** marks the new ones.
 - **Servers without encryption.** You can choose to connect unencrypted to a server on another computer. Others on the network can then read and change what is sent, so use it only on a network you trust. The password itself is never sent that way, so many MySQL 8 accounts cannot sign in without encryption. Wherever Mirno asks you to approve something there, the server is named "Unencrypted:". A version before this one cannot open such a connection.
 - **Why a connection failed.** When a server offers no encryption, Mirno says so and names the ways to go on.
 - **Cancelling on MySQL.** A cancel no longer waits for minutes when the server has gone silent.

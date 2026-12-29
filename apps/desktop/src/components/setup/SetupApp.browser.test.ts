@@ -101,13 +101,29 @@ describe("several databases of one server", () => {
     await expect.element(page.getByText("2 of 3 databases chosen")).toBeVisible();
     await button("Continue").click();
     await expect.element(question("What are these databases?")).toBeVisible();
+    const copies = page.getByRole("checkbox", { name: /^New copies replace these databases/ });
+    await expect.element(copies).not.toBeInTheDocument();
     await page.getByRole("radio", { name: "Test copy" }).click();
+    await copies.click();
     await page.getByLabelText("Name of the server").fill("Dumps");
     await button("Continue").click();
     await button("Add 2 databases").click();
     await expect.element(page.getByText("Added 2 databases")).toBeVisible();
     await expect.element(page.getByText("crm_dump and wiki_dump")).toBeVisible();
-    expect(transport.requests.at(-1)?.kind).toBe("addDatabases");
+    expect(transport.requests.at(-1)).toMatchObject({
+      kind: "addDatabases",
+      source: { draft: { followsReplaced: true } },
+      listed: databases,
+    });
+  });
+
+  it("says what a new copy means for agents that read without asking", async () => {
+    await mountSetup({ draft: saved() });
+    const goesOn = page.getByText(/may read without asking go on with the new copy/);
+    await expect.element(goesOn).toBeVisible();
+    await page.getByRole("radio", { name: "Test copy" }).click();
+    await expect.element(goesOn).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Access you gave when asked ends each time/)).toBeVisible();
   });
 
   it("can be added to a stored connection", async () => {

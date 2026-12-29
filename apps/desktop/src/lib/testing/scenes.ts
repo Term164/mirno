@@ -698,6 +698,7 @@ export const SETUP_SCENES: Scenes = {
     await press("button", "Continue");
     await until(() => document.body.innerText.includes("What are these databases?"));
     await press("radio", "Test copy");
+    await press("checkbox", /^New copies replace these databases/);
     await press("button", "Continue");
     await until(() => document.body.innerText.includes("What may agents do here?"));
     await press("button", "Add 3 databases");
@@ -707,7 +708,7 @@ export const SETUP_SCENES: Scenes = {
     await openSetup({
       draft: existing(),
       sameServer: ["crm_dump"],
-      reports: [passedReport({ databases: DUMPS })],
+      reports: [passedReport({ databases: DUMPS, newDatabases: ["wiki_dump"] })],
     })();
     await press("button", "List the databases");
     await until(() => document.body.innerText.includes("shop_dump"));

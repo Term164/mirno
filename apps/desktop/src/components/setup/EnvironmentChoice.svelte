@@ -3,6 +3,7 @@
   import type { Environment } from "@mirno/contracts";
   import { environmentLabel } from "@mirno/views";
   import { useSetup } from "../../lib/setup/context";
+  import { mayFollowReplaced } from "../../lib/setup/form";
   import ChoiceCard from "./ChoiceCard.svelte";
   import FieldError from "./FieldError.svelte";
 
@@ -11,6 +12,7 @@
   const setup = useSetup();
   const environment = $derived(setup.values.environment);
   const copy = $derived(environment === "sandbox" || environment === "productionDump");
+  const several = $derived(setup.databases.several);
   const problem = $derived(setup.fields.of("environment"));
 
   function choose(next: Environment): void {
@@ -66,6 +68,19 @@
   <FieldError id="environment-error" message={problem} />
 {:else if environment === "unclassified" && setup.editing}
   <p class="s-note">Nobody has said yet. Mirno handles it like production.</p>
+{/if}
+{#if environment !== "unclassified" && mayFollowReplaced(setup.values)}
+  <label class="s-choice">
+    <input type="checkbox" bind:checked={setup.values.followsReplaced} />
+    <span>
+      {several ? "New copies replace these databases" : "New copies replace this database"}
+      <span class="note">
+        For a dump that is made again under the same name. Mirno goes on with the new copy when the
+        server is the same. Access you gave when asked ends each time.{#if environment === "local"}
+          {" "}Agents that may read without asking go on with the new copy.{/if}
+      </span>
+    </span>
+  </label>
 {/if}
 {#if setup.lowering}
   <p class="warn" role="status">

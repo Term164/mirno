@@ -393,6 +393,7 @@ fn user_record(id: &str) -> UserConnectionRecord {
             ssh_passphrase: SecretHome::None,
         },
         server: None,
+        follows_replaced: true,
     }
 }
 
@@ -420,6 +421,58 @@ fn the_server_of_a_connection_is_kept_and_can_come_later() {
     };
     let kept = store.with(|db| db.get_user_connection(&id)).unwrap();
     assert_eq!(kept, Some(expected));
+}
+
+#[test]
+fn a_new_copy_takes_only_the_place_of_the_database_that_was_known() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    let kept = store
+        .with(|db| db.upsert_connection(&record(vec![])))
+        .unwrap()
+        .record;
+    let revision = kept.revision;
+    store
+        .with(|db| db.learn_identity(&kept.id, revision, "one"))
+        .unwrap();
+    let replace = |revision, known: &str, now: &str| {
+        store
+            .with(|db| db.replace_identity(&kept.id, revision, known, now))
+            .unwrap()
+    };
+    assert!(!replace(revision + 1, "one", "two"));
+    assert!(!replace(revision, "other", "two"));
+    assert!(replace(revision, "one", "two"));
+    assert!(!replace(revision, "one", "three"));
+}
+
+#[test]
+fn the_seen_databases_of_a_server_go_with_its_last_connection() {
+    let store = Store::open_in_memory().unwrap();
+    let shop = SharedServer {
+        id: "srv_1".into(),
+        name: "Dumps".into(),
+    };
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    store
+        .with(|db| db.upsert_connection(&record(vec![])))
+        .unwrap();
+    let user = UserConnectionRecord {
+        server: Some(shop.clone()),
+        ..user_record("con_a")
+    };
+    store.with(|db| db.put_user_connection(&user)).unwrap();
+    let seen = || store.with(|db| db.seen_databases(&shop.id)).unwrap();
+    assert_eq!(seen(), None);
+    let names = ["crm".to_owned(), "shop".to_owned()];
+    store
+        .with(|db| db.set_seen_databases(&shop.id, &names))
+        .unwrap();
+    assert_eq!(seen(), Some(names.to_vec()));
+    store
+        .with(|db| db.mark_connection_removed(&"con_a".into(), "2026-12-29T00:00:00Z"))
+        .unwrap();
+    assert_eq!(seen(), None);
 }
 
 #[test]
@@ -527,7 +580,7 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute_batch(
-        "ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE area_names; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 2;",
+        "ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE seen_databases; DROP TABLE area_names; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(raw);
@@ -585,7 +638,7 @@ fn an_older_answer_is_given_to_the_agent_that_its_name_meant() {
             .unwrap();
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch("ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE user_connections DROP COLUMN server_json; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 6;")
+    raw.execute_batch("ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE user_connections DROP COLUMN server_json; ALTER TABLE user_connections DROP COLUMN follows_replaced; DROP TABLE seen_databases; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 6;")
         .unwrap();
     drop(raw);
     let store = Store::open(&path, &secrets).unwrap();
@@ -657,6 +710,7 @@ const READABLE: &[&str] = &[
     "user_connections.change_password_home",
     "user_connections.passphrase_home",
     "user_connections.server_json",
+    "seen_databases.names_json",
     "clients.name",
     "clients.key_digest",
     "agent_programs.path",

@@ -3,4 +3,4 @@
 /**
  * Whether the server behind the endpoint is the one Mirno knew.
  */
-export type IdentityFinding = "notChecked" | "willBeLearned" | "same" | "different";
+export type IdentityFinding = "notChecked" | "willBeLearned" | "same" | "replaced" | "different";

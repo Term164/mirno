@@ -38,6 +38,8 @@ pub(crate) struct Prepared {
     /// functions for an agent, since a name could mean a function other than the built-in one.
     pub names: StatementNames,
     pub target: Target,
+    /// Which copy of the database the checks were made for.
+    pub copies: u32,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
     /// The read is work the service waits for, from the first check until this is dropped.
@@ -112,10 +114,12 @@ impl Service {
     ) -> Result<Prepared, ServiceError> {
         let work = self.begin_work()?;
         let rt = request.rt;
+        let copies = rt.copies();
         match self.check_read(&request).await {
             Ok((auth, tables, names)) => Ok(Prepared {
                 _work: work,
                 target: rt.target(),
+                copies,
                 scope: if matches!(request.actor, Actor::Person) {
                     ReadScope::default()
                 } else {

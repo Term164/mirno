@@ -141,7 +141,8 @@ Outcome:
         }
       },
       "agentReads": "ask",
-      "restrictedColumns": []
+      "restrictedColumns": [],
+      "followsReplaced": false
     },
     "secrets": {
       "password": "notSet",
@@ -284,7 +285,8 @@ Request:
         "table": "accounts",
         "column": "recovery_code"
       }
-    ]
+    ],
+    "followsReplaced": false
   },
   "secrets": {
     "password": {
@@ -359,6 +361,7 @@ Outcome:
         "reason": "This login cannot create accounts on the server."
       },
       "databases": null,
+      "newDatabases": [],
       "tables": [
         {
           "name": "accounts",
@@ -476,7 +479,8 @@ Request:
         "table": "accounts",
         "column": "recovery_code"
       }
-    ]
+    ],
+    "followsReplaced": false
   },
   "secrets": {
     "password": {
@@ -527,6 +531,7 @@ Outcome:
         "kind": "notChecked"
       },
       "databases": null,
+      "newDatabases": [],
       "tables": null,
       "accessScript": {
         "kind": "unavailable",
@@ -583,7 +588,8 @@ Request:
       }
     },
     "agentReads": "ask",
-    "restrictedColumns": []
+    "restrictedColumns": [],
+    "followsReplaced": false
   },
   "secrets": {
     "password": {
@@ -637,6 +643,7 @@ Outcome:
         "kind": "notChecked"
       },
       "databases": null,
+      "newDatabases": [],
       "tables": null,
       "accessScript": {
         "kind": "unavailable",
@@ -690,7 +697,8 @@ Request:
         "table": "accounts",
         "column": "recovery_code"
       }
-    ]
+    ],
+    "followsReplaced": false
   },
   "secrets": {
     "password": {
@@ -728,6 +736,8 @@ Outcome:
       "revision": 1,
       "endpoint": "db.test:5432",
       "database": "app",
+      "missing": false,
+      "newOnServer": 0,
       "permission": "readOnly",
       "agentReads": "ask",
       "userDefined": true,
@@ -827,7 +837,8 @@ Outcome:
           "table": "accounts",
           "column": "recovery_code"
         }
-      ]
+      ],
+      "followsReplaced": false
     },
     "secrets": {
       "password": "stored",
@@ -912,7 +923,8 @@ Request:
         "table": "accounts",
         "column": "recovery_code"
       }
-    ]
+    ],
+    "followsReplaced": false
   },
   "secrets": {
     "password": {
@@ -1015,7 +1027,8 @@ Request:
           "table": "accounts",
           "column": "recovery_code"
         }
-      ]
+      ],
+      "followsReplaced": false
     },
     "secrets": {
       "password": {
@@ -1031,7 +1044,8 @@ Request:
     },
     "keepSecretsForSessionOnly": false
   },
-  "databases": ["crm_dump"]
+  "databases": ["crm_dump"],
+  "listed": ["crm_dump", "shop_dump"]
 }
 ```
 
@@ -1058,6 +1072,8 @@ Outcome:
           "id": "srv_example",
           "name": "Dumps"
         },
+        "missing": false,
+        "newOnServer": 0,
         "permission": "readOnly",
         "agentReads": "ask",
         "userDefined": true,

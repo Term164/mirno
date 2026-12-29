@@ -62,6 +62,8 @@ pub struct FakeDb {
     pub writes: Mutex<Capability>,
     /// What the server lists as its databases.
     pub databases: Mutex<Option<Vec<String>>>,
+    /// The database it says it is.
+    pub name: Mutex<String>,
 }
 
 impl FakeDb {
@@ -87,6 +89,7 @@ impl FakeDb {
             safe_reads: Mutex::new(Capability::Available),
             writes: Mutex::new(Capability::disabled("Not in this build.")),
             databases: Mutex::default(),
+            name: Mutex::new("main".into()),
         })
     }
     pub fn set_behavior(&self, f: impl Fn(&str) -> Behavior + Send + Sync + 'static) {
@@ -517,7 +520,7 @@ impl Connector for FakeConnector {
         let identity = ServerIdentity {
             fingerprint: db.fingerprint.lock().unwrap().clone(),
             server_version: "fake 1".into(),
-            database: "main".into(),
+            database: db.name.lock().unwrap().clone(),
         };
         let maker = match endpoint {
             Endpoint::Sqlite { .. } => None,

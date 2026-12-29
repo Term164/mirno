@@ -22,6 +22,8 @@ pub struct EnvironmentRules {
     pub makes_accounts: bool,
     /// The strictest production rules apply. Leaving them needs a trusted confirmation.
     pub production_like: bool,
+    /// The person may let a new copy of a database take the place of the known one.
+    pub may_follow_replaced: bool,
     /// Mirno adds and deletes rows there. Everywhere else it only updates them, until tests of its
     /// own show the same safety for production.
     pub adds_and_deletes_rows: bool,
@@ -40,6 +42,7 @@ impl EnvironmentRules {
             asks_once_per_conversation: false,
             may_read_without_asking: false,
             makes_accounts: true,
+            may_follow_replaced: true,
             adds_and_deletes_rows: false,
             production_like: false,
             reviews_in_window: false,
@@ -65,6 +68,7 @@ impl EnvironmentRules {
                 asks_once_per_conversation: false,
                 may_read_without_asking: false,
                 makes_accounts: false,
+                may_follow_replaced: false,
                 adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,
@@ -76,6 +80,7 @@ impl EnvironmentRules {
                 asks_once_per_conversation: false,
                 may_read_without_asking: false,
                 makes_accounts: false,
+                may_follow_replaced: false,
                 adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,

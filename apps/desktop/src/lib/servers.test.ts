@@ -24,6 +24,14 @@ describe("connections by server", () => {
     ]);
   });
 
+  it("tells of new databases once for the whole server", () => {
+    const groups = groupByServer([
+      { ...connection("a", "S"), newOnServer: 0 },
+      { ...connection("b", "S"), newOnServer: 2 },
+    ]);
+    expect(groups.map((g) => g.news)).toEqual([2]);
+  });
+
   it("has no group for nothing", () => {
     expect(groupByServer([])).toEqual([]);
   });

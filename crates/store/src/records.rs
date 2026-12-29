@@ -81,4 +81,6 @@ pub struct UserConnectionRecord {
     pub homes: EachSecret<SecretHome>,
     /// The server it was picked from together with others.
     pub server: Option<SharedServer>,
+    /// A new copy under the same name on the same server takes the place of the known database.
+    pub follows_replaced: bool,
 }

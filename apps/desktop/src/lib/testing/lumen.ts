@@ -62,6 +62,8 @@ function connection(
     capabilities: allCapabilities,
     agentReads: "ask",
     userDefined: false,
+    missing: false,
+    newOnServer: 0,
     ...extra,
   };
 }

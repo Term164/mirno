@@ -34,7 +34,15 @@ export type SetupRequest =
        */
       createAccounts: boolean;
     }
-  | { kind: "addDatabases"; source: DatabaseSource; databases: Array<string> }
+  | {
+      kind: "addDatabases";
+      source: DatabaseSource;
+      databases: Array<string>;
+      /**
+       * Every name the person could pick from. One that is not among them counts as new.
+       */
+      listed: Array<string>;
+    }
   | { kind: "removeConnection"; connectionId: ConnectionId }
   | { kind: "createProject"; name: string }
   | { kind: "renameProject"; projectId: ProjectId; name: string }

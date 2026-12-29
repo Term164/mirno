@@ -43,6 +43,18 @@ function server(over: Partial<FormValues> = {}): FormValues {
   };
 }
 
+describe("new copies of a database", () => {
+  it("are used only for PostgreSQL and outside production", () => {
+    const sent = (over: Partial<FormValues>) =>
+      toDraft(server({ followsReplaced: true, ...over })).followsReplaced;
+    expect(sent({ environment: "productionDump" })).toBe(true);
+    expect(sent({ environment: "local" })).toBe(true);
+    expect(sent({ environment: "production" })).toBe(false);
+    expect(sent({ environment: "unclassified" })).toBe(false);
+    expect(sent({ environment: "sandbox", engine: "mysql" })).toBe(false);
+  });
+});
+
 describe("default ports", () => {
   it("come from config/defaults.json and follow the engine until the person types one", () => {
     expect(blankValues().port).toBe(String(defaults.setup.defaultPorts.postgres));
@@ -242,6 +254,7 @@ describe("a save that lets agents read without asking", () => {
     expect(opensReading(before, { ...before, database: "other" })).toBe(true);
     expect(opensReading(before, { ...before, restricted: [] })).toBe(true);
     expect(opensReading(before, { ...before, tls: "unencrypted" })).toBe(true);
+    expect(opensReading(before, { ...before, followsReplaced: true })).toBe(true);
   });
 
   it("needs none when agents can read no more than before", () => {

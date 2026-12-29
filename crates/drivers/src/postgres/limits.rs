@@ -31,8 +31,6 @@ pub(super) const MAX_SERVER_TEXT_BYTES: usize = 1024 * 1024;
 /// MySQL bounds the sum of its lists (`engine::MAX_CATALOG_ROWS`), so the numbers differ.
 pub(super) const MAX_CATALOG_RELATIONS: usize = 20_000;
 pub(super) const MAX_CATALOG_ROWS: usize = 400_000;
-/// How many databases of a server are listed for a person to pick from.
-pub(super) const MAX_DATABASES: usize = 2_000;
 /// Locked relations one statement may hold before it is refused as too large to check. The lock
 /// list has a row per relation here and a row per object and kind of lock on MySQL
 /// (`engine::MAX_LOCK_ROWS`), so the numbers differ.

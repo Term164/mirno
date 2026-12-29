@@ -78,6 +78,7 @@ export function newDraft(projectId: string | null = null): ConnectionDraft {
     },
     agentReads: "ask",
     restrictedColumns: [],
+    followsReplaced: false,
   };
 }
 
@@ -127,6 +128,7 @@ export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport 
     accessScript: { kind: "notNeeded" },
     changeScript: { kind: "notNeeded" },
     databases: null,
+    newDatabases: [],
     tables: FOUND_TABLES,
     ...overrides,
   };
@@ -153,6 +155,8 @@ function connectionFor(draft: ConnectionDraft, id: string): Connection {
     permission: "readOnly",
     agentReads: draft.agentReads,
     userDefined: true,
+    missing: false,
+    newOnServer: 0,
     status: { kind: "disconnected" },
     capabilities: {
       introspection: { kind: "available" },

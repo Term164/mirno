@@ -97,6 +97,8 @@ pub(crate) enum Outcome {
     ConnectionChanged,
     ConnectionRenamed,
     ConnectionRemoved,
+    /// A new copy took the place of the database, as the person chose for this connection.
+    DatabaseReplaced,
     /// Mirno made the accounts a connection signs in with.
     AccountsCreated,
     Paired,
@@ -132,6 +134,7 @@ impl fmt::Display for Outcome {
             Self::ConnectionCreated => "created",
             Self::AccountsCreated => "accounts_created",
             Self::ConnectionChanged => "changed",
+            Self::DatabaseReplaced => "database_replaced",
             Self::ConnectionRenamed => "renamed",
             Self::ConnectionRemoved | Self::Unpaired => "removed",
             Self::Paired => "paired",

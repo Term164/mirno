@@ -46,6 +46,7 @@ pub fn draft(project: &ProjectId, name: &str) -> ConnectionDraft {
         },
         agent_reads: AgentReads::Ask,
         restricted_columns: vec![],
+        follows_replaced: false,
     }
 }
 

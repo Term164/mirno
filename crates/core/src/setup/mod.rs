@@ -24,6 +24,7 @@ pub use host::{
     HostKeyProbe, HostWindows, NoFileDialogs, NoWindows, ObservedHostKey, SetupConfig, SetupTarget,
 };
 
+pub(crate) use databases::same_login;
 pub(crate) use secrets::logins;
 pub(crate) use validate::{endpoint_label, to_endpoint};
 
@@ -169,8 +170,13 @@ impl Service {
                 };
                 self.save_draft(request_id, save).await
             }
-            SetupRequest::AddDatabases { source, databases } => {
-                self.add_databases(request_id, source, databases).await
+            SetupRequest::AddDatabases {
+                source,
+                databases,
+                listed,
+            } => {
+                self.add_databases(request_id, source, databases, listed)
+                    .await
             }
             SetupRequest::RemoveConnection { connection_id } => {
                 self.remove_connection(request_id, connection_id).await

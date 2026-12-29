@@ -128,6 +128,14 @@
               "items": {
                 "type": "string"
               }
+            },
+            "listed": {
+              "description": "Every name the person could pick from. One that is not among them counts as new.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": []
             }
           },
           "additionalProperties": false,
@@ -261,6 +269,11 @@
           "items": {
             "$ref": "#/$defs/RestrictedColumn"
           }
+        },
+        "followsReplaced": {
+          "description": "A database that was dropped and created again under the same name on the same server takes\nthe place of the known one without a question. PostgreSQL only, and refused where\nproduction's rules apply. Access of agents ends each time.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,

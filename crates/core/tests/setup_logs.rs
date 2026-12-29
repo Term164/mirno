@@ -87,6 +87,7 @@ async fn no_log_line_holds_a_secret() {
         },
         agent_reads: AgentReads::Ask,
         restricted_columns: vec![],
+        follows_replaced: false,
     };
     let secrets = DraftSecrets {
         password: SecretChange::Set {

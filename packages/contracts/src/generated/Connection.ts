@@ -31,6 +31,19 @@ export type Connection = {
    * Set when the database was picked from a server together with others.
    */
   server?: SharedServer;
+  /**
+   * When Mirno noticed that a new copy had taken the place of this database, as an RFC 3339
+   * timestamp. Rows and definitions from before it belong to the old copy. Until Mirno quits.
+   */
+  replacedAt?: string;
+  /**
+   * The server did not list this database when it was asked last.
+   */
+  missing: boolean;
+  /**
+   * How many databases of its server appeared since a person last saw the list.
+   */
+  newOnServer: number;
   permission: Permission;
   agentReads: AgentReads;
   /**

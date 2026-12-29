@@ -20,6 +20,8 @@ export class DatabasePicker {
   #listed = $state.raw<{ server: string; names: string[]; report: CheckReport } | null>(null);
   /** In the order of the list. */
   #picked = $state.raw<string[]>([]);
+  /** Those that appeared since the list was last looked at, for as long as this window is open. */
+  #new = $state.raw<string[]>([]);
   search = $state("");
   /** The person went on without a pick. */
   missing = $state(false);
@@ -34,10 +36,13 @@ export class DatabasePicker {
     if (this.#listed?.server !== server) this.#start();
     this.#listed = { server, names: report.databases, report };
     this.#picked = this.#picked.filter((name) => report.databases?.includes(name));
+    // The service calls a database new only once, and the list can be read again.
+    this.#new = [...this.#new, ...report.newDatabases];
   }
 
   #start(): void {
     this.#picked = [];
+    this.#new = [];
     this.search = "";
     this.missing = false;
   }
@@ -79,6 +84,15 @@ export class DatabasePicker {
     return this.names === null ? null : (this.#listed?.report ?? null);
   }
 
+  /** Everything the server listed, with what is in Mirno already. */
+  get listed(): readonly string[] {
+    return this.names === null ? [] : (this.#listed?.names ?? []);
+  }
+
+  isNew(name: string): boolean {
+    return this.#new.includes(name);
+  }
+
   isPicked(name: string): boolean {
     return this.picked.includes(name);
   }
@@ -118,7 +132,10 @@ export class DatabasePicker {
     return true;
   }
 
+  /** After the picks were added. What is new stays marked. */
   clear(): void {
-    this.#start();
+    this.#picked = [];
+    this.search = "";
+    this.missing = false;
   }
 }

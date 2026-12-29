@@ -71,6 +71,24 @@ pub(crate) fn have_same_data(one: &str, other: &str) -> bool {
         }
 }
 
+/// Whether `now` is another database of the server that `known` was on, in the same role. That is
+/// what a database looks like after it was dropped and created again: PostgreSQL gives it a new
+/// number. The names have to be compared as well, since two databases side by side look the same.
+///
+/// MySQL knows a database by its name, so a new copy there is the same one.
+#[must_use]
+pub fn is_other_on_same_server(known: &str, now: &str) -> bool {
+    let (Named::Postgres { data: a, role: x }, Named::Postgres { data: b, role: y }) =
+        (take_apart(known), take_apart(now))
+    else {
+        return false;
+    };
+    match (a.split_once(':'), b.split_once(':')) {
+        (Some((one, old)), Some((other, new))) => one == other && old != new && x == y,
+        _ => false,
+    }
+}
+
 /// Whether the server only replays another one, so it cannot be written.
 pub(crate) fn is_standby(fingerprint: &str) -> bool {
     matches!(take_apart(fingerprint), Named::Postgres { role, .. } if role == STANDBY)
@@ -117,6 +135,25 @@ mod tests {
         assert!(is_standby("postgres:7001:16384:standby"));
         assert!(!is_standby("postgres:7001:16384:primary"));
         assert!(!is_standby("mysql:u:standby"));
+    }
+
+    #[test]
+    fn a_database_made_again_is_another_one_on_the_same_server() {
+        let known = "postgres:7001:16384:primary";
+        assert!(is_other_on_same_server(
+            known,
+            "postgres:7001:20001:primary"
+        ));
+        for other in [
+            known,
+            "postgres:7002:20001:primary",
+            "postgres:7001:20001:standby",
+            "postgres:7001",
+            "mysql:7001:20001:primary",
+        ] {
+            assert!(!is_other_on_same_server(known, other), "{other}");
+        }
+        assert!(!is_other_on_same_server("mysql:u:a", "mysql:u:b"));
     }
 
     #[test]

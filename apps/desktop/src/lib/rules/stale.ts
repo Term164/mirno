@@ -5,6 +5,15 @@ export function staleTitle(targetName: string, status: ConnectionStatus["kind"] 
   return `Stale. ${targetName} is ${status === "connecting" ? "reconnecting" : "not connected"}.`;
 }
 
+/** When a new copy took the place of the database, if that was after the rows were read. */
+export function replacedSince(
+  replacedAt: string | undefined,
+  readAt: string | null,
+): string | null {
+  if (replacedAt === undefined || readAt === null) return null;
+  return Date.parse(replacedAt) > Date.parse(readAt) ? replacedAt : null;
+}
+
 /** A change that ran after some rows were read. */
 export interface ChangeSince {
   title: string;

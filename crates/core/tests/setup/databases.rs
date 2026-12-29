@@ -47,7 +47,12 @@ impl Server {
         names: &[&str],
     ) -> Result<(Vec<Connection>, Option<NotAdded>), ServiceError> {
         let databases = names.iter().map(|&n| n.to_owned()).collect();
-        match call(&self.h, SetupRequest::AddDatabases { source, databases }).await? {
+        let request = SetupRequest::AddDatabases {
+            source,
+            databases,
+            listed: self.db.databases.lock().unwrap().clone().unwrap(),
+        };
+        match call(&self.h, request).await? {
             SetupResponse::AddDatabases { added, failed } => Ok((added, failed)),
             other => panic!("{other:?}"),
         }
@@ -333,4 +338,118 @@ async fn servers_do_not_mix_even_at_one_address() {
     assert_ne!(first[0].server, second[0].server);
     assert_eq!(s.resave(&first[0], |_| {}, password("next")).await, None);
     assert_eq!(s.password_of(&second[0].id), SENTINEL);
+}
+
+#[tokio::test]
+async fn the_server_tells_what_is_gone_and_what_is_new() {
+    let s = server_with(&["crm", "shop", "wiki"]).await;
+    let added = s.add_new(&["crm", "shop"]).await;
+    let connect = |c: &Connection| Request::Connect {
+        connection_id: c.id.clone(),
+    };
+    let news = async || {
+        let mut all = connections_of(&s.h, &s.project).await;
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all.iter()
+            .map(|c| (c.missing, c.new_on_server))
+            .collect::<Vec<_>>()
+    };
+    s.h.req(connect(&added[0])).await.unwrap();
+    // The one that was listed and not picked is no news.
+    assert_eq!(news().await, [(false, 0), (false, 0)]);
+    let list = |names: &[&str]| {
+        *s.db.databases.lock().unwrap() = Some(names.iter().map(|&n| n.to_owned()).collect());
+    };
+    list(&["crm", "sales", "wiki"]);
+    s.h.req(connect(&added[0])).await.unwrap();
+    assert_eq!(news().await, [(false, 1), (true, 1)]);
+    // The list in the setup window marks it, and from then on a person has seen it.
+    let d = load(&s.h, &added[0].id).await.0;
+    let report = check(&s.h, d.clone(), keep()).await;
+    assert_eq!(report.new_databases, ["sales"]);
+    assert_eq!(news().await, [(false, 0), (true, 0)]);
+    assert!(check(&s.h, d, keep()).await.new_databases.is_empty());
+    list(&["crm", "sales", "shop", "wiki"]);
+    s.h.req(connect(&added[0])).await.unwrap();
+    assert_eq!(news().await, [(false, 0), (false, 0)]);
+}
+
+#[tokio::test]
+async fn new_copies_are_chosen_for_all_that_are_added_and_for_later_ones() {
+    let s = server_with(&["crm", "shop"]).await;
+    let mut d = s.typed();
+    d.follows_replaced = true;
+    let (added, _) = s.add(Server::typed_source(d), &["crm"]).await.unwrap();
+    let (later, _) = s.add(existing(&added[0]), &["shop"]).await.unwrap();
+    for c in added.iter().chain(&later) {
+        assert!(load(&s.h, &c.id).await.0.follows_replaced, "{}", c.name);
+    }
+    // A new password reaches the other one and leaves the choice as it is.
+    s.resave(&added[0], |_| {}, password("another")).await;
+    assert!(load(&s.h, &later[0].id).await.0.follows_replaced);
+}
+
+impl Server {
+    /// What the menu says about each connection, by name: gone, and how many are new.
+    async fn news(&self) -> Vec<(bool, u32)> {
+        let mut all = connections_of(&self.h, &self.project).await;
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        all.iter().map(|c| (c.missing, c.new_on_server)).collect()
+    }
+
+    fn lists(&self, names: Vec<String>) {
+        *self.db.databases.lock().unwrap() = Some(names);
+    }
+
+    async fn connect(&self, connection: &Connection) {
+        let connection_id = connection.id.clone();
+        self.h
+            .req(Request::Connect { connection_id })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_database_that_cannot_be_picked_is_no_news() {
+    let s = server_with(&["crm", "shop"]).await;
+    let added = s.add_new(&["crm"]).await;
+    s.lists(
+        ["crm", "pg_odd", " padded", "shop"]
+            .map(str::to_owned)
+            .into(),
+    );
+    s.connect(&added[0]).await;
+    assert_eq!(s.news().await, [(false, 0)]);
+}
+
+#[tokio::test]
+async fn a_list_that_was_cut_says_nothing_about_what_is_gone() {
+    let s = server_with(&["crm", "shop"]).await;
+    let added = s.add_new(&["crm", "shop"]).await;
+    // As long as a list can be, with one name that is left out of it afterwards.
+    let mut cut: Vec<String> = (2..mirno_drivers::DATABASES_MAX)
+        .map(|n| format!("a{n}"))
+        .collect();
+    cut.extend(["crm".to_owned(), "pg_odd".to_owned()]);
+    assert_eq!(cut.len(), mirno_drivers::DATABASES_MAX);
+    s.lists(cut);
+    s.connect(&added[0]).await;
+    assert!(s.news().await.iter().all(|(missing, _)| !missing));
+    check(&s.h, load(&s.h, &added[0].id).await.0, keep()).await;
+    assert!(s.news().await.iter().all(|(missing, _)| !missing));
+}
+
+#[tokio::test]
+async fn a_login_that_sees_fewer_makes_no_news_of_what_was_seen_before() {
+    let all = ["crm", "sales", "shop", "wiki"];
+    let s = server_with(&all).await;
+    let added = s.add_new(&["crm", "shop"]).await;
+    let narrow = |server: &mut DraftServer| server.user = "narrow".into();
+    s.resave(&added[1], narrow, password("another")).await;
+    s.lists(vec!["shop".into()]);
+    check(&s.h, load(&s.h, &added[1].id).await.0, keep()).await;
+    s.lists(all.map(str::to_owned).into());
+    s.connect(&added[0]).await;
+    assert_eq!(s.news().await, [(false, 0), (false, 0)]);
 }

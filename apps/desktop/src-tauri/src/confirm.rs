@@ -391,9 +391,14 @@ fn render_reading(prompt: &ReadingPrompt) -> String {
          Endpoint: {endpoint}\n\
          Database: {database}\n\
          Hidden columns: {hidden}\n\n\
-         Rows an agent reads leave this device and go to its provider. This holds until you change \
-         it in the connection settings. Changes still need your approval, and paired programs \
+         Rows an agent reads leave this device and go to its provider.{copies} This holds until you \
+         change it in the connection settings. Changes still need your approval, and paired programs \
          still ask.{accounts}",
+        copies = if prompt.follows_replaced {
+            " They also read each new copy that replaces this database."
+        } else {
+            ""
+        },
         accounts = if prompt.makes_accounts {
             format!("\n\nMirno also creates two accounts on that server. {ABOUT_ACCOUNTS}")
         } else {
@@ -638,6 +643,7 @@ mod tests {
             database: "shop\nProject: Other".into(),
             hidden_columns: vec!["accounts.password_hash\nAllowed".into()],
             makes_accounts: false,
+            follows_replaced: false,
         };
         let text = render_reading(&asked);
         for label in [
@@ -663,6 +669,10 @@ mod tests {
         ] {
             assert!(text.contains(fact), "{fact}");
         }
+        assert!(!text.contains("new copy"));
+        asked.follows_replaced = true;
+        let text = render_reading(&asked);
+        assert!(text.contains("They also read each new copy that replaces this database."));
         asked.hidden_columns.clear();
         let text = render_reading(&asked);
         assert!(text.contains("Hidden columns: none") && !text.contains("creates"));

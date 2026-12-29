@@ -54,6 +54,8 @@ export interface ResultStateInput {
   canPropose: boolean;
   /** A change that was committed on this connection after the rows were read. */
   changedSince: ChangeSince | null;
+  /** When a new copy took the place of the database, after the rows were read. */
+  replacedSince: string | null;
   connection: { name: string; status: ConnectionStatus["kind"] } | null;
   isCopy: boolean;
   /** The version in use, or null when nothing has run. */
@@ -124,7 +126,17 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
     );
   }
 
-  if (result !== null && result.status === "ready" && connected && input.changedSince) {
+  if (result !== null && result.status === "ready" && connected && input.replacedSince) {
+    add(
+      "notice",
+      spec("review", "Read from the copy before this one", {
+        compact: true,
+        live: "status",
+        body: `${targetName} was replaced by a new copy, which Mirno noticed at ${formatUtc(input.replacedSince)}. Run again to see the rows of the new copy.`,
+        buttons: [{ label: "Run again", effect: { kind: "runAgain" }, disabled: null }],
+      }),
+    );
+  } else if (result !== null && result.status === "ready" && connected && input.changedSince) {
     const change = input.changedSince;
     add(
       "notice",
