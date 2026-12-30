@@ -6,7 +6,7 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 
 - Source under MIT. Official signed binaries: free for personal use, paid for commercial use, with a perpetual fallback licence. No feature gates, accounts or AI credits.
   Why: Owner's choice, following Yaak. No licence check ships before owner and legal review. (2026-12-22)
-- The official builds up to 0.2.0 are under the MIT licence, for work as well. The providers' terms were not reviewed before them.
+- The official builds up to 0.3.0 are under the MIT licence, for work as well. The providers' terms were not reviewed before them.
   Why: The owner wants people to download Mirno and not build it, and decided so knowing both. Later versions can have other terms, these keep their own. The README and the changelog say so from the start, because a price that comes as a surprise costs trust. (2026-12-27)
 - The setup program for Windows is released without a certificate, and the site, the README and the release say so before anyone downloads it.
   Why: Owner's choice for now. A new certificate would not end the warning of Windows until many people have installed Mirno. The one that is cheap for open source is withdrawn once software is sold, which is planned. (2026-12-28)
