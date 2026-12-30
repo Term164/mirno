@@ -56,17 +56,17 @@ An installed Mirno has its own data folder and its own credentials, apart from a
 7. Tag that commit. The name is `v` and the number, because the app reads it from there:
 
    ```sh
-   git tag -a v0.2.0 -m "Mirno 0.2.0"
+   git tag -a v0.3.0 -m "Mirno 0.3.0"
    ```
 
    ```sh
-   git push origin v0.2.0
+   git push origin v0.3.0
    ```
 
 8. Make the page of the release from the part of the changelog, with both files. Add the SHA-256 of each, so that people can check what they got:
 
    ```sh
-   gh release create v0.2.0 --verify-tag --title "Mirno 0.2.0" --notes-file notes.md target/release/bundle/dmg/*.dmg target/release/bundle/dmg/*.exe
+   gh release create v0.3.0 --verify-tag --title "Mirno 0.3.0" --notes-file notes.md target/release/bundle/dmg/*.dmg target/release/bundle/dmg/*.exe
    ```
 
 9. Write the number into `released` in `config/site.json`, so that the website offers the downloads. Say the same in the note at the top of `README.md` and in [what works](capabilities.md#the-app). Then publish the website.

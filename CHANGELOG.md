@@ -4,7 +4,11 @@ What changed for the people who use Mirno, newest version first. The reasons are
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version can change how something works.
 
-## Not released yet
+## 0.3.0 · 2026-12-30
+
+Mirno works with many databases of one PostgreSQL server.
+
+This official build is free for everyone, at work too, like the ones before it.
 
 - **Several databases of one PostgreSQL server.** Leave **Database** empty when you add a connection, and Mirno lists the databases that your login can open. Tick the ones you want. They are listed under the name of the server, and each keeps its own history and its own access for agents. **Edit connection** adds more of them later, and passes a new address or password on to the others that used the same one.
 - **Dumps that are made again.** Tick **New copies replace this database** for a PostgreSQL dump that is dropped and created again under the same name. Mirno then goes on with the new copy, marks results from the one before, and ends the access you gave when an agent asked. It keeps no session open there, so the job that makes the copy is not held up.
@@ -18,7 +22,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new min
 - **Why a connection failed.** When a server offers no encryption, Mirno says so and names the ways to go on.
 - **Cancelling on MySQL.** A cancel no longer waits for minutes when the server has gone silent.
 - **Login methods of MariaDB.** A server that asks for one gets a readable refusal. Mirno could stop working on that connection before.
-- **`localhost` behind an SSH tunnel.** It now always means the SSH host itself, whatever that host takes the name for.
+- **`localhost` behind an SSH tunnel.** It now always means the SSH host itself, whatever that host takes the name for. Mirno asks for the address `127.0.0.1` or `::1`, so a host that allows a tunnel only to the name `localhost` refuses it. Allow the address there too.
 
 ## 0.2.0 · 2026-12-28
 
